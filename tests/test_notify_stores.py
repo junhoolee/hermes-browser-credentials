@@ -52,7 +52,7 @@ def test_secret_link_shows_fixed_keychain_listed_item_and_log_profile():
     assert "저장 위치: Mac 키체인\n" in text + "\n" and "켜고 끌 수 있음" not in text
     assert ("키체인 항목: Example-Service (허용 목록 항목 example-cred: 예시 비밀번호, "
             "쓰는 곳: 예시 잠금 해제 스크립트)") in text
-    assert "로그를 남길 프로필: default (허용 목록 항목은 로그인 키체인에 있어 프로필과 무관합니다)" in text
+    assert "로그를 남길 프로필: default (허용 목록 항목은 Mac 기본 키체인에 있어 프로필과 무관합니다)" in text
     assert "저장될 프로필" not in text
     assert "변수:" not in text and "사이트:" not in text
 

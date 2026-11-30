@@ -28,6 +28,8 @@ export function savedLine(s, store, profile) {
     new_item: t.keychain?.new_item ?? false,
     // docs/protocol.md 3.1: a plugin-owned item always names the profile's keychain file
     keychain_file: t.keychain?.listed ? null : `hermes-${profile}`,
+    // docs/protocol.md 3.2: an allow-list item names the default keychain the server read (null when it did not)
+    default_keychain: t.keychain?.listed ? (t.keychain?.default_keychain ?? null) : null,
     tmp_left: false,
     main_touched: true,
   }

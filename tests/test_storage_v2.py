@@ -543,7 +543,7 @@ def test_early_exit_without_rows_is_no_result(hermes_root, kc, canary):
     assert rows["keychain"] == {"store": "keychain", "saved": None, "replaced": None, "error": "no_result",
                                 "service": None, "account": None, "listed": None, "new_item": None,
                                 "tmp_left": None, "main_touched": None, "main_created": None,
-                                "keychain_file": None, "keychain_created": None}
+                                "keychain_file": None, "keychain_created": None, "default_keychain": None}
 
 
 def test_timeout_before_any_line_marks_every_chosen_store(hermes_root, kc, canary):

@@ -61,7 +61,9 @@ test.describe('scenario A: API key', () => {
     await expect(main).toContainText('값은 Slack을 거치지 않습니다.')
     await expect(main).toContainText('Slack 대화에는 저장 결과만 표시됩니다.')
     await expect(main).toContainText('이 링크는 한 번만 열립니다. 이 창을 닫거나 새로 고치면 다시 열 수 없습니다.')
-    await expect(main).toContainText('남은 시간이 끝나면 입력한 값을 지우고, 이 링크는 더 쓸 수 없게 됩니다.')
+    // Screen copy decisions 2026-11-30: the line about what happens when the time runs out is gone.
+    await expect(main).not.toContainText('남은 시간이 끝나면 입력한 값을 지우고')
+    await expect(page.getByTestId('timeout-note')).toHaveCount(0)
     // Copy review 2026-11-28: the route title, the encrypt notes, who-reads-it and AI-model notes are gone.
     await expect(page.getByTestId('destination-notes')).toHaveCount(0)
     await expect(main).not.toContainText('Hermes가 도는 컴퓨터')
@@ -188,9 +190,9 @@ test.describe('scenario B: site login', () => {
     await expect(vault).not.toContainText('아이디 종류가 이번과 달라도')
     await expect(page.getByLabel('저장할 프로필')).toHaveValue('worker')
     await expect(page.getByTestId('profile-mismatch')).toHaveText('')
-    await expect(page.getByRole('group', { name: '아이디 종류' })).toHaveAccessibleDescription(
-      '로그인할 때 쓰는 아이디의 형태를 고르세요. 아래 칸의 이름과 예시만 바뀌고, 자동 입력 방식은 같습니다.',
-    )
+    // Screen copy decisions 2026-11-30: the id type group has no help line and no description.
+    await expect(page.getByRole('group', { name: '아이디 종류' })).toHaveAccessibleDescription('')
+    await expect(main).not.toContainText('로그인할 때 쓰는 아이디의 형태를')
 
     // Choosing another profile than the requester's shows the mismatch line in a live region,
     // the route title follows the choice, and choosing the requester's profile again hides it.
@@ -588,6 +590,9 @@ test.describe('scenario D: secret (a password kept only in the Mac keychain)', (
     const again = page.getByLabel('비밀번호 다시 입력', { exact: true })
     await expect(pw).toHaveAttribute('type', 'password')
     await expect(again).toHaveAttribute('type', 'password')
+    // Screen copy decisions 2026-11-30: the confirm field has no help line, so nothing describes it before an error.
+    await expect(again).toHaveAccessibleDescription('')
+    await expect(main).not.toContainText('같은 값을 한 번 더 받아 두 칸을 비교합니다')
     await pw.fill(value)
     await again.fill(value + 'x')
     await page.getByTestId('submit').click()
@@ -652,6 +657,8 @@ test.describe('scenario B: 2차 인증 키 explanation', () => {
     await expect(panel).toBeVisible()
     await expect(panel).toContainText(FIRST)
     await expect(panel).toContainText('로그인할 때마다 받는 6자리 인증번호가 아닙니다.')
+    // Screen copy decisions 2026-11-30: the overwrite line is gone; the panel keeps four lines.
+    await expect(panel).not.toContainText('비워 두고 같은 아이디의 로그인을 덮어쓰면')
     await expect(panel.locator('code')).toHaveText('otpauth://totp/')
     // The 44px touch target (card body: 터치 대상 44px 이상).
     const b = (await button.boundingBox())!
@@ -1059,8 +1066,6 @@ test.describe('end screens', () => {
     await expectEnd(page, 'cancelled', '요청을 거절했습니다')
     await expect(page.getByTestId('end-screen').locator('li')).toHaveText([
       '아무 값도 보내지 않았습니다.',
-      'Slack 대화에도 거절 결과가 표시됩니다.',
-      '요청한 AI 모델에도 거절했다고 전달됩니다.',
       '나중에 다시 넣으려면 링크를 받은 Slack 대화에서 Hermes에게 다시 요청하세요.',
       '이 창을 닫아도 됩니다.',
     ])
@@ -1086,10 +1091,44 @@ test.describe('end screens', () => {
     await expectEnd(page, 'cancelled', '요청을 거절했습니다')
     await expect(page.getByTestId('end-screen').locator('li')).toHaveText([
       '아무 값도 보내지 않았습니다.',
-      'Slack 대화에도 거절 결과가 표시됩니다.',
       '나중에 다시 넣으려면 링크를 띄울 때 보낸 명령을 같은 대화에 다시 보내세요.',
       '이 창을 닫아도 됩니다.',
     ])
     await commonChecks(page, mock)
+  })
+})
+
+test.describe('secret: an allow-list item names the default keychain (protocol 3.1)', () => {
+  test('the input and saved screens show "키체인 이름" with the default keychain name', async ({ page }) => {
+    const mock = await mockServer(page, 'D')
+    await gotoPage(page)
+    const row = page.getByTestId('store-keychain')
+    await expect(row.getByText('키체인 이름', { exact: true })).toBeVisible()
+    await expect(row.getByTestId('store-keychain-file')).toHaveText('example-keychain')
+    const value = canary('D-default-keychain')
+    await page.getByLabel('비밀번호', { exact: true }).fill(value)
+    await page.getByLabel('비밀번호 다시 입력', { exact: true }).fill(value)
+    await page.getByTestId('submit').click()
+    await expect(page.getByTestId('done-screen')).toBeVisible()
+    await expect(page.getByTestId('done-store-keychain')).toContainText('키체인 이름')
+    await expect(page.getByTestId('done-store-keychain')).toContainText('example-keychain')
+    await commonChecks(page, mock, [value])
+  })
+
+  test('an older server without the field shows no keychain name line', async ({ page }) => {
+    await mockServer(page, 'D3')
+    await gotoPage(page)
+    await expect(page.getByTestId('store-keychain').getByTestId('store-keychain-file')).toHaveCount(0)
+  })
+})
+
+test.describe('keychain password: the help under the new password (screen copy decisions 2026-11-30)', () => {
+  test('says the new password typed here is not kept, and nothing about going back to the profile name', async ({ page }) => {
+    await mockServer(page, 'E')
+    await gotoPage(page)
+    const main = page.locator('body')
+    await expect(main).toContainText('여기 넣는 새 비밀번호는 Hermes가 어디에도 적어 두지 않습니다. 잊으면 이 키체인에 든 값을 꺼낼 수 없습니다.')
+    await expect(main).not.toContainText('바꾼 비밀번호')
+    await expect(main).not.toContainText('비밀번호를 프로필 이름으로 되돌리면')
   })
 })

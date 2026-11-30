@@ -1,5 +1,5 @@
 name: secure-input
-version: 0.3.0
+version: 0.3.1
 description: "Collects credentials (API keys, website logins, macOS Keychain passwords, login one-time codes) on a one-time input page served over Tailscale Serve instead of Slack, and saves them to the Hermes vault, a profile .env, or a per-profile macOS keychain file whose password the user can change and unlock through the same page. Slack only gets a link button, the store and Keychain item names, and the result."
 author: "junhoolee"
 kind: standalone

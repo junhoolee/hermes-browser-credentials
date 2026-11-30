@@ -169,8 +169,8 @@ describe('login', () => {
     expect(JSON.stringify(STORES)).not.toContain('되돌릴 수 없게 지우고')
   })
 
-  it('id type help says only the field label and example change', () => {
-    expect(FORM.idTypeHelp).toBe('로그인할 때 쓰는 아이디의 형태를 고르세요. 아래 칸의 이름과 예시만 바뀌고, 자동 입력 방식은 같습니다.')
+  it('the id type has no help line any more (screen copy decisions 2026-11-30)', () => {
+    expect(FORM).not.toHaveProperty('idTypeHelp')
   })
 })
 
@@ -222,11 +222,9 @@ describe('end screens: how to get a new link', () => {
 })
 
 describe('rejected screen', () => {
-  it('Hermes request: says Hermes was told, and how to ask again', () => {
+  it('Hermes request: no Slack or AI-model line (decisions 2026-11-30), then how to ask again', () => {
     expect(endText('cancelled', AGENT).lines).toEqual([
       '아무 값도 보내지 않았습니다.',
-      'Slack 대화에도 거절 결과가 표시됩니다.',
-      '요청한 AI 모델에도 거절했다고 전달됩니다.',
       '나중에 다시 넣으려면 링크를 받은 Slack 대화에서 Hermes에게 다시 요청하세요.',
       '이 창을 닫아도 됩니다.',
     ])
@@ -235,7 +233,6 @@ describe('rejected screen', () => {
   it('user command: no "Hermes was told" line, and the command way to ask again', () => {
     expect(endText('cancelled', USER).lines).toEqual([
       '아무 값도 보내지 않았습니다.',
-      'Slack 대화에도 거절 결과가 표시됩니다.',
       '나중에 다시 넣으려면 링크를 띄울 때 보낸 명령을 같은 대화에 다시 보내세요.',
       '이 창을 닫아도 됩니다.',
     ])
@@ -243,12 +240,10 @@ describe('rejected screen', () => {
 })
 
 describe('submit time passed screen', () => {
-  it('Hermes request: says Slack shows the result and Hermes was told, then how to ask again', () => {
+  it('Hermes request: no Slack or AI-model line (decisions 2026-11-30), then how to ask again', () => {
     expect(endText('deadline_passed', AGENT, { submitDeadlineS: 300 }).lines).toEqual([
       '값은 링크를 연 뒤 5분 안에 보내야 합니다.',
       '입력한 값은 지웠고 보내지 않았습니다.',
-      'Slack 대화에도 시간이 지났다는 결과가 표시됩니다.',
-      '요청한 AI 모델에도 시간이 지났다고 전달됩니다.',
       '링크를 받은 Slack 대화에서 Hermes에게 다시 요청하세요.',
     ])
   })
@@ -257,7 +252,6 @@ describe('submit time passed screen', () => {
     expect(endText('deadline_passed', USER, { submitDeadlineS: 300 }).lines).toEqual([
       '값은 링크를 연 뒤 5분 안에 보내야 합니다.',
       '입력한 값은 지웠고 보내지 않았습니다.',
-      'Slack 대화에도 시간이 지났다는 결과가 표시됩니다.',
       '링크를 띄울 때 보낸 명령을 같은 대화에 다시 보내세요.',
     ])
   })

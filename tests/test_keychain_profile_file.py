@@ -383,4 +383,4 @@ def test_result_rows_carry_the_file_name_and_never_a_value(fake):
     assert res["keychain_file"] == f"hermes-{PROFILE}" and res["keychain_created"] is True
     assert v not in json.dumps(res)
     assert set(res) == {"saved", "replaced", "error", "service", "account", "listed", "new_item", "tmp_left",
-                        "main_touched", "main_created", "keychain_file", "keychain_created"}
+                        "main_touched", "main_created", "keychain_file", "keychain_created", "default_keychain"}

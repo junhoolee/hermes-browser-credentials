@@ -19,9 +19,10 @@ ROW_FIELDS = {
     "env": ("env_var", "profile"),
     "hermes_vault": ("origin", "item_id", "profile", "has_otp", "removed_count", "replace_error", "otp_kept"),
     # keychain_file: ``hermes-<profile>`` of the plugin's own item, ``None`` for an allow-list item (docs/protocol.md
-    # 8.4); keychain_created: this save made that file.
+    # 8.4); keychain_created: this save made that file; default_keychain: the default keychain's name for an
+    # allow-list item, ``None`` otherwise or when it could not be read (3.1).
     "keychain": ("service", "account", "listed", "new_item", "tmp_left", "main_touched", "main_created",
-                 "keychain_file", "keychain_created"),
+                 "keychain_file", "keychain_created", "default_keychain"),
 }
 # A.8: not in the submit answer. ``otp_kept``: a login overwrite kept the old authenticator key (docs/protocol.md 9.2).
 PARENT_ONLY_FIELDS = ("has_otp", "removed_count", "replace_error", "otp_kept")

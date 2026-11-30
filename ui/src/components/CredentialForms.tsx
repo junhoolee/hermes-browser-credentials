@@ -147,7 +147,6 @@ export function SecretForm(p: FormProps) {
       />
       <TextField
         label={FORM.secretConfirmLabel}
-        help={FORM.secretConfirmHelp}
         error={errors.confirm?.message}
         reg={form.register('confirm')}
         secret
@@ -180,7 +179,6 @@ export function LoginForm(p: FormProps) {
   useEffect(() => p.onProfileChange(profile), [profile]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const errors = form.formState.errors
-  const idTypeHelpId = useId()
   const otpInfo = useInfoToggle({ label: FORM.otpSecretInfoButton, lines: FORM.otpSecretInfo, id: `${useId()}-otp-info` })
 
   // An id already saved for this site (protocol 3.1 existing_identifiers): overwrite it when the request allows, else refuse.
@@ -219,11 +217,8 @@ export function LoginForm(p: FormProps) {
         agentRequest={p.open.requester.type === 'agent'}
       />
 
-      <FieldSet className="gap-2" aria-describedby={idTypeHelpId}>
+      <FieldSet className="gap-2">
         <FieldLegend className="mb-1 text-base font-semibold text-ink">{FORM.idTypeLegend}</FieldLegend>
-        <p id={idTypeHelpId} className="text-sm text-ink-muted">
-          {FORM.idTypeHelp}
-        </p>
         <div className="grid grid-cols-3 gap-0 overflow-hidden rounded-md border border-input">
           {ID_TYPES.map((t, i) => (
             <label

@@ -41,6 +41,11 @@ export type KeychainTarget = {
   used_by: string | null
   /** The profile keychain file `hermes-<profile>` of a plugin-owned item; null for an allow-list item (protocol 3.1). */
   keychain_file?: string | null
+  /**
+   * The name of the Mac's default keychain an allow-list item is written to, e.g. `login` on a Mac whose default
+   * keychain was not changed; null or missing when the server did not read it (protocol 3.1).
+   */
+  default_keychain?: string | null
 }
 
 /** target.keychain_file of keychain_password and keychain_unlock (protocol 3.1). */
@@ -97,6 +102,8 @@ export type StoreResult = {
   keychain_file?: string | null
   /** Keychain: this save made the profile keychain file (its first password is the profile name). */
   keychain_created?: boolean
+  /** Keychain: the default keychain's name an allow-list item was written to; null otherwise (protocol 3.2). */
+  default_keychain?: string | null
 }
 
 export type SubmitResult = {

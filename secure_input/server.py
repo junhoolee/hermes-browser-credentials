@@ -157,6 +157,9 @@ class ServerContext:
         # Login ids of the requested profile and origin the create-time check found (docs/protocol.md 8.3): sent to
         # the page as ``existing_identifiers`` and the ids a permitted overwrite may replace. Never logged.
         self.existing_identifiers: list = []
+        # The name of the Mac's default keychain the create-time check read for an allow-list item (docs/protocol.md
+        # 3.1): ``target.keychain.default_keychain``. ``None``: not read.
+        self.default_keychain: Optional[str] = None
         self.save_thread: Optional[threading.Thread] = None
         self.written_rows: Optional[list] = None  # rows of the last save that reached the write phase (A.13)
         self.made_items: set = set()  # keychain services a failed save of this request made (RC-1)
@@ -261,6 +264,9 @@ class ServerContext:
                     ids = line.get("identifiers")
                     if s == "hermes_vault" and isinstance(ids, list):
                         self.existing_identifiers = [i for i in ids if isinstance(i, str)]
+                    name = line.get("default_keychain")
+                    if s == "keychain" and ok and isinstance(name, str) and name:
+                        self.default_keychain = name
         self.lc.restart_open_clock()
 
     def _inspect_keychain_file(self) -> dict:
@@ -322,8 +328,10 @@ class ServerContext:
         exists = self.store_status["keychain"]["exists"]
         new_item = kc["id"] is not None and not kc["listed"] and exists is False
         own_file = None if kc["listed"] or kc["id"] is None else f"hermes-{self.spec.target_profile}"
+        default = self.default_keychain if kc["listed"] and kc["id"] is not None else None
         return {"id": kc["id"], "service": kc["service"], "account": kc["account"], "listed": kc["listed"],
-                "new_item": new_item, "label": kc["label"], "used_by": kc["used_by"], "keychain_file": own_file}
+                "new_item": new_item, "label": kc["label"], "used_by": kc["used_by"], "keychain_file": own_file,
+                "default_keychain": default}
 
     def save_request(self, payload: dict, masked_checked: bool) -> dict:
         """The storage process' stdin for a submit (A.9). Holds the value: pass it on and drop it."""

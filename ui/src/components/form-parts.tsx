@@ -366,8 +366,6 @@ export function FormActions({
       </Button>
       <ul className="flex flex-col gap-1 text-sm text-ink-muted">
         <li>{FORM.afterSubmit}</li>
-        {/* While saving the server decides and the time left is hidden, so the deadline line is hidden too (App.tsx). */}
-        {!saving && <li data-testid="timeout-note">{FORM.timeoutNote}</li>}
       </ul>
       <div className="border-t border-line pt-3">
         {!confirming ? (

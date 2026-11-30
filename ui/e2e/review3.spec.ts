@@ -87,8 +87,6 @@ test.describe('R3-2: a written keychain item, then cancel', () => {
     await expect(page.getByTestId('end-screen').locator('li')).toHaveText([
       '보낸 값은 저장하지 못했습니다.',
       '보낸 값을 키체인 항목에 쓰기 시작했으므로, 그 항목에 있던 예전 값이 바뀌었을 수 있습니다. Slack 대화의 거절 결과 메시지를 확인하세요.',
-      'Slack 대화에도 거절 결과가 표시됩니다.',
-      '요청한 AI 모델에도 거절했다고 전달됩니다.',
       '나중에 다시 넣으려면 링크를 받은 Slack 대화에서 Hermes에게 다시 요청하세요.',
       '이 창을 닫아도 됩니다.',
     ])

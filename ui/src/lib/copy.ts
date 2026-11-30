@@ -79,7 +79,7 @@ export const REASON_TEXT: Record<string, string> = {
   keychain_write_failed: 'Mac 키체인에 쓰지 못했습니다.',
   keychain_verify_failed: 'Mac 키체인에 쓴 값을 다시 읽어 보니 넣은 값과 달랐습니다.',
   keychain_locked:
-    '키체인이 잠겨 있고 비밀번호가 바뀌어 Hermes가 스스로 열 수 없습니다. Hermes에게 키체인 잠금 해제를 요청하거나(`/secure-input keychain-unlock`), 키체인 저장을 끄고 다시 보내세요.',
+    '키체인이 잠겨 있고 비밀번호가 바뀌어 Hermes가 스스로 열 수 없습니다. Hermes에게 키체인 잠금 해제를 요청하거나, 키체인 저장을 끄고 다시 보내세요.',
   keychain_create_failed: '이 프로필의 키체인 파일을 만들지 못했습니다.',
   keychain_password_unsupported: '키체인 비밀번호 규칙에 맞지 않습니다.',
   keychain_state_changed: '링크를 연 뒤 키체인 상태가 바뀌어 아무것도 바꾸지 않았습니다. 새 링크를 요청하세요.',
@@ -196,8 +196,7 @@ export const KEYCHAIN_FILE = {
   newLabel: '새 비밀번호',
   newHelp: [
     '한글과 앞뒤 공백은 쓸 수 없습니다.',
-    '바꾼 비밀번호는 어디에도 저장되지 않습니다. 잊으면 이 키체인의 값을 꺼낼 수 없습니다.',
-    '비밀번호를 프로필 이름으로 되돌리면 잠겨도 Hermes가 다시 스스로 엽니다.',
+    '여기 넣는 새 비밀번호는 Hermes가 어디에도 적어 두지 않습니다. 잊으면 이 키체인에 든 값을 꺼낼 수 없습니다.',
   ],
   confirmLabel: '새 비밀번호 확인',
   passwordLabel: '비밀번호',
@@ -229,7 +228,6 @@ export const FORM = {
   apiKeyLabel: 'API 키',
   apiKeyHelp: '서비스 관리 화면에서 발급받은 키를 그대로 붙여 넣으세요. 예: 3f9a0c2e71b44d0e9a58c1d27b6e0f4a',
   idTypeLegend: '아이디 종류',
-  idTypeHelp: '로그인할 때 쓰는 아이디의 형태를 고르세요. 아래 칸의 이름과 예시만 바뀌고, 자동 입력 방식은 같습니다.',
   idTypes: { email: '이메일', username: '사용자 이름', phone: '전화번호' },
   idLabel: { email: '이메일 주소', username: '사용자 이름', phone: '전화번호' },
   idHelp: {
@@ -243,7 +241,6 @@ export const FORM = {
   /** The keychain value rule in short (protocol 1.3); other refused letters and the length are said on send. */
   secretHelp: '한글과 앞뒤 공백은 쓸 수 없습니다.',
   secretConfirmLabel: '비밀번호 다시 입력',
-  secretConfirmHelp: '이 값은 보낸 뒤에 맞게 입력했는지 확인할 방법이 없어서, 같은 값을 한 번 더 받아 두 칸을 비교합니다.',
   passwordMismatch: '두 칸의 값이 다릅니다. 같은 비밀번호를 다시 입력하세요.',
   otpSecretLabel: '2차 인증 키(선택)',
   /** Name of the button that opens the explanation next to the label. */
@@ -255,7 +252,6 @@ export const FORM = {
     '`otpauth://totp/`로 시작하는 주소도 받습니다.',
     '로그인할 때마다 받는 6자리 인증번호가 아닙니다.',
     '넣어 두면 사이트가 6자리 번호를 물을 때 Hermes가 6자리 번호를 직접 만들어 입력합니다.',
-    '비워 두고 같은 아이디의 로그인을 덮어쓰면 예전 2차 인증 키가 그대로 남습니다.',
   ],
   otpLabel: '일회용 코드',
   otpHelp: '문자나 인증 앱에 표시된 코드를 입력하세요. 예: 123456',
@@ -267,7 +263,6 @@ export const FORM = {
   /** Button text while a saved kind is being stored (the A.12 line is shown above the button). */
   saving: '저장 중…',
   afterSubmit: '이 링크는 한 번만 열립니다. 이 창을 닫거나 새로 고치면 다시 열 수 없습니다.',
-  timeoutNote: '남은 시간이 끝나면 입력한 값을 지우고, 이 링크는 더 쓸 수 없게 됩니다.',
   cancel: '요청 거절',
   cancelConfirm: '요청을 거절할까요? 이 링크는 다시 열 수 없습니다.',
   cancelYes: '요청 거절하기',
@@ -382,7 +377,7 @@ export type DoneText = {
 /** A save that made the profile keychain file (protocol 화면이 보여 줄 것, `keychain_created`). */
 export const keychainCreated = (file: string) => [
   `키체인 \`${file}\`을 새로 만들었습니다. 처음 비밀번호는 프로필 이름입니다.`,
-  '이 장비를 여러 사람이 쓰면 비밀번호를 바꾸세요(`/secure-input keychain-password`).',
+  '이 장비를 여러 사람이 쓰면 Hermes에게 키체인 비밀번호를 바꿔 달라고 하세요.',
 ]
 
 function doneStore(r: StoreResult, open: OpenResponse, chosenProfile: string): DoneStore {
@@ -415,7 +410,10 @@ function doneStore(r: StoreResult, open: OpenResponse, chosenProfile: string): D
     idents.push({ term: '사이트 주소', value: r.origin || open.target.origin || '' })
   } else {
     const kc = open.target.keychain
-    if (r.keychain_file) idents.push({ term: STORES.keychainFileCaption, value: r.keychain_file })
+    // An allow-list item names the default keychain it went to, when the server read it (protocol 3.1, 3.2).
+    const listed = r.listed === true || kc?.listed === true
+    const file = r.keychain_file || (listed ? r.default_keychain || kc?.default_keychain : null)
+    if (file) idents.push({ term: STORES.keychainFileCaption, value: file })
     idents.push({ term: '키체인 항목 이름', value: r.service || kc?.service || '' })
     idents.push({ term: '키체인 계정 이름', value: r.account || kc?.account || '' })
     if (status === 'saved' && r.new_item) notes.push(A12.newItem)
@@ -673,11 +671,6 @@ export function endText(reason: EndReason, r?: Requester, facts: EndFacts = {}):
         heading,
         lines: [
           ...deadlineLines(facts),
-          // The Slack link message is edited to the expiry result (secure_input/plugin.py finish(),
-          // secure_input/notify.py result_text()).
-          'Slack 대화에도 시간이 지났다는 결과가 표시됩니다.',
-          // The requesting tool call returns status "expired" (secure_input/plugin.py, result()).
-          ...(r?.type === 'agent' ? ['요청한 AI 모델에도 시간이 지났다고 전달됩니다.'] : []),
           newLink(r),
         ],
       }
@@ -686,9 +679,6 @@ export function endText(reason: EndReason, r?: Requester, facts: EndFacts = {}):
         heading,
         lines: [
           ...cancelledLines(facts),
-          'Slack 대화에도 거절 결과가 표시됩니다.',
-          // The requesting tool call returns status "cancelled", reason user_cancelled (secure_input/plugin.py, result()).
-          ...(r?.type === 'agent' ? ['요청한 AI 모델에도 거절했다고 전달됩니다.'] : []),
           `나중에 다시 넣으려면 ${newLink(r)}`,
           '이 창을 닫아도 됩니다.',
         ],

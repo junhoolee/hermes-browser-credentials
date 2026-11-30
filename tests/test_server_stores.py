@@ -146,7 +146,8 @@ def test_open_answer_lists_every_store_of_the_kind(spec_dict, static_dir):
     assert body["target"]["overwrite"] is False
     assert body["target"]["keychain"] == {"id": "exa-api-key", "service": KC_SERVICE,
                                           "account": "hermes-secure-input", "listed": False, "new_item": True,
-                                          "label": None, "used_by": None, "keychain_file": "hermes-default"}
+                                          "label": None, "used_by": None, "keychain_file": "hermes-default",
+                                          "default_keychain": None}
 
 
 def test_open_answer_for_a_listed_secret(spec_dict, static_dir):
@@ -159,7 +160,7 @@ def test_open_answer_for_a_listed_secret(spec_dict, static_dir):
     assert t["keychain"] == {"id": "example-vault-password", "service": "example-unlock-item",
                              "account": "example-unlock-item", "listed": True, "new_item": False,
                              "label": "Example Vault 비밀번호", "used_by": "Example Vault 자동 잠금 해제 스크립트",
-                             "keychain_file": None}
+                             "keychain_file": None, "default_keychain": None}
 
 
 def test_open_answer_login_and_otp(spec_dict, static_dir):
@@ -185,7 +186,8 @@ def test_unusable_default_keychain_name(spec_dict, static_dir):
     assert kc_row["ident"] is None and kc_row["exists"] is None and kc_row["available"] is False
     assert kc_row["unavailable_reason"] == "keychain_name_invalid"
     assert t["keychain"] == {"id": None, "service": None, "account": None, "listed": False, "new_item": False,
-                             "label": None, "used_by": None, "keychain_file": None}
+                             "label": None, "used_by": None, "keychain_file": None,
+                             "default_keychain": None}
     assert h.ctx.store.calls[0]["keychain"] is None
 
 
@@ -291,7 +293,8 @@ def test_all_saved_answer_result_and_log(spec_dict, static_dir, hermes_root, can
                "profile": "default"}
     kc_row = {"store": "keychain", "saved": True, "replaced": False, "error": None, "service": KC_SERVICE,
               "account": "hermes-secure-input", "listed": False, "new_item": True, "tmp_left": False,
-              "main_touched": True, "main_created": False, "keychain_file": "hermes-default", "keychain_created": False}
+              "main_touched": True, "main_created": False, "keychain_file": "hermes-default", "keychain_created": False,
+              "default_keychain": None}
     storage_ = {"profile": "default", "origin": None, "env_var": "EXA_API_KEY", "item_id": None, "type": "env"}
     assert r.json() == {"ok": True, "result": {"status": "saved", "partial": False, "stores": [env_row, kc_row],
                                                "storage": storage_, "label": "Exa API key"}}
@@ -340,7 +343,7 @@ def test_partial_save_answer_result_and_log(spec_dict, static_dir, hermes_root, 
                                  "error": "keychain_write_failed", "service": KC_SERVICE,
                                  "account": "hermes-secure-input", "listed": False, "new_item": True,
                                  "tmp_left": False, "main_touched": True, "main_created": False,
-                                 "keychain_file": "hermes-default", "keychain_created": False}
+                                 "keychain_file": "hermes-default", "keychain_created": False, "default_keychain": None}
     assert audit(hermes_root)[-1]["detail"]["partial"] is True
 
 

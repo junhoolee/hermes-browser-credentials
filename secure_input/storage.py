@@ -134,7 +134,13 @@ def keychain_ident(kc: dict, profile) -> dict:
     listed = kc.get("listed") is True
     own_file = None if listed or not isinstance(profile, str) or not profile else f"hermes-{profile}"
     return {"service": kc.get("service"), "account": kc.get("account"), "listed": listed,
-            "keychain_file": own_file, "keychain_created": False}
+            "keychain_file": own_file, "keychain_created": False, "default_keychain": None}
+
+
+def _keychain_name(raw) -> Optional[str]:
+    """The default keychain's name of an allow-list item's check line (docs/protocol.md 3.1): a non-empty string,
+    else ``None``."""
+    return raw if isinstance(raw, str) and raw else None
 
 
 def _identifiers(raw) -> Optional[list]:
@@ -157,6 +163,8 @@ def _preflight_line(mod, request: dict, store: str = "") -> dict:
     line = {"available": available, "reason": reason, "exists": exists}
     if store == "hermes_vault" and _identifiers(res.get("identifiers")) is not None:
         line["identifiers"] = _identifiers(res.get("identifiers"))
+    if store == "keychain" and _keychain_name(res.get("default_keychain")) is not None:
+        line["default_keychain"] = res["default_keychain"]
     return line
 
 
@@ -337,6 +345,8 @@ def _take_line(result: dict, raw: bytes, chosen) -> None:
         line = {"available": ev.get("available") is True, "reason": ev.get("reason"), "exists": ev.get("exists")}
         if ev["store"] == "hermes_vault" and _identifiers(ev.get("identifiers")) is not None:
             line["identifiers"] = _identifiers(ev.get("identifiers"))
+        if ev["store"] == "keychain" and _keychain_name(ev.get("default_keychain")) is not None:
+            line["default_keychain"] = ev["default_keychain"]
         result["preflight"][ev["store"]] = line
     elif kind == "store" and ev.get("store") in chosen:
         result["stores"][ev["store"]] = {k: v for k, v in ev.items() if k not in ("event", "store")}

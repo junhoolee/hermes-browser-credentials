@@ -95,9 +95,10 @@ describe('first screen (API key)', () => {
     for (const r of [AGENT, USER]) {
       const lines = endText('cancelled', r).lines.join(' ')
       expect(lines).not.toContain('취소')
-      expect(lines).toContain('Slack 대화에도 거절 결과가 표시됩니다.')
+      // Screen copy decisions 2026-11-30: the Slack and AI-model lines of the cancelled screen are gone.
+      expect(lines).not.toContain('Slack 대화에도 거절 결과가 표시됩니다.')
+      expect(lines).not.toContain('요청한 AI 모델에도 거절했다고 전달됩니다.')
     }
-    expect(endText('cancelled', AGENT).lines).toContain('요청한 AI 모델에도 거절했다고 전달됩니다.')
   })
 })
 
@@ -110,7 +111,10 @@ describe('overwrite sentences (protocol 13, 화면이 보여 줄 것)', () => {
   it('a store the server would not overwrite has its own reason sentence', () => {
     expect(reasonText('would_overwrite')).toBe('이미 값이 있어 저장하지 않았습니다.')
     expect(reasonText('otp_keep_failed')).toContain('예전 2차 인증 키를 옮기지 못해 저장하지 않았습니다.')
-    expect(reasonText('keychain_locked')).toContain('`/secure-input keychain-unlock`')
+    // Screen copy decisions 2026-11-30: words instead of the command.
+    expect(reasonText('keychain_locked')).toBe(
+      '키체인이 잠겨 있고 비밀번호가 바뀌어 Hermes가 스스로 열 수 없습니다. Hermes에게 키체인 잠금 해제를 요청하거나, 키체인 저장을 끄고 다시 보내세요.',
+    )
   })
 
   it('the done screen says 덮어썼습니다 for a replaced value', () => {
@@ -155,7 +159,8 @@ describe('third screen (done)', () => {
     const row = t.stores?.[0]
     expect(row?.idents).toContainEqual({ term: '키체인 이름', value: 'hermes-default' })
     expect(row?.notes.join(' ')).toContain('키체인 `hermes-default`을 새로 만들었습니다. 처음 비밀번호는 프로필 이름입니다.')
-    expect(row?.notes.join(' ')).toContain('`/secure-input keychain-password`')
+    expect(row?.notes).toContain('이 장비를 여러 사람이 쓰면 Hermes에게 키체인 비밀번호를 바꿔 달라고 하세요.')
+    expect(row?.notes.join(' ')).not.toContain('/secure-input')
   })
 })
 
@@ -166,8 +171,9 @@ describe('fourth screen (site login): 2차 인증 키', () => {
     expect(info).toContain('QR 코드')
     expect(info).toContain('6자리 인증번호가 아닙니다')
     expect(info).toContain('Hermes가 6자리 번호를 직접 만들어')
-    // docs/protocol.md 화면이 보여 줄 것, 2차 인증 키 칸: an empty field on an overwrite keeps the old key.
-    expect(info).toContain('비워 두고 같은 아이디의 로그인을 덮어쓰면 예전 2차 인증 키가 그대로 남습니다.')
+    // Screen copy decisions 2026-11-30: the line about an empty field on an overwrite is gone; four lines stay.
+    expect(FORM.otpSecretInfo).toHaveLength(4)
+    expect(info).not.toContain('비워 두고 같은 아이디의 로그인을 덮어쓰면')
     expect(FORM.otpSecretInfoButton).toBe('2차 인증 키 설명')
   })
 })

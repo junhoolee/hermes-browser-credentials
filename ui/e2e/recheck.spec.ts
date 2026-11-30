@@ -90,8 +90,6 @@ test.describe('RC-1: the failed save made the keychain item', () => {
     await expect(page.getByTestId('end-screen').locator('li')).toHaveText([
       '보낸 값은 저장하지 못했습니다.',
       CREATED_CANCEL,
-      'Slack 대화에도 거절 결과가 표시됩니다.',
-      '요청한 AI 모델에도 거절했다고 전달됩니다.',
       '나중에 다시 넣으려면 링크를 받은 Slack 대화에서 Hermes에게 다시 요청하세요.',
       '이 창을 닫아도 됩니다.',
     ])
@@ -129,8 +127,6 @@ test.describe('RC-2: the submit window passes after a retryable failure', () => 
       '입력 칸에 남아 있던 값은 지웠습니다.',
       TOUCHED_DEADLINE,
       TMP_LEFT,
-      'Slack 대화에도 시간이 지났다는 결과가 표시됩니다.',
-      '요청한 AI 모델에도 시간이 지났다고 전달됩니다.',
       '링크를 받은 Slack 대화에서 Hermes에게 다시 요청하세요.',
     ])
     await expect(end).not.toContainText('보내지 않았습니다.')

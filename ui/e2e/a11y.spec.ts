@@ -360,6 +360,31 @@ for (const scheme of ['light', 'dark'] as const) {
       await scan(page, info.project.name, 'end-cancelled', scheme)
     })
 
+    // Screen copy decisions 2026-11-30: the two keychain screens whose sentence changed.
+    test('done: the save made the profile keychain file', async ({ page }, info) => {
+      await mockServer(page, 'D2', { successLines: { keychain: { keychain_created: true } } })
+      await page.goto(PAGE_PATH)
+      await page.getByLabel('비밀번호', { exact: true }).fill('SECRET-CANARY-axe')
+      await page.getByLabel('비밀번호 다시 입력', { exact: true }).fill('SECRET-CANARY-axe')
+      await page.getByTestId('submit').click()
+      await expect(page.getByTestId('done-screen')).toContainText('새로 만들었습니다')
+      await scan(page, info.project.name, 'D2-done-keychain-created', scheme)
+    })
+
+    test('store unavailable: the keychain file is locked', async ({ page }, info) => {
+      await mockServer(page, 'D2', {
+        submitReplies: [
+          { status: 422, body: { ok: false, error_code: 'store_unavailable', message: 'x', stores: [{ store: 'keychain', reason: 'keychain_locked' }] } },
+        ],
+      })
+      await page.goto(PAGE_PATH)
+      await page.getByLabel('비밀번호', { exact: true }).fill('SECRET-CANARY-axe')
+      await page.getByLabel('비밀번호 다시 입력', { exact: true }).fill('SECRET-CANARY-axe')
+      await page.getByTestId('submit').click()
+      await expect(page.getByTestId('store-alert')).toBeVisible()
+      await scan(page, info.project.name, 'D2-unavailable-locked', scheme)
+    })
+
     test('end screen: submit time passed', async ({ page }, info) => {
       await mockServer(page, 'A', { openPatch: { submit_deadline_s: 2 } })
       await page.goto(PAGE_PATH)

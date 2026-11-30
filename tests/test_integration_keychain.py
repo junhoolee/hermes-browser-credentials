@@ -31,7 +31,7 @@ SVC = "hermes-secure-input.test-integration"
 ACCT = "hermes-secure-input"
 RID = "0123456789abcdef0123456789abcdef"
 ROW_KEYS = {"saved", "replaced", "error", "service", "account", "listed", "new_item", "tmp_left", "main_touched",
-            "main_created", "keychain_file", "keychain_created"}
+            "main_created", "keychain_file", "keychain_created", "default_keychain"}
 
 BOOT = r"""
 import functools, json, sys
@@ -130,7 +130,8 @@ def test_new_item_save_makes_three_security_calls_after_a_one_call_check(python,
     assert set(row) == ROW_KEYS
     assert row == {"saved": True, "replaced": False, "error": None, "service": SVC, "account": ACCT, "listed": False,
                    "new_item": True, "tmp_left": False, "main_touched": False,
-                   "main_created": True, "keychain_file": "hermes-default", "keychain_created": False}
+                   "main_created": True, "keychain_file": "hermes-default", "keychain_created": False,
+                   "default_keychain": None}
 
 
 def test_new_profile_file_is_made_by_the_save_and_reported(python, sec, hermes_root, canary):
@@ -168,7 +169,8 @@ def test_existing_item_save_makes_seven_security_calls_with_the_profile_file(
     assert set(row) == ROW_KEYS
     assert row == {"saved": True, "replaced": True, "error": None, "service": SVC, "account": ACCT, "listed": False,
                    "new_item": False, "tmp_left": False, "main_touched": True,
-                   "main_created": False, "keychain_file": "hermes-default", "keychain_created": False}
+                   "main_created": False, "keychain_file": "hermes-default", "keychain_created": False,
+                   "default_keychain": None}
 
 
 @pytest.mark.parametrize("existing", [False, True])

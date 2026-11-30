@@ -108,19 +108,18 @@ describe('R3-2 (b): the cancelled screen', () => {
 
   it('nothing was sent: unchanged', () => {
     expect(endText('cancelled', AGENT).lines[0]).toBe('아무 값도 보내지 않았습니다.')
-    expect(first({ sent: false, touched: false })).toEqual(['아무 값도 보내지 않았습니다.', 'Slack 대화에도 거절 결과가 표시됩니다.'])
+    // Screen copy decisions 2026-11-30: no Slack or AI-model line follows.
+    expect(first({ sent: false, touched: false })).toEqual(['아무 값도 보내지 않았습니다.', '나중에 다시 넣으려면 링크를 받은 Slack 대화에서 Hermes에게 다시 요청하세요.'])
   })
 
   it('a submit was answered and no keychain item was touched', () => {
-    expect(first({ sent: true, touched: false })).toEqual(['보낸 값은 저장하지 못했습니다.', 'Slack 대화에도 거절 결과가 표시됩니다.'])
+    expect(first({ sent: true, touched: false })).toEqual(['보낸 값은 저장하지 못했습니다.', '나중에 다시 넣으려면 링크를 받은 Slack 대화에서 Hermes에게 다시 요청하세요.'])
   })
 
   it('a submit answer had main_touched true: the old value may have changed, see Slack', () => {
     expect(endText('cancelled', AGENT, { sent: true, touched: true }).lines).toEqual([
       '보낸 값은 저장하지 못했습니다.',
       '보낸 값을 키체인 항목에 쓰기 시작했으므로, 그 항목에 있던 예전 값이 바뀌었을 수 있습니다. Slack 대화의 거절 결과 메시지를 확인하세요.',
-      'Slack 대화에도 거절 결과가 표시됩니다.',
-      '요청한 AI 모델에도 거절했다고 전달됩니다.',
       '나중에 다시 넣으려면 링크를 받은 Slack 대화에서 Hermes에게 다시 요청하세요.',
       '이 창을 닫아도 됩니다.',
     ])
@@ -129,7 +128,7 @@ describe('R3-2 (b): the cancelled screen', () => {
   it('a one-time code that was sent says it was not delivered, never "saved"', () => {
     expect(first({ sent: true, touched: false, code: true })).toEqual([
       '보낸 코드는 로그인 화면에 전달하지 못했습니다.',
-      'Slack 대화에도 거절 결과가 표시됩니다.',
+      '나중에 다시 넣으려면 링크를 받은 Slack 대화에서 Hermes에게 다시 요청하세요.',
     ])
   })
 

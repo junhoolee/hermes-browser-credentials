@@ -139,8 +139,15 @@ function StoreRowItem({
   const describedBy = [row.fixed ? stateId : null, blocked ? blockedId : null, warning ? warnId : null].filter(Boolean).join(' ') || undefined
   const kc = row.store === 'keychain' ? open.target.keychain : undefined
   const ident = row.store === 'keychain' ? (kc?.service ?? row.ident) : row.ident
-  // A plugin-owned keychain item goes to the chosen profile's keychain file (protocol 3.1, 8.4).
-  const keychainFile = kc && kc.listed !== true && kc.keychain_file ? `hermes-${profile}` : null
+  // A plugin-owned keychain item goes to the chosen profile's keychain file (protocol 3.1, 8.4); an allow-list item to
+  // the Mac's default keychain, named only when the server read it.
+  const keychainFile = !kc
+    ? null
+    : kc.listed !== true
+      ? kc.keychain_file
+        ? `hermes-${profile}`
+        : null
+      : kc.default_keychain || null
   const unavailable = failedReason ?? (row.available ? null : row.unavailable_reason)
 
   return (

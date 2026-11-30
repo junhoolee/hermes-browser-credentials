@@ -421,8 +421,9 @@ def run_save(fake, request):
 
 
 RESULT_KEYS = {"saved", "replaced", "error", "service", "account", "listed", "new_item", "tmp_left",
-               "main_touched", "main_created", "keychain_file", "keychain_created"}
-FILE_FIELDS = {"keychain_file": f"hermes-{PROFILE}", "keychain_created": False}  # the fixture's file was there
+               "main_touched", "main_created", "keychain_file", "keychain_created", "default_keychain"}
+# the fixture's file was there; the plugin's own item names no default keychain (docs/protocol.md 3.1)
+FILE_FIELDS = {"keychain_file": f"hermes-{PROFILE}", "keychain_created": False, "default_keychain": None}
 
 
 # ---- constants (A.1) ---------------------------------------------------------------------------
@@ -614,7 +615,8 @@ def test_preflight_existing_item_with_security_in_acl_is_available(fake):
 def test_preflight_existing_listed_item_dumps_the_default_keychain(fake):
     fake.add_item("example-like", "example-like", "old")
     res = keychain.preflight(req(service="example-like", account="example-like", listed=True), **kc_kw(fake))
-    assert res == {"available": True, "reason": None, "exists": True}
+    # default_keychain: the name of the fake's default keychain path (docs/protocol.md 3.1)
+    assert res == {"available": True, "reason": None, "exists": True, "default_keychain": "login"}
     assert [c["argv"] for c in fake.calls()][-1] == ["dump-keychain", "-a", DEFAULT_KC]
 
 

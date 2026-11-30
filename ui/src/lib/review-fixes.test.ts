@@ -43,9 +43,14 @@ describe('the spoken clock (L1) leaves out a zero unit', () => {
   })
 })
 
-describe('the keychain password help (M4)', () => {
-  it('says going back to the profile name', () => {
-    expect(KEYCHAIN_FILE.newHelp[2]).toBe('비밀번호를 프로필 이름으로 되돌리면 잠겨도 Hermes가 다시 스스로 엽니다.')
+describe('the keychain password help (M4, screen copy decisions 2026-11-30)', () => {
+  it('says the new password is not kept, and no longer says going back to the profile name', () => {
+    expect(KEYCHAIN_FILE.newHelp).toEqual([
+      '한글과 앞뒤 공백은 쓸 수 없습니다.',
+      '여기 넣는 새 비밀번호는 Hermes가 어디에도 적어 두지 않습니다. 잊으면 이 키체인에 든 값을 꺼낼 수 없습니다.',
+    ])
+    expect(KEYCHAIN_FILE.newHelp.join(' ')).not.toContain('비밀번호를 프로필 이름으로 되돌리면')
+    expect(KEYCHAIN_FILE.newHelp.join(' ')).not.toContain('바꾼 비밀번호')
   })
 })
 

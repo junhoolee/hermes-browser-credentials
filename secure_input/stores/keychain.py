@@ -273,7 +273,22 @@ def _preflight(request: dict, security_path: str, keychain_dir, lock_probe) -> d
     # 4. value rules and line length, only after a submit
     _check_lines(request, service, account, None)
     # 5. does the item exist (no value read); right before a save, an item that is there needs ``overwrite``
-    return _item_checks(request, security_path, service, account, keychain_path, None)
+    res = _item_checks(request, security_path, service, account, keychain_path, None)
+    res["default_keychain"] = keychain_name(keychain_path)
+    return res
+
+
+def keychain_name(path) -> str | None:
+    """The name the page shows for a keychain path (docs/protocol.md 3.1): its file name without a trailing
+    ``.keychain-db`` or ``.keychain``; ``None`` when nothing is left."""
+    if not isinstance(path, str):
+        return None
+    name = os.path.basename(path.rstrip("/"))
+    for suffix in (".keychain-db", ".keychain"):
+        if name.endswith(suffix):
+            name = name[:-len(suffix)]
+            break
+    return name or None
 
 
 def _item_checks(request: dict, security_path: str, service: str, account: str, dump_path: str,
@@ -328,7 +343,7 @@ def save(request: dict, *, security_path: str = SECURITY_PATH, keychain_dir=None
            "account": request.get("account") if is_dict else None,
            "listed": bool(request.get("listed")) if is_dict else False,
            "new_item": False, "tmp_left": False, "main_touched": False, "main_created": False,
-           "keychain_file": None, "keychain_created": False}
+           "keychain_file": None, "keychain_created": False, "default_keychain": None}
     state = {"tmp_made": False, "tmp_service": None, "kc_path": None}
     try:
         _save(request, security_path, keychain_dir, lock_probe, row, state)
@@ -389,6 +404,8 @@ def _save(request: dict, security_path: str, keychain_dir, lock_probe, row: dict
             raise _Stop(got["error"] or "keychain_unavailable", False)
         created = row["keychain_created"] = got["created"] is True
         state["kc_path"] = kc_path
+    else:
+        row["default_keychain"] = keychain_name(_DEFAULT_KEYCHAIN.get(security_path))
     main_line = _add_line(service, account, value, kc_path)
     # (가) does the item exist (a file this save just made holds nothing)
     exists = False if created else _exists(security_path, service, account, kc_path)

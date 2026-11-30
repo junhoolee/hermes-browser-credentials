@@ -19,9 +19,11 @@ def test_the_overwrite_warning_is_above_the_send_button_with_the_store_name():
     assert "설정 파일(.env): 이 변수에는 이미 값이 있습니다." in row and "Mac 키체인: 이 이름의 항목에 이미 값이 있습니다." in row
 
 
-def test_the_password_help_says_going_back_to_the_profile_name():
+def test_the_password_help_says_the_new_password_is_not_written_down():
+    """Screen copy decisions 2026-11-30: the going-back line is gone and the wording names the new password."""
     row = next(line for line in DOC.splitlines() if line.startswith("| 키체인 비밀번호 바꾸기 | 새 비밀번호를 정하는 칸 옆 |"))
-    assert "비밀번호를 프로필 이름으로 되돌리면 잠겨도 Hermes가 다시 스스로 연다" in row
+    assert "여기 넣는 새 비밀번호는 Hermes가 어디에도 적어 두지 않습니다. 잊으면 이 키체인에 든 값을 꺼낼 수 없습니다." in row
+    assert "되돌리면" not in row and "바꾼 비밀번호" not in row
 
 
 def test_the_lock_setting_is_also_applied_when_the_unlock_tool_meets_an_open_file():

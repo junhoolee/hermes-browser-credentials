@@ -2,7 +2,7 @@
 //   ui/captures/axe-results.json  (every scan, every violation with its nodes)
 //   ui/captures/axe-summary.md    (violations per screen by impact)
 // and the same two files into docs/ui-review/, which the screen review record (web-design-guidelines.md) cites.
-// Skips writing when the run did not cover all 140 scans (e.g. a filtered run), so a partial run never
+// Skips writing when the run did not cover every scan of SCREENS (e.g. a filtered run), so a partial run never
 // overwrites the full record. The output holds no timestamps, so an unchanged page gives unchanged files.
 
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
@@ -45,6 +45,8 @@ const SCREENS: Record<string, string> = {
   'end-cancelled-created': '끝 화면: 키체인 항목을 새로 만든 저장 실패 뒤 취소(재확인 RC-1)',
   'end-too-many-created': '끝 화면: 키체인 항목을 새로 만든 저장 실패 뒤 시도 횟수를 넘음(시나리오 D2, 2차 재확인 RC2-3)',
   'end-unknown': '끝 화면: 저장 결과를 확인하지 못함',
+  'D2-done-keychain-created': '완료 화면, 시나리오 D2(저장이 프로필 키체인 파일을 새로 만듦)',
+  'D2-unavailable-locked': '쓸 수 없는 저장 위치 오류(시나리오 D2, 키체인 파일이 잠김)',
 }
 const SCHEMES = ['light', 'dark']
 const IMPACTS = ['critical', 'serious', 'moderate', 'minor'] as const

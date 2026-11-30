@@ -324,6 +324,28 @@ for (const scheme of ['light', 'dark'] as const) {
         await capture(page, scheme, 'too-many-created')
       })
 
+      // Screen copy decisions 2026-11-30: the saved screen of a save that made the profile keychain file, and the
+      // send alert of a locked keychain file whose password was changed.
+      test('done: the save made the profile keychain file', async ({ page }) => {
+        await open(page, 'D2', { successLines: { keychain: { keychain_created: true } } })
+        await fillSecret(page)
+        await page.getByTestId('submit').click()
+        await expect(page.getByTestId('done-screen')).toContainText('새로 만들었습니다')
+        await capture(page, scheme, 'done-keychain-created')
+      })
+
+      test('store unavailable: the keychain file is locked', async ({ page }) => {
+        await open(page, 'D2', {
+          submitReplies: [
+            { status: 422, body: { ok: false, error_code: 'store_unavailable', message: 'x', stores: [{ store: 'keychain', reason: 'keychain_locked' }] } },
+          ],
+        })
+        await fillSecret(page)
+        await page.getByTestId('submit').click()
+        await expect(page.getByTestId('store-alert')).toBeVisible()
+        await capture(page, scheme, 'unavailable-locked')
+      })
+
       // Copy review 2026-11-28: the new screens and the warnings by the send button.
       test('login form: 2FA key explanation open', async ({ page }) => {
         await open(page, 'B')

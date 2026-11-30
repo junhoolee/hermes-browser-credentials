@@ -218,7 +218,8 @@
                "scope": "mac", "ident": "example-unlock-item", "available": true, "unavailable_reason": null,
                "exists": true, "overwrite_allowed": true}],
             "keychain": {"id": "example-vault-password", "service": "example-unlock-item", "account": "example-unlock-item",
-                         "listed": true, "new_item": false, "label": "...", "used_by": "...", "keychain_file": null}},
+                         "listed": true, "new_item": false, "label": "...", "used_by": "...",
+                         "keychain_file": null, "default_keychain": "login"}},
  "server_public_key": "<base64url, P-256 비압축 점 65바이트>",
  "sid": "<base64url, 32바이트>",
  "submit_deadline_s": 300, "opened_at": "<ISO 8601>"}
@@ -246,6 +247,7 @@
   - `keychain_password`: 서버는 요청을 만들 때 저장 프로세스를 `phase: "inspect"`로 한 번 띄워 파일의 상태를 읽는다(8.6절). `exists`는 파일이 있는지다. `needs_current`는 상태가 `changed`일 때 참이다. 그때 화면은 "지금 비밀번호" 칸을 보인다. 상태가 `initial`이면 플러그인이 지금 비밀번호(프로필 이름)를 알므로 묻지 않는다. 파일이 없거나 점검이 답하지 않으면 `exists`와 `needs_current`는 거짓이다. 그때 제출은 새 비밀번호로 파일을 만든다.
   - `keychain_unlock`: `{"name": "hermes-<프로필>", "exists": true, "needs_current": true}`로 늘 같다. 이 요청은 잠긴 `changed` 파일에만 만들어진다(11.5절).
 - `target.keychain.keychain_file`은 이 플러그인 전용 항목(`listed` 거짓)이면 요청한 프로필의 키체인 파일 이름 `hermes-<프로필>`(8.4절)이고, 허용 목록 항목이거나 이름이 없는 키체인이면 `null`이다. 화면은 이 값을 보여 주기만 한다. 사용자가 화면에서 프로필을 바꾸면 저장은 바꾼 프로필의 파일에 간다. 그래서 화면은 `hermes-<바꾼 프로필>`로 보여도 된다.
+- `target.keychain.default_keychain`은 허용 목록 항목(`listed` 참)이 저장될 그 Mac의 기본 키체인 이름이다. 요청을 만들 때의 점검(6.1절)이 `security default-keychain`으로 읽은 경로의 파일 이름에서 끝의 `.keychain-db` 또는 `.keychain`을 뗀 문자열이다(예: `/Users/x/Library/Keychains/login.keychain-db`이면 `login`). 두 접미사 어느 것도 아니면 파일 이름 그대로다. 위 예시의 `login`은 기본 키체인을 바꾸지 않은 Mac의 값이고, 기본 키체인을 바꾼 Mac에서는 그 키체인의 이름이다. 경로를 읽지 못했거나(시간 초과, 종료 코드가 0이 아님, 빈 출력) 점검이 답하지 않았거나, 전용 항목이거나 이름이 없는 키체인이면 `null`이다. 서버는 이름을 지어내지 않는다. 화면은 문자열일 때만 전용 항목의 `keychain_file`과 같은 자리, 같은 캡션("키체인 이름")으로 보이고, `null`이거나 칸이 없으면(이 칸이 없던 서버) 그 줄을 보이지 않는다. `keychain_file`의 뜻은 바뀌지 않는다.
 
 ### 3.2 제출 `POST /<토큰>/api/submit`
 
@@ -287,6 +289,7 @@
 | `has_otp`, `removed_count`, `replace_error`, `otp_kept` | `hermes_vault` | 부모에게 가는 결과에만 있다. 제출 응답에는 넣지 않는다. `otp_kept`는 예전 로그인의 2차 인증 키를 새 항목으로 옮겼으면 참이다(9.2절). |
 | `service`, `account`, `listed` | `keychain` | 항목 이름과 허용 목록에서 왔는지 |
 | `keychain_file` | `keychain` | 전용 항목이면 쓴 키체인 파일의 이름 `hermes-<프로필>`(8.4절), 허용 목록 항목이면 `null`. 결과 줄이 오지 않았어도 서버가 채운다. |
+| `default_keychain` | `keychain` | 허용 목록 항목이면 쓴 기본 키체인의 이름(3.1절 `target.keychain.default_keychain`과 같은 규칙), 전용 항목이거나 읽지 못했으면 `null`. 결과 줄이 오지 않았으면 `null`(서버가 채운 값)이다. 화면만 쓴다. 부모의 도구 결과(`plugin.TOOL_ROW_KEYS`), 로그, Slack 글에는 넣지 않는다. |
 | `keychain_created` | `keychain` | 이번 저장이 키체인 파일을 새로 만들었으면 참, 아니면 거짓. 허용 목록 항목은 늘 거짓이다. 결과 줄이 오지 않았으면 거짓(서버가 채운 값)이다. |
 | `new_item` | `keychain` | 저장할 때 쓰기 순서 (가)에서 항목이 없었고 `listed`가 거짓이면 참. 여는 응답의 `keychain.new_item`과 다를 수 있다. |
 | `tmp_left` | `keychain` | 임시 항목이 남았으면 참, 아니면 거짓, 결과 줄이 오지 않았으면 `null` |
@@ -342,7 +345,7 @@
   - `{"kind": "keychain_unlock", "target_profile": "...", "password": "..."}` (`stores` 칸이 없다)
 - 다음 가운데 하나라도 어기면 `invalid_payload`다.
   - 평문의 `kind`가 요청의 `kind`와 같다. 모르는 칸이 없다(`login`의 `otp_secret`만 빠져도 된다).
-  - `target_profile`은 여는 응답의 `profiles` 안에 있다. `profile_editable`이 거짓이거나 `secret`이면 요청한 프로필과 같다. 화면은 `secret`에서 프로필 고르기를 보여 주지 않고 요청한 프로필을 그대로 보낸다. `secret`의 `target_profile`은 로그를 남길 프로필이고, 플러그인 전용 항목이면 값이 저장될 키체인 파일(`hermes-<프로필>`)의 프로필이다. Slack 링크 메시지의 프로필 줄은 플러그인 전용 항목이면 "저장될 프로필: <프로필> (키체인 hermes-<프로필>)", 허용 목록 항목이면 "로그를 남길 프로필: <프로필> (허용 목록 항목은 로그인 키체인에 있어 프로필과 무관합니다)"다(`notify._profile_line`).
+  - `target_profile`은 여는 응답의 `profiles` 안에 있다. `profile_editable`이 거짓이거나 `secret`이면 요청한 프로필과 같다. 화면은 `secret`에서 프로필 고르기를 보여 주지 않고 요청한 프로필을 그대로 보낸다. `secret`의 `target_profile`은 로그를 남길 프로필이고, 플러그인 전용 항목이면 값이 저장될 키체인 파일(`hermes-<프로필>`)의 프로필이다. Slack 링크 메시지의 프로필 줄은 플러그인 전용 항목이면 "저장될 프로필: <프로필> (키체인 hermes-<프로필>)", 허용 목록 항목이면 "로그를 남길 프로필: <프로필> (허용 목록 항목은 Mac 기본 키체인에 있어 프로필과 무관합니다)"다(`notify._profile_line`).
   - `stores`는 필수이고, 1개 이상이고, 겹치지 않고, 여는 응답의 저장소 이름의 부분집합이고, `fixed`인 저장소를 모두 포함한다.
   - 1.3절의 한도와 한 줄 규칙. `api_key`의 `value`는 ASCII다. `secret`의 `value`는 키체인 값 규칙을 지킨다(두 번 입력의 비교는 화면이 한다).
 - `keychain_password`와 `keychain_unlock`: `target_profile`은 요청한 프로필과 같아야 한다. 비밀번호 칸(`new_password`, `current_password`, `password`)은 모두 키체인 비밀번호 규칙(1.5절, 키체인 값 규칙과 같다)을 지킨다. "새 비밀번호 확인" 칸은 화면에서만 비교하고 서버에 보내지 않는다. 같은 값을 두 번 보내도 서버가 더 확인할 수 있는 것이 없기 때문이다. 모르는 칸(`stores`, `confirm_password` 등)이 있으면 `invalid_payload`다.
@@ -532,7 +535,7 @@ POST는 `Content-Type: application/json`만 받는다(`; charset=utf-8` 같은 �
 1. 형식이 틀린 입력(모르는 `phase`, 빈 `stores`, 모르거나 겹친 저장소)은 `{"event": "done", "ok": false, "error": "internal_error"}`, 종료 코드 3이다.
 2. `kind`가 저장 종류가 아니거나 그 종류가 고를 수 없는 저장소가 있으면, 저장소마다 `{"event": "preflight", "store", "available": false, "reason": "unsupported_kind", "exists": null}`을 내고 `{"event": "done", "ok": false, "error": "store_unavailable"}`, 종료 코드 2로 끝난다.
 3. `phase`가 `save`이고 `api_key`이며 `masked_check`가 참이 아니면, 저장소 점검보다 먼저 Hermes의 `refuse_redacted_env_value`로 가려진 값 검사를 한다. 걸리면 점검 줄 없이 `{"event": "done", "ok": false, "error": "masked_value"}`, 종료 코드 2로 끝난다. 그 함수를 불러오지 못하면 건너뛴다.
-4. 저장소마다 점검 줄 한 줄: `{"event": "preflight", "store": "keychain", "available": true, "reason": null, "exists": true}`. 저장소 모듈을 불러오지 못하거나 점검이 예외를 내면 `available: false`, `reason: "internal_error"`다.
+4. 저장소마다 점검 줄 한 줄: `{"event": "preflight", "store": "keychain", "available": true, "reason": null, "exists": true}`. 저장소 모듈을 불러오지 못하거나 점검이 예외를 내면 `available: false`, `reason: "internal_error"`다. 허용 목록 항목의 `keychain` 점검 줄은 기본 키체인 경로를 읽었을 때만 `default_keychain`(그 이름, 3.1절)이 더 실린다. 읽지 못했으면 이 칸이 없다.
 5. `phase`가 `preflight`이면 `{"event": "done", "ok": true}`, 종료 코드 0으로 끝난다.
 6. `phase`가 `save`이고 점검 줄에 하나라도 `available: false`가 있으면 아무 데도 쓰지 않고 `{"event": "done", "ok": false, "error": "store_unavailable"}`, 종료 코드 2로 끝난다.
 7. 모두 쓸 수 있으면 `STORE_NAMES`의 순서로 쓴다. 저장소 하나가 끝날 때마다 `{"event": "store", <저장소 결과 줄에서 profile을 뺀 칸>}` 한 줄을 내고 바로 비운다(flush). 저장소 모듈의 `save()`가 예외를 내면 그 줄은 `saved: null`, `error: "internal_error"`다.
@@ -546,7 +549,7 @@ POST는 `Content-Type: application/json`만 받는다(`; charset=utf-8` 같은 �
 **어느 키체인에 쓰나.**
 
 - 이 플러그인 전용 항목(`listed: false`, service `hermes-secure-input.<이름>`, account `hermes-secure-input`)은 저장할 프로필의 키체인 파일 `~/Library/Keychains/hermes-<프로필>.keychain-db`에 쓴다. 프로필은 8.2절의 `profile` 칸이다. 임시 항목도 같은 파일에 쓴다. 항목 이름은 0.2판과 같다.
-- 허용 목록 항목(`listed: true`)은 0.2판처럼 기본 키체인(로그인 키체인)에 쓴다. `security`에 주는 명령 줄도 0.2판과 같다(`tests/test_keychain_profile_file.py`가 고정한다).
+- 허용 목록 항목(`listed: true`)은 0.2판처럼 기본 키체인(기본 키체인을 바꾸지 않은 Mac에서는 로그인 키체인)에 쓴다. `security`에 주는 명령 줄도 0.2판과 같다(`tests/test_keychain_profile_file.py`가 고정한다). 점검이 `security default-keychain`으로 읽은 경로에서 이름을 얻어 점검 줄과 저장 결과 줄의 `default_keychain`에 싣는다(3.1절). 이 이름은 고정값이 아니다. 기본 키체인을 바꾼 Mac에서는 그 키체인의 이름이다.
 - 0.2판이 로그인 키체인에 만든 전용 항목은 옮기지 않는다. 점검과 겹침 확인(11.1절)도 그 항목을 보지 않는다. 새 저장은 프로필 파일에 새 항목을 만든다.
 - 전용 항목의 모든 `security` 명령은 끝에 키체인 파일의 절대 경로를 인자로 받는다(`find-generic-password ... <파일>`, `add-generic-password ... "<파일>"`, `delete-generic-password ... <파일>`, `dump-keychain -a <파일>`). 파일을 키체인 검색 목록(`security list-keychains`)에 넣지 않는다. 기본 키체인도 바꾸지 않는다. 경로 인자만으로 네 명령이 모두 동작함을 측정했다(14.3절).
 - 키체인 폴더(기본 `~/Library/Keychains`)는 함수 인자 `keychain_dir`로만 바꿀 수 있다. `security_path`와 같은 방식이고, 환경변수, 설정, 요청 칸으로는 바꿀 수 없다. 시험만 임시 폴더를 넣는다.
@@ -843,7 +846,7 @@ sweep_stale(hermes_root) -> int
   - 값(비밀번호, 키, 2차 인증 키)에 관한 것은 어떤 형태로도 넣지 않는다. 길이, 해시, 앞뒤 글자, 2차 인증 키가 있는지 여부도 넣지 않는다.
   - 인자가 틀리면 `success: false`, `stores: []`, `would_overwrite: []`이고, `note`는 `secure_input_request`가 같은 잘못에 쓰는 문장이다.
   - `keychain_file`(종류가 `api_key`, `secret`일 때만): 대상 프로필의 키체인 파일 상태다. 대상 프로필이 세션 프로필과 같으면 `{"name": "hermes-<프로필>", "exists": <bool>, "password_state": "initial" | "changed" | null, "locked": <bool> | null}`이다(`keychain_file.status`. 상태를 모르면 처음 비밀번호로 한 번 열어 본다). 다른 프로필이면 `{"name": "hermes-<프로필>", "exists": <bool>}`만 싣고(`exists`는 파일이 있는지), 그 파일을 열거나 잠김을 묻지 않는다(8.5절). 비밀번호는 어떤 형태로도 넣지 않는다.
-  - 전용 키체인 항목의 `exists`는 대상 프로필의 키체인 파일에서 본다. 허용 목록 항목은 로그인 키체인에서 본다(8.4절).
+  - 전용 키체인 항목의 `exists`는 대상 프로필의 키체인 파일에서 본다. 허용 목록 항목은 그 Mac의 기본 키체인에서 본다(8.4절).
   - 대상 프로필이 세션 프로필과 다르면 도구는 저장 프로세스에 `keychain_exists_only: true`를 넣는다(8.2절). 그 프로필의 `keychain` 줄은 속성 읽기 한 번으로 `exists`만 정하고, 파일이 잠겨 있고 비밀번호가 바뀌었어도 `available: true`, `unavailable_reason: null`이다. 그 프로필의 상태 파일은 생기거나 바뀌지 않는다. 대상 프로필이 세션 프로필이면 이 칸은 거짓이고, 점검은 8.4절대로 잠긴 `initial` 파일을 스스로 연다.
 - `note`(고정 문장, 13절): `would_overwrite`가 비지 않으면 `plugin.CHECK_OVERWRITE_NOTE`, 그렇지 않고 그 사이트에 로그인이 있으면 `plugin.CHECK_LOGIN_NOTE`(`{n}`은 그 사이트의 서로 다른 아이디 수), 둘 다 아니면 `plugin.CHECK_NONE_NOTE`다. 대상 프로필이 세션 프로필이고 `keychain_file`의 `password_state`가 `changed`, `locked`가 참이면 그 뒤에 " " + `plugin.CHECK_LOCKED_NOTE`("키체인이 잠겨 있습니다. 키체인에 저장하려면 secure_input_keychain_unlock을 먼저 부르세요.")를 붙인다.
 - `kind`는 `api_key`, `login`, `secret`만 받는다. `keychain_password`는 확인할 겹침이 없으므로 이 도구의 `kind`가 아니다.
@@ -1060,18 +1063,18 @@ sweep_stale(hermes_root) -> int
 | API 키, 사이트 로그인 | 사용자가 화면에서 프로필을 바꿈 | 화면이 가진 `exists`, `overwrite_allowed`, `existing_identifiers`는 요청한 프로필의 것이다. 바꾼 프로필에는 쓰지 않는다. 새 프로필에 이미 값이 있으면 서버가 `overwrite`와 관계없이 422 `store_unavailable`(`would_overwrite`)로 답한다(6.5절). |
 | 모든 저장 화면 | 제출 답이 422 `store_unavailable`이고 `stores[].reason`이 `would_overwrite` | 그 저장 위치에 "이미 값이 있어 저장하지 않았습니다"를 보인다. 아무 데도 쓰지 않았고 요청은 열려 있으므로, 그 저장 위치를 끄거나(로그인이면 다른 아이디로) 다시 보낼 수 있다. |
 | 사이트 로그인 | 제출 답이 422 `storage_failed`(`result_unknown: false`)이고 저장소 줄 `error`가 `otp_keep_failed` | 실패로 세는 제출이다(6.3절 `none_saved`). "예전 2차 인증 키를 옮기지 못해 저장하지 않았습니다. 예전 로그인은 그대로 있습니다. 2차 인증 키를 직접 넣어 다시 보내세요"는 뜻의 글을 보인다. `saved`는 거짓이다. |
-| 사이트 로그인 | 2차 인증 키 칸 | 칸 이름은 "2차 인증 키(선택)"이다(옛 이름 "인증 앱 설정 키(선택)"). 도움말(툴팁)에는 1.3절의 사실을 쓴다: 사이트가 인증 앱을 등록할 때 QR 코드와 함께 보여 주는 설정 키이고, 로그인할 때마다 바뀌는 6자리 인증번호가 아니다. base32 설정 키나 `otpauth://totp/...` 주소를 받는다. 비워 두고 같은 아이디를 덮어쓰면 예전 키가 남는다. |
+| 사이트 로그인 | 2차 인증 키 칸 | 칸 이름은 "2차 인증 키(선택)"이다(옛 이름 "인증 앱 설정 키(선택)"). 도움말(툴팁)에는 1.3절의 사실을 쓴다: 사이트가 인증 앱을 등록할 때 QR 코드와 함께 보여 주는 설정 키이고, 로그인할 때마다 바뀌는 6자리 인증번호가 아니다. base32 설정 키나 `otpauth://totp/...` 주소를 받는다. 비운 칸으로 덮어쓸 때 예전 키가 남는다는 줄은 도움말에 두지 않는다(2026-11-30 화면 글 결정). |
 | 모든 화면 | 요청을 거절하는 버튼 | 버튼 이름은 "요청 거절"이다(옛 이름 "요청 취소"). 확인 글과 끝 화면도 "거절"로 쓴다(예: "요청을 거절할까요? 이 링크는 다시 열 수 없습니다.", "요청을 거절했습니다"). 서버 쪽은 바뀌지 않았다: 경로 `/api/cancel`, 답 200 `{"ok": true, "result": {"status": "cancelled"}}`, 상태 `cancelled`, 사유 `user_cancelled`(3.3절). |
 | 저장 완료 | 저장된 줄(`saved: true`)의 `replaced`가 참 | 그 줄에 "덮어썼습니다"를 보인다(예: "기존 값을 덮어썼습니다."). 제출 답에는 `otp_kept`가 없으므로 화면은 2차 인증 키를 옮겼는지 말하지 않는다. |
 | API 키, 비밀번호 | 값 규칙 안내 | 키체인에 넣는 값은 한글과 앞뒤 공백을 쓸 수 없다는 것을 짧게 알린다(예: "한글과 앞뒤 공백은 쓸 수 없습니다."). 근거는 1.3절이다: `security ... -w`는 영문 자판 밖 글자가 든 값을 16진수 문자열로 내보내고, 앞뒤 공백은 그대로 내보낸다. `.env`는 Hermes 본체가 한 줄 ASCII만 받는다. 규칙 자체는 바뀌지 않았다. |
-| API 키, 비밀번호 | 키체인 저장 위치 줄, `target.keychain.keychain_file`이 있음(전용 항목) | 저장 위치에 키체인 이름 `hermes-<프로필>`을 보인다(예: "Mac 키체인 `hermes-default`"). 사용자가 화면에서 프로필을 바꾸면 저장은 바꾼 프로필의 키체인에 가므로 `hermes-<바꾼 프로필>`로 보인다. 허용 목록 항목(`keychain_file: null`)은 지금처럼 로그인 키체인의 항목으로 보인다. |
-| API 키, 비밀번호 | 키체인 저장 위치 줄의 `unavailable_reason`이 `keychain_locked`, 또는 제출 답이 422 `store_unavailable`이고 `stores[].reason`이 `keychain_locked` | 그 줄에 "키체인 `hermes-<프로필>`이 잠겨 있고 비밀번호가 바뀌어 스스로 열 수 없습니다. Hermes에게 키체인 잠금 해제를 요청하거나(`/secure-input keychain-unlock`), 키체인 저장을 끄고 다시 보내세요"는 뜻의 글을 보인다. 아무 데도 쓰지 않았고 요청은 열려 있으므로, 키체인 저장을 끄거나 잠금을 푼 뒤 다시 보낼 수 있다. |
-| 저장 완료 | 키체인 줄의 `keychain_created`가 참 | "키체인 `hermes-<프로필>`을 새로 만들었습니다. 처음 비밀번호는 프로필 이름입니다"는 뜻의 글을 보인다. 이 장비를 여러 사람이 쓰면 비밀번호를 바꾸라는 권고를 함께 보인다(`/secure-input keychain-password`). |
+| API 키, 비밀번호 | 키체인 저장 위치 줄, `target.keychain.keychain_file`이 있음(전용 항목) | 저장 위치에 키체인 이름 `hermes-<프로필>`을 보인다(예: "Mac 키체인 `hermes-default`"). 사용자가 화면에서 프로필을 바꾸면 저장은 바꾼 프로필의 키체인에 가므로 `hermes-<바꾼 프로필>`로 보인다. 허용 목록 항목(`keychain_file: null`)은 `target.keychain.default_keychain`이 문자열일 때 같은 자리, 같은 캡션으로 그 Mac의 기본 키체인 이름을 보이고(3.1절), `null`이면 그 줄이 없다. |
+| API 키, 비밀번호 | 키체인 저장 위치 줄의 `unavailable_reason`이 `keychain_locked`, 또는 제출 답이 422 `store_unavailable`이고 `stores[].reason`이 `keychain_locked` | 그 줄에 "키체인 `hermes-<프로필>`이 잠겨 있고 비밀번호가 바뀌어 스스로 열 수 없습니다. Hermes에게 키체인 잠금 해제를 요청하거나, 키체인 저장을 끄고 다시 보내세요"는 뜻의 글을 보인다. 화면에는 명령을 쓰지 않는다(2026-11-30 화면 글 결정). 아무 데도 쓰지 않았고 요청은 열려 있으므로, 키체인 저장을 끄거나 잠금을 푼 뒤 다시 보낼 수 있다. |
+| 저장 완료 | 키체인 줄의 `keychain_created`가 참 | "키체인 `hermes-<프로필>`을 새로 만들었습니다. 처음 비밀번호는 프로필 이름입니다"는 뜻의 글을 보인다. 그 뒤에 "이 장비를 여러 사람이 쓰면 Hermes에게 키체인 비밀번호를 바꿔 달라고 하세요."를 보인다. 화면에는 명령을 쓰지 않는다(2026-11-30 화면 글 결정). |
 | 키체인 비밀번호 바꾸기 | 여는 응답의 `kind`가 `keychain_password` | 제목은 "키체인 비밀번호 바꾸기"이고, 키체인 이름 `target.keychain_file.name`(예: `hermes-default`)을 보인다. 저장 위치 줄과 프로필 선택은 없다. 보내기 버튼과 "요청 거절" 버튼이 있다. |
 | 키체인 비밀번호 바꾸기 | `target.keychain_file.needs_current`가 참 | "지금 비밀번호" 칸을 보인다. 거짓이면 이 칸을 보이지 않고 보내지 않는다(서버는 거짓인데 `current_password`가 오면 400 `invalid_payload`로 답한다). |
 | 키체인 비밀번호 바꾸기 | 늘 | "새 비밀번호"와 "새 비밀번호 확인" 칸을 보인다. 두 칸이 다르면 보내지 않고 칸 옆에 다르다는 글을 보인다. 서버에는 `new_password` 하나만 보낸다(4절). 글자 규칙을 한 줄로 알린다: "한글과 앞뒤 공백은 쓸 수 없습니다." 규칙은 키체인 값 규칙(1.3절)과 같고, 측정으로 뺀 글자는 없다(14.3절 6번). 1자에서 1,024자다. |
 | 키체인 비밀번호 바꾸기 | `target.keychain_file.exists`가 거짓 | 이 키체인이 아직 없고 보내면 새 비밀번호로 만든다는 뜻의 글을 보인다. |
-| 키체인 비밀번호 바꾸기 | 새 비밀번호를 정하는 칸 옆 | 바꾼 비밀번호는 어디에도 저장되지 않고 잊으면 이 키체인의 값을 꺼낼 수 없다는 것을 알린다. 비밀번호를 프로필 이름으로 되돌리면 잠겨도 Hermes가 다시 스스로 연다는 것(처음 상태)도 알린다. |
+| 키체인 비밀번호 바꾸기 | 새 비밀번호를 정하는 칸 옆 | "여기 넣는 새 비밀번호는 Hermes가 어디에도 적어 두지 않습니다. 잊으면 이 키체인에 든 값을 꺼낼 수 없습니다."를 보인다. 처음 상태로 돌아가는 방법은 화면에 쓰지 않는다(2026-11-30 화면 글 결정). |
 | 키체인 잠금 해제 | 여는 응답의 `kind`가 `keychain_unlock` | 제목은 "키체인 잠금 해제"이고, 키체인 이름 `target.keychain_file.name`을 보인다. "비밀번호" 칸 하나, 보내기, "요청 거절"이 있다. 저장 위치 줄과 프로필 선택은 없다. |
 | 키체인 비밀번호 바꾸기, 키체인 잠금 해제 | 제출 답이 422 `wrong_password` | 비밀번호 칸(바꾸기는 "지금 비밀번호", 잠금 해제는 "비밀번호") 옆에 "비밀번호가 맞지 않습니다. 다시 입력해 주세요."를 보이고 그 칸을 비워 다시 넣게 한다. 남은 시도 횟수는 서버가 알려 주지 않으므로 보이지 않는다. 5번째 실패의 답은 429 `too_many_attempts`이고 3.4절의 끝 화면으로 간다. |
 | 키체인 비밀번호 바꾸기, 키체인 잠금 해제 | 제출 답이 422 `store_unavailable`이고 `reason`이 `keychain_state_changed` | "링크를 연 뒤 키체인 상태가 바뀌어 아무것도 바꾸지 않았습니다. 새 링크를 요청하세요"는 뜻의 글을 보인다. 요청은 열려 있지만, 여는 응답의 `needs_current`가 맞지 않으므로 화면은 다시 보내기 대신 이 글을 보인다. |

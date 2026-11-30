@@ -32,7 +32,7 @@ Two terms first:
 - **Store**: a place a value is saved to. There are three. The Korean label each store has on the input page is in quotes.
   - `.env` ("설정 파일(.env)"): the environment-variable file in the profile's folder. Values are not encrypted.
   - vault ("Hermes 암호화 저장소(vault)"): Hermes's encrypted store, one per profile. Hermes uses the logins saved here to fill in login forms in its browser.
-  - macOS Keychain ("Mac 키체인"): the macOS password store, written with macOS's `/usr/bin/security` command. The plugin keeps its own items in a keychain file of the profile, `~/Library/Keychains/hermes-<profile>.keychain-db` (see [The profile keychain and its password](#the-profile-keychain-and-its-password)). Items on the allow list `keychain_items` stay in the login keychain of the macOS user account that runs Hermes.
+  - macOS Keychain ("Mac 키체인"): the macOS password store, written with macOS's `/usr/bin/security` command. The plugin keeps its own items in a keychain file of the profile, `~/Library/Keychains/hermes-<profile>.keychain-db` (see [The profile keychain and its password](#the-profile-keychain-and-its-password)). Items on the allow list `keychain_items` stay in the default keychain (usually `login`) of the macOS user account that runs Hermes.
 
 | What you enter | Stores you can choose | Store selected at first |
 |---|---|---|
@@ -227,7 +227,7 @@ The plugin's settings (the two interception settings in [Intercepting Hermes's o
 
 ### The profile keychain and its password
 
-The plugin keeps its own Keychain items in one keychain file per Hermes profile, `~/Library/Keychains/hermes-<profile>.keychain-db` (for the `default` profile, `hermes-default.keychain-db`). The plugin does not add this file to the keychain list of the Keychain Access app. Items on the allow list `keychain_items` are not in this file; they stay in the login keychain.
+The plugin keeps its own Keychain items in one keychain file per Hermes profile, `~/Library/Keychains/hermes-<profile>.keychain-db` (for the `default` profile, `hermes-default.keychain-db`). The plugin does not add this file to the keychain list of the Keychain Access app. Items on the allow list `keychain_items` are not in this file; they stay in the Mac's default keychain (the login keychain, `login`, on a Mac whose default keychain was not changed), and the input page shows that keychain's name as "키체인 이름" (keychain name).
 
 - The first Keychain save of a profile creates its keychain file. The first password of the file is the profile name (`default` for the `default` profile).
 - While the password is still the first password, the plugin unlocks the locked file by itself when one of its requests or tools needs the file; it does not unlock it when the gateway starts. So you can start without setting a keychain password.
@@ -241,7 +241,7 @@ The plugin keeps its own Keychain items in one keychain file per Hermes profile,
 - If you change the password back to the profile name (with the same change request, typing the profile name as the new password), the plugin again unlocks the file by itself.
 - The setting `keychain_lock_after_seconds` sets how long the unlocked file may go unused before it locks: 300 seconds by default, `0` for no time limit, otherwise a whole number from 30 to 86400. Whatever the setting, the file also locks at sleep and when the Mac restarts or you log out; restarting only the gateway does not lock it. A changed value applies to a file when the plugin next creates or unlocks it, or when `secure_input_keychain_unlock` finds it already unlocked. Example: `hermes config set plugins.entries.secure-input.settings.keychain_lock_after_seconds 120`. Any other value is replaced by 300, with a warning line in the Hermes log.
 - A program reads a value by naming the keychain file at the end of the command, for example `security find-generic-password -s hermes-secure-input.exa-api-key -a hermes-secure-input -w ~/Library/Keychains/hermes-default.keychain-db`.
-- This README describes version 0.3.0 of the plugin (`version` in `plugin.yaml`). Plugin-owned items that earlier versions (0.1 and 0.2) saved in the login keychain are not moved to the profile's file, and `secure_input_check` does not look at them. If you still need such a value, enter it again, and delete the old item from the login keychain yourself (see [How to delete from each store](#how-to-delete-from-each-store)).
+- This README describes version 0.3.1 of the plugin (`version` in `plugin.yaml`). Plugin-owned items that earlier versions (0.1 and 0.2) saved in the login keychain are not moved to the profile's file, and `secure_input_check` does not look at them. If you still need such a value, enter it again, and delete the old item from the login keychain yourself (see [How to delete from each store](#how-to-delete-from-each-store)).
 
 Who can read an unlocked keychain file is in [What it does not protect against](#what-it-does-not-protect-against).
 
@@ -282,7 +282,7 @@ python3 -c 'from secure_input.stores import keychain; print(keychain.preflight({
 
 - `{'available': True, 'reason': None, 'exists': True}`: the item exists and the plugin can write to it.
 - `{'available': False, 'reason': 'keychain_acl_denied', 'exists': True}`: the item exists, but `/usr/bin/security` is not in its access list, so the plugin will not write to it. Items set to "Allow all applications to access this item" in Keychain Access also give this result, because the check passes only if `/usr/bin/security` is literally on the list. Slack and the agent's result show it as `keychain_acl_denied: 접근 허용 목록에 /usr/bin/security 없음` (/usr/bin/security not in the access list). In both of these cases, save to a plugin-owned item under a new name that is not in `keychain_items`, and change the script to read that item.
-- `{'available': True, 'reason': None, 'exists': False}`: no item has those names. For an allow-list entry, saving creates a new item with those names in the login keychain. The input page then shows on the Keychain row: "허용 목록에 적힌 이름의 항목이 키체인에 아직 없습니다. 보내면 이 이름으로 새 항목을 만듭니다. 보내기 전에, 허용 목록에 적은 키체인 항목 이름과 키체인 계정 이름이 맞는지 확인하세요." (The Keychain has no item with the names on the allow list yet. Sending creates a new item with these names. Before sending, check that the item name and account name on the allow list are right.) Check that `service` and `account` are not mistyped.
+- `{'available': True, 'reason': None, 'exists': False}`: no item has those names. For an allow-list entry, saving creates a new item with those names in the Mac's default keychain. The input page then shows on the Keychain row: "허용 목록에 적힌 이름의 항목이 키체인에 아직 없습니다. 보내면 이 이름으로 새 항목을 만듭니다. 보내기 전에, 허용 목록에 적은 키체인 항목 이름과 키체인 계정 이름이 맞는지 확인하세요." (The Keychain has no item with the names on the allow list yet. Sending creates a new item with these names. Before sending, check that the item name and account name on the allow list are right.) Check that `service` and `account` are not mistyped.
 - If `python3` is not found, use the Python Hermes uses, which in a standard install is `~/.hermes/hermes-agent/.venv/bin/python`. The check uses only the Python standard library, so any Python 3 works.
 
 ### Disable
@@ -311,7 +311,7 @@ To delete the downloaded folder as well:
 rm -rf ~/hermes-secure-input
 ```
 
-Removing the plugin does not remove values already saved. They live in each profile's `.env`, vault and keychain file, and in the login keychain for allow-list items, not in the plugin folder. How to delete them is in [Finding and deleting saved values](#finding-and-deleting-saved-values).
+Removing the plugin does not remove values already saved. They live in each profile's `.env`, vault and keychain file, and in the Mac's default keychain for allow-list items, not in the plugin folder. How to delete them is in [Finding and deleting saved values](#finding-and-deleting-saved-values).
 
 ### Intercepting Hermes's own prompts (on by default, can be switched off)
 
@@ -370,7 +370,7 @@ What you see, step by step:
 The last two lines are written with the default time limits. If you change the limits, they show your values (see [Changing the time limits](#changing-the-time-limits)). The same goes for every other Korean text with a time in this README.
 
 For a website login there is a line such as `사이트: https://admin.example.com` (site) instead of `변수:`.
-For a Keychain password the title is `자격증명 입력 요청: 비밀번호` (credential request: password). For a plugin-owned item the profile line is `저장될 프로필: default (키체인 hermes-default)` (profile to save to: default (keychain hermes-default)). For an allow-list item it is `로그를 남길 프로필: default (허용 목록 항목은 로그인 키체인에 있어 프로필과 무관합니다)` (profile to log to: default (allow-list items are in the login keychain and do not depend on profiles)).
+For a Keychain password the title is `자격증명 입력 요청: 비밀번호` (credential request: password). For a plugin-owned item the profile line is `저장될 프로필: default (키체인 hermes-default)` (profile to save to: default (keychain hermes-default)). For an allow-list item it is `로그를 남길 프로필: default (허용 목록 항목은 Mac 기본 키체인에 있어 프로필과 무관합니다)` (profile to log to: default (allow-list items are in the Mac's default keychain and do not depend on profiles)).
 For a one-time code there is no store line, and instead of `저장될 프로필:` it says "저장: 하지 않음(코드는 로그인 페이지에 바로 입력됩니다)" (saved: no (the code is typed straight into the login page)).
 
 **2.** Pressing the button opens the input page. It shows who asked, the list of stores, the input fields, the time left and, for API keys and website logins, a box to choose the profile to save to.
@@ -615,7 +615,7 @@ Use Funnel only if the device you type values on cannot join the tailnet. If it 
 - If the computer running Hermes itself is compromised, nothing is protected, because that computer decrypts and saves the values.
 - A saved `.env` is a plain text file. The plugin writes it with permissions that let only the owner read and write it, but programs running as the same user on that computer can read the values.
 - The vault encrypts all saved items (site address, username, password, authenticator setup key) into one file. In the default setup, the key that decrypts that file is the `vault.key` file in the same folder, so programs running as the same user on this computer can use that key to decrypt and read the vault.
-- While a keychain file is unlocked, any program running as the same macOS user can read its items with `security find-generic-password ... -w <keychain file>` without being asked. Hermes's terminal tool is one of them. A locked file cannot be read this way. Allow-list items in the login keychain can be read the same way while the login keychain is unlocked.
+- While a keychain file is unlocked, any program running as the same macOS user can read its items with `security find-generic-password ... -w <keychain file>` without being asked. Hermes's terminal tool is one of them. A locked file cannot be read this way. Allow-list items in the default keychain can be read the same way while that keychain is unlocked.
 - The Keychain cannot tell Hermes profiles apart, because every profile runs as the same macOS user. While profile A's keychain file is unlocked, profile B can read it too. The Keychain's per-item list of allowed programs does not help, because every profile is the same program. After you change the password, the plugin no longer unlocks the file by itself, so once the file locks it stays locked until you unlock it yourself.
 - If several people use one Hermes computer, do not give the terminal tool or code execution tools to the profiles other people use. Such a profile then reaches the Keychain only through the plugin's tools, and the plugin unlocks only the keychain file of the profile that made the request. To separate people fully, give each person their own macOS user account.
 - An agent that can use the terminal tool can read and overwrite Keychain items directly with the `security` command. The same agent can also edit `keychain_items` in the configuration file itself. What the allow list stops is only the agent passing another item's name to this plugin's tool, for example after being misled by text on a web page.
@@ -650,7 +650,7 @@ hermes vault list
 hermes vault rm <handle>
 ```
 
-Delete a Keychain item by its `service` and `account`. For a plugin-owned item, add the profile's keychain file at the end; for an allow-list item or an item saved by an earlier version (0.1 or 0.2), leave the file out (login keychain). This command does not print the value.
+Delete a Keychain item by its `service` and `account`. For a plugin-owned item, add the profile's keychain file at the end; for an allow-list item or an item saved by an earlier version (0.1 or 0.2), leave the file out (the Mac's default keychain). This command does not print the value.
 
 ```bash
 security delete-generic-password -s hermes-secure-input.exa-api-key -a hermes-secure-input ~/Library/Keychains/hermes-default.keychain-db

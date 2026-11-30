@@ -51,17 +51,15 @@ describe('RC-1: a keychain item the failed save made', () => {
   })
 
   it('the cancelled screen says it and points at Slack', () => {
-    expect(endText('cancelled', AGENT, { sent: true, created: true }).lines.slice(0, 3)).toEqual([
+    expect(endText('cancelled', AGENT, { sent: true, created: true }).lines.slice(0, 2)).toEqual([
       '보낸 값은 저장하지 못했습니다.',
       CREATED_END,
-      'Slack 대화에도 거절 결과가 표시됩니다.',
     ])
   })
 
   it('the cancelled screen without it is unchanged', () => {
-    expect(endText('cancelled', AGENT, { sent: true }).lines.slice(0, 2)).toEqual([
+    expect(endText('cancelled', AGENT, { sent: true }).lines.slice(0, 1)).toEqual([
       '보낸 값은 저장하지 못했습니다.',
-      'Slack 대화에도 거절 결과가 표시됩니다.',
     ])
   })
 
@@ -94,8 +92,6 @@ describe('RC-2: the submit window passes after a retryable failure', () => {
     expect(endText('deadline_passed', AGENT, { sent: true }).lines).toEqual([
       '앞서 보낸 값은 저장하지 못했고, 다시 보내지 않은 채 제출 시간이 지났습니다.',
       '입력 칸에 남아 있던 값은 지웠습니다.',
-      'Slack 대화에도 시간이 지났다는 결과가 표시됩니다.',
-      '요청한 AI 모델에도 시간이 지났다고 전달됩니다.',
       '링크를 받은 Slack 대화에서 Hermes에게 다시 요청하세요.',
     ])
     expect(endText('deadline_passed', USER, { sent: true }).lines).not.toContain('요청한 AI 모델에도 시간이 지났다고 전달됩니다.')
@@ -103,13 +99,12 @@ describe('RC-2: the submit window passes after a retryable failure', () => {
 
   it('the old value sentence, the made item sentence and the temporary item sentence follow, in the Slack order', () => {
     const t = endText('deadline_passed', AGENT, { sent: true, touched: true, created: true, tmpLeft: true })
-    expect(t.lines.slice(0, 6)).toEqual([
+    expect(t.lines.slice(0, 5)).toEqual([
       '앞서 보낸 값은 저장하지 못했고, 다시 보내지 않은 채 제출 시간이 지났습니다.',
       '입력 칸에 남아 있던 값은 지웠습니다.',
       TOUCHED_DEADLINE,
       CREATED_DEADLINE,
       TMP_LEFT,
-      'Slack 대화에도 시간이 지났다는 결과가 표시됩니다.',
     ])
   })
 
@@ -145,7 +140,8 @@ describe('RC-3: the temporary keychain item sentence', () => {
 
   it('the cancelled screen says it after the failed save', () => {
     const t = endText('cancelled', AGENT, { sent: true, tmpLeft: true })
-    expect(t.lines.slice(0, 3)).toEqual(['보낸 값은 저장하지 못했습니다.', TMP_LEFT, 'Slack 대화에도 거절 결과가 표시됩니다.'])
+    expect(t.lines.slice(0, 2)).toEqual(['보낸 값은 저장하지 못했습니다.', TMP_LEFT])
+    expect(t.lines).not.toContain('Slack 대화에도 거절 결과가 표시됩니다.')
     expect(endText('cancelled', AGENT, { sent: true }).lines).not.toContain(TMP_LEFT)
   })
 

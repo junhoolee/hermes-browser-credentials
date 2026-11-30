@@ -95,7 +95,8 @@
           "scope": "mac", "ident": "example-unlock-item", "available": true, "unavailable_reason": null, "exists": true }
       ],
       "keychain": { "id": "example-vault-password", "service": "example-unlock-item", "account": "example-unlock-item",
-                    "listed": true, "new_item": false, "label": "Example Vault 비밀번호", "used_by": "Example Vault 자동 잠금 해제 스크립트" }
+                    "listed": true, "new_item": false, "label": "Example Vault 비밀번호", "used_by": "Example Vault 자동 잠금 해제 스크립트",
+                    "keychain_file": null, "default_keychain": "example-keychain" }
     }
   },
   "D2": {

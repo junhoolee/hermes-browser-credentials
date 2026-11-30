@@ -1,5 +1,5 @@
 {
-  "_about": "Sentences the 2026-11-28 copy review removed from the input page. `everywhere`: no screen may show them (vitest scans ui/src, Playwright reads the rendered screens). `done`: the done screen may not show them (the result-unknown end screen still says the first one).",
+  "_about": "Sentences the 2026-11-28 copy review removed from the input page, then the screen copy decisions of 2026-11-30 (the last twelve: nine removed lines and three replaced sentences). `everywhere`: no screen may show them (vitest scans ui/src, Playwright reads the rendered screens). `done`: the done screen may not show them (the result-unknown end screen still says the first one).",
   "everywhere": [
     "보낸 값이 가는 길",
     "보내기 전에 이 기기에서 값을 암호화합니다.",
@@ -36,7 +36,19 @@
     "저장 결과는 Hermes 안의 AI 모델과 Slack 대화에도 전달됩니다.",
     "Slack 대화에도 저장 결과가 표시됩니다.",
     "예전 값을 바꿔 저장했습니다.",
-    "Tailscale 계정"
+    "Tailscale 계정",
+    "이 값은 보낸 뒤에 맞게 입력했는지 확인할 방법이 없어서, 같은 값을 한 번 더 받아 두 칸을 비교합니다.",
+    "남은 시간이 끝나면 입력한 값을 지우고, 이 링크는 더 쓸 수 없게 됩니다.",
+    "로그인할 때 쓰는 아이디의 형태를 고르세요. 아래 칸의 이름과 예시만 바뀌고, 자동 입력 방식은 같습니다.",
+    "비워 두고 같은 아이디의 로그인을 덮어쓰면 예전 2차 인증 키가 그대로 남습니다.",
+    "Slack 대화에도 시간이 지났다는 결과가 표시됩니다.",
+    "Slack 대화에도 거절 결과가 표시됩니다.",
+    "요청한 AI 모델에도 시간이 지났다고 전달됩니다.",
+    "요청한 AI 모델에도 거절했다고 전달됩니다.",
+    "비밀번호를 프로필 이름으로 되돌리면 잠겨도 Hermes가 다시 스스로 엽니다.",
+    "바꾼 비밀번호는 어디에도 저장되지 않습니다. 잊으면 이 키체인의 값을 꺼낼 수 없습니다.",
+    "키체인이 잠겨 있고 비밀번호가 바뀌어 Hermes가 스스로 열 수 없습니다. Hermes에게 키체인 잠금 해제를 요청하거나(`/secure-input keychain-unlock`), 키체인 저장을 끄고 다시 보내세요.",
+    "이 장비를 여러 사람이 쓰면 비밀번호를 바꾸세요(`/secure-input keychain-password`)."
   ],
   "done": ["입력한 값은 이 브라우저 화면에서 지웠습니다."]
 }

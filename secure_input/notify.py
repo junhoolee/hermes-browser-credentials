@@ -156,7 +156,7 @@ def _profile_line(card: LinkCard) -> str:
     if card.kind == "secret":
         if (card.keychain or {}).get("listed") is True:
             return (f"로그를 남길 프로필: {card.target_profile} "
-                    "(허용 목록 항목은 로그인 키체인에 있어 프로필과 무관합니다)")
+                    "(허용 목록 항목은 Mac 기본 키체인에 있어 프로필과 무관합니다)")
         return f"저장될 프로필: {card.target_profile} (키체인 {keychain_file_name(card.target_profile)})"
     if card.kind in KEYCHAIN_FILE_KIND_NAMES:
         return f"프로필: {card.target_profile} (이 대화의 프로필, 바꿀 수 없음)"

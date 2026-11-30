@@ -50,11 +50,13 @@ function toError(status: number, data: Record<string, unknown> | null): ApiError
   return new ApiError(status, code, message, data)
 }
 
-function isOpenResponse(d: unknown): d is OpenResponse {
+export function isOpenResponse(d: unknown): d is OpenResponse {
   if (!d || typeof d !== 'object') return false
   const o = d as Record<string, unknown>
   const t = o.target as Record<string, unknown> | undefined
   const r = o.requester as Record<string, unknown> | undefined
+  // target.keychain.default_keychain: a name, null, or absent (a server from before protocol 3.1 had it).
+  const defaultKeychain = (t?.keychain as Record<string, unknown> | undefined)?.default_keychain
   return (
     o.v === 2 &&
     typeof o.request_id === 'string' &&
@@ -71,6 +73,7 @@ function isOpenResponse(d: unknown): d is OpenResponse {
     typeof t.profile === 'string' &&
     Array.isArray(t.profiles) &&
     Array.isArray(t.stores) &&
+    (defaultKeychain === undefined || defaultKeychain === null || typeof defaultKeychain === 'string') &&
     typeof o.server_public_key === 'string' &&
     typeof o.sid === 'string' &&
     typeof o.submit_deadline_s === 'number'
