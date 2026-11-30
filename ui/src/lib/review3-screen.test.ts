@@ -1,7 +1,7 @@
 // Screen sentences changed by security review 3 (docs/security-review-3.md, section 2): R3-2, R3-3, R3-4, N-5.
 import { describe, expect, it } from 'vitest'
 
-import { doneText, endText, MAIN_TOUCHED, scopeText, STORES, storageFailedAlert, TMP_LEFT, tmpMayBeLeft } from './copy'
+import { doneText, endText, MAIN_TOUCHED, STORES, storageFailedAlert, TMP_LEFT, tmpMayBeLeft } from './copy'
 import type { OpenResponse, StoreResult, StoreRow, SubmitResult } from './types'
 
 const AGENT = { type: 'agent', profile: 'default' } as const
@@ -69,7 +69,7 @@ const CASE_4B = {
   body: {
     error_code: 'storage_failed', message: '값을 저장하지 못했습니다. 다시 시도해 주세요.', ok: false, result_unknown: false,
     stores: [{ account: 'sr3-acct', error: 'keychain_verify_failed', listed: true, main_touched: true, new_item: false,
-      replaced: null, saved: false, service: 'hermes-secure-input-test-sr3-listed-b', store: 'keychain', tmp_left: false }],
+      replaced: null, saved: false, service: 'hermes-secure-input-test-sr3-listed-b', store: 'keychain', tmp_left: false }] as StoreResult[],
   },
 }
 
@@ -108,19 +108,19 @@ describe('R3-2 (b): the cancelled screen', () => {
 
   it('nothing was sent: unchanged', () => {
     expect(endText('cancelled', AGENT).lines[0]).toBe('아무 값도 보내지 않았습니다.')
-    expect(first({ sent: false, touched: false })).toEqual(['아무 값도 보내지 않았습니다.', 'Slack 대화에도 취소 결과가 표시됩니다.'])
+    expect(first({ sent: false, touched: false })).toEqual(['아무 값도 보내지 않았습니다.', 'Slack 대화에도 거절 결과가 표시됩니다.'])
   })
 
   it('a submit was answered and no keychain item was touched', () => {
-    expect(first({ sent: true, touched: false })).toEqual(['보낸 값은 저장하지 못했습니다.', 'Slack 대화에도 취소 결과가 표시됩니다.'])
+    expect(first({ sent: true, touched: false })).toEqual(['보낸 값은 저장하지 못했습니다.', 'Slack 대화에도 거절 결과가 표시됩니다.'])
   })
 
   it('a submit answer had main_touched true: the old value may have changed, see Slack', () => {
     expect(endText('cancelled', AGENT, { sent: true, touched: true }).lines).toEqual([
       '보낸 값은 저장하지 못했습니다.',
-      '보낸 값을 키체인 항목에 쓰기 시작했으므로, 그 항목에 있던 예전 값이 바뀌었을 수 있습니다. Slack 대화의 취소 결과 메시지를 확인하세요.',
-      'Slack 대화에도 취소 결과가 표시됩니다.',
-      '요청한 AI 모델에도 취소했다고 전달됩니다.',
+      '보낸 값을 키체인 항목에 쓰기 시작했으므로, 그 항목에 있던 예전 값이 바뀌었을 수 있습니다. Slack 대화의 거절 결과 메시지를 확인하세요.',
+      'Slack 대화에도 거절 결과가 표시됩니다.',
+      '요청한 AI 모델에도 거절했다고 전달됩니다.',
       '나중에 다시 넣으려면 링크를 받은 Slack 대화에서 Hermes에게 다시 요청하세요.',
       '이 창을 닫아도 됩니다.',
     ])
@@ -129,7 +129,7 @@ describe('R3-2 (b): the cancelled screen', () => {
   it('a one-time code that was sent says it was not delivered, never "saved"', () => {
     expect(first({ sent: true, touched: false, code: true })).toEqual([
       '보낸 코드는 로그인 화면에 전달하지 못했습니다.',
-      'Slack 대화에도 취소 결과가 표시됩니다.',
+      'Slack 대화에도 거절 결과가 표시됩니다.',
     ])
   })
 
@@ -139,7 +139,7 @@ describe('R3-2 (b): the cancelled screen', () => {
     console.log('R3-2 4b then cancel:', JSON.stringify(t))
     expect(t.lines.slice(0, 2)).toEqual([
       '보낸 값은 저장하지 못했습니다.',
-      '보낸 값을 키체인 항목에 쓰기 시작했으므로, 그 항목에 있던 예전 값이 바뀌었을 수 있습니다. Slack 대화의 취소 결과 메시지를 확인하세요.',
+      '보낸 값을 키체인 항목에 쓰기 시작했으므로, 그 항목에 있던 예전 값이 바뀌었을 수 있습니다. Slack 대화의 거절 결과 메시지를 확인하세요.',
     ])
     expect(t.lines).not.toContain('아무 값도 보내지 않았습니다.')
   })
@@ -162,19 +162,9 @@ describe('R3-4: a listed item the keychain does not have', () => {
   })
 })
 
-describe('N-5: the keychain scope line', () => {
-  it('names the login keychain of the account that runs Hermes, not the whole computer', () => {
-    const s = scopeText(KC_ROW, 'default')
-    expect(s).toBe('프로필과 상관없이, Hermes를 돌리는 사용자 계정의 로그인 키체인에 저장합니다.')
-    expect(s).not.toContain('전체')
-    expect(s).not.toContain('이 Mac')
-    expect(scopeText({ ...KC_ROW, store: 'env', scope: 'profile' }, 'worker')).toBe('worker 프로필만 씁니다. 다른 프로필의 Hermes는 이 값을 읽지 않습니다.')
-  })
-})
-
 describe('R3-3: a temporary keychain item may be left', () => {
   it('the sentence is the one Slack uses', () => {
-    expect(TMP_LEFT).toBe("임시 키체인 항목에 이번에 넣은 값이 남아 있을 수 있습니다. Hermes가 도는 컴퓨터에서 README의 '남은 임시 키체인 항목' 절의 명령으로 확인해 지우세요.")
+    expect(TMP_LEFT).toBe("임시 키체인 항목에 이번에 넣은 값이 남아 있을 수 있습니다. Hermes 구동중인 장비에서 README의 '남은 임시 키체인 항목' 절의 명령으로 확인해 지우세요.")
   })
 
   it('tmp_left true on a saved line (case 9e): the done screen store line says it', () => {

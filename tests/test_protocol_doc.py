@@ -89,7 +89,8 @@ def test_security_headers_block_matches_config():
 REASON_PATTERNS = [r'StoreError\("([a-z_]+)"', r'_Stop\("([a-z_]+)"', r'preflight_result\(False, "([a-z_]+)"',
                    r'"(?:error|reason)": "([a-z_]+)"', r'\berror="([a-z_]+)"', r'\breason = "([a-z_]+)"',
                    r'\bmissing = "([a-z_]+)"', r'_NO_RESULT, "([a-z_]+)"', r'else "(no_result)"',
-                   r'"(store_timeout)" if']
+                   r'"(store_timeout)" if', r'out\["error"\] = "([a-z_]+)"',  # keychain_file.ensure
+                   r'_done\("([a-z_]+)"', r'STATE_CHANGED = "([a-z_]+)"']  # the last two: keychain_ops
 
 
 def code_reason_words() -> set:

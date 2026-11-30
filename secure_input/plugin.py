@@ -11,36 +11,63 @@ from __future__ import annotations
 import contextlib
 import json
 import logging
+import sys
 import threading
 import time
+import uuid
+from pathlib import Path
 from typing import Any, Callable, Optional
 
 from .command import USAGE, CommandError, https_origin, parse_command
-from .config import KIND_STORES, OPEN_TTL_S, STORE_NAMES, STORE_TIMEOUT_S, SUBMIT_TTL_S, WAIT_MARGIN_S
+from .config import (KEYCHAIN_FILE_KINDS, KIND_STORES, OPEN_TTL_S, STORE_NAMES, SUBMIT_TTL_S, WAIT_MARGIN_S,
+                     kind_store_timeout_s)
 from .launcher import Outcome, StartError, TooManyActive, start_request, sweep_stale
 from .notify import (ACTION_ID, MAIN_CREATED_TEXT, MAIN_TOUCHED_TEXT, RESULT_UNKNOWN_TEXT, STORE_ERROR_WORDS,
                      STORE_KO, LinkCard, NotifyError, error_word, failure_word_text, keychain_left_of,
                      keychain_notes, notifier_for_session, result_text, result_unknown, tmp_left_said)
 from .profiles import ProfileError, resolve_profile_home
-from .serve import ServeError, ServeManager
 from .spec import (ENV_VAR_RE, KeychainItemError, RequestSpec, SpecError, build_store_rows, normalize_hostname,
                    parse_keychain_items, resolve_keychain)
-from .stores import placements
+from .storage import run_storage, store_fields
+from .stores import keychain_file, placements
+from .timeouts import (SETTING_FUNNEL, SETTING_KEYCHAIN_LOCK_AFTER, duration_ko, from_settings,
+                       parse_keychain_lock_after, parse_use_funnel)
 
 log = logging.getLogger(__name__)
 
 TOOLSET = "secure_input"
 
 
-def parent_wait_s(kind: str) -> float:
-    """How long the parent waits for a request's result (plan 5.7 6, appendix A.1): the open and submit windows, the
-    margin and the timeouts of every store the kind can use (api_key 400, login 400, secret 390, otp_code 370 s)."""
-    return float(OPEN_TTL_S + SUBMIT_TTL_S + WAIT_MARGIN_S + sum(STORE_TIMEOUT_S[s] for s in KIND_STORES[kind]))
+def parent_wait_s(kind: str, open_s: float = OPEN_TTL_S, submit_s: float = SUBMIT_TTL_S) -> float:
+    """How long the parent waits for a request's result (plan 5.7 6, appendix A.1): the request's open and submit
+    windows, the margin and the timeouts of every store the kind can use (with the default windows api_key 400,
+    login 400, secret 390, otp_code 370, keychain_password and keychain_unlock 390 s)."""
+    return float(open_s + submit_s + WAIT_MARGIN_S + kind_store_timeout_s(kind))
+
+
+def _limits(handle) -> tuple:
+    """``(open_s, submit_s, funnel)`` of a request handle (a handle without them: the defaults, Serve)."""
+    return (getattr(handle, "open_s", OPEN_TTL_S), getattr(handle, "submit_s", SUBMIT_TTL_S),
+            getattr(handle, "funnel", False) is True)
+
+
+def _hermes_tool_deadline() -> Optional[float]:
+    """Hermes' deadline for one sequential tool call (``timeouts.tools.sequential_call``, default 420 s), or
+    ``None`` when there is none or it cannot be read (outside a Hermes install)."""
+    try:
+        from agent.tool_executor import _resolve_sequential_tool_timeout
+        value = _resolve_sequential_tool_timeout()
+    except Exception:  # health: allow BLE001 - a read failure only skips a warning
+        return None
+    try:
+        value = float(value) if value is not None else None
+    except (TypeError, ValueError):
+        return None
+    return value if value is not None and value > 0 else None
+
+
 SETTING_CODE = "intercept_core_code_prompt"
 SETTING_SAVE_LOGIN = "intercept_core_save_login"
-SETTING_ALLOWED_LOGINS = "allowed_tailscale_logins"
-SETTING_ALLOW_NO_IDENTITY = "allow_no_identity_header"
-NO_IDENTITY_NOTE = "Tailscale 계정을 확인하지 못해 입력 페이지를 띄우지 못했습니다. 요청을 만들지 않았습니다."
 ENV_VAR_REFUSED_NOTE = ("이 변수 이름으로는 저장할 수 없습니다. Hermes가 프로그램 실행이나 보안 설정에 쓰는 이름"
                         "(예: PATH, PYTHONPATH, HERMES_HOME, HERMES_YOLO_MODE)과 SECURE_INPUT_ 로 시작하는 이름은 "
                         "이 기능으로 저장하지 않습니다. 요청을 만들지 않았습니다.")
@@ -61,10 +88,46 @@ REQUEST_DESCRIPTION = (
     "If a script on this Mac must read an API key too, add keychain to stores; keep env on as well, Hermes reads "
     "API keys from .env. In each stores reason write who reads the value from where. The user can still turn "
     "stores on or off on the page. "
-    "Sends the user a link button in this conversation and waits up to about 400 s for the result. "
+    "Sends the user a link button in this conversation and waits for the result until the link's time limits "
+    "pass (about 400 s with the default settings). "
+    "Call secure_input_check first. If a preselected store already holds a value, pass overwrite=true only after "
+    "the user agreed to overwrite it; without it no request is created (error_code 'would_overwrite'). "
     "결과에는 값이 없다: the result carries only status and where it was stored "
-    "(never the value, the login id or the link)."
+    "(never the value, the login id or the link). "
+    "kind='keychain_password' changes the password of this session's profile keychain; use it only when the user "
+    "asks to change the keychain password, or offer it when a result told you to tell the user to change it because "
+    "several people use this machine (no env_var, origin, keychain_item, stores or overwrite)."
 )
+
+CHECK_DESCRIPTION = (
+    "Check whether the stores a credential would be saved to already hold a value. Call it before "
+    "secure_input_request, every time, before any link is made. "
+    "링크를 만들기 전에 먼저 이 도구로 겹치는 값이 있는지 확인한다. "
+    "It makes no link, sends no message and writes no log. The result never carries a value, its length or "
+    "anything made from it: per store only its name, whether it can be used and whether something is there "
+    "(exists), and for a login the saved login ids of this session's profile (another profile: only their count). "
+    "When would_overwrite is not empty, ask the user whether to overwrite; only if they agree pass overwrite=true "
+    "to secure_input_request, otherwise it creates no request. A login with the same id is overwritten only with "
+    "overwrite=true; without it the page does not accept that id."
+)
+OVERWRITE_DESCRIPTION = ("true only after the user agreed to overwrite an existing value. false (default): the "
+                         "request is not created when a selected store already holds a value.")
+# docs/protocol.md 11, 13: the check tool's and the refusal's fixed sentences.
+CHECK_NONE_NOTE = "겹치는 값이 없습니다."
+CHECK_OVERWRITE_NOTE = ("이미 값이 있는 저장 위치가 있습니다: {stores}. 사용자에게 덮어써도 되는지 묻고, 된다고 하면 "
+                        "secure_input_request에 overwrite=true를 넘기세요. 넘기지 않으면 요청이 만들어지지 않습니다.")
+CHECK_LOGIN_NOTE = ("이 사이트에 저장된 로그인이 {n}개 있습니다. 같은 아이디로 저장하면 그 로그인을 덮어씁니다. "
+                    "덮어쓰려면 사용자에게 확인한 뒤 overwrite=true를 넘기세요. 넘기지 않으면 입력 페이지가 같은 아이디를 "
+                    "받지 않습니다.")
+WOULD_OVERWRITE_NOTE = ("이미 값이 있어 요청을 만들지 않았습니다: {targets}. 사용자에게 덮어써도 되는지 묻고, 된다고 하면 "
+                        "overwrite=true로 다시 요청하세요.")
+WOULD_OVERWRITE_COMMAND_TEXT = "이미 값이 있어 요청을 만들지 않았습니다: {targets}. 덮어쓰려면 명령 끝에 --overwrite 를 붙이세요."
+REJECTED_NOTE = "사용자가 입력 페이지에서 요청을 거절했습니다. 같은 턴에 다시 요청하지 마세요."
+CANCELLED_NOTE = "요청이 취소되었습니다. 같은 턴에 다시 요청하지 마세요."
+OVERWRITTEN_NOTE = "{store}의 기존 값을 덮어썼습니다."
+OTP_KEPT_NOTE = "2차 인증 키 칸이 비어 있어 예전 로그인의 2차 인증 키를 그대로 두었습니다."
+OVERWRITE_STORES = ("env", "keychain")  # a login is checked by its id on the page and right before the save
+CHECK_PURPOSE = "겹치는 값 확인"  # stands in for purpose/label: secure_input_check takes neither
 
 NO_ALLOWED_ITEMS = "허용된 기존 항목 없음"  # appendix A.12
 KEYCHAIN_ITEM_DESCRIPTION = (
@@ -73,6 +136,28 @@ KEYCHAIN_ITEM_DESCRIPTION = (
     "new item (service hermes-secure-input.<name>, account hermes-secure-input), which no other program reads "
     "yet. api_key default: env_var lower-cased with _ -> -. Allowed existing items (id: label, 쓰는 곳):"
 )
+
+KEYCHAIN_UNLOCK_DESCRIPTION = (
+    "Open (unlock) this session's profile keychain hermes-<profile> before running a command that reads a value "
+    "from it (security find-generic-password ... -w <keychain path>); reading never goes through this plugin, so "
+    "call this first. It opens only this session's profile keychain. While the keychain password is still the "
+    "first one (the profile name) it opens it without asking anyone; after the user changed the password it sends "
+    "the user a one-time link for the password and waits like secure_input_request. "
+    "The result never carries a value or a password."
+)
+KEYCHAIN_UNLOCK_SCHEMA = {
+    "name": "secure_input_keychain_unlock",
+    "description": KEYCHAIN_UNLOCK_DESCRIPTION,
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "purpose": {"type": "string",
+                        "description": "Why the keychain must be opened, one Korean line for the user (1-200 chars). "
+                                       "Default: 잠긴 키체인을 열어야 합니다."},
+        },
+        "required": [],
+    },
+}
 
 ENTER_CODE_DESCRIPTION = (
     "Enter the one-time code (2FA/SMS/email/OTP) the CURRENT browser page asks for during login. The user "
@@ -98,7 +183,7 @@ def build_request_schema(allow=()) -> dict:
         "parameters": {
             "type": "object",
             "properties": {
-                "kind": {"type": "string", "enum": ["api_key", "login", "secret"]},
+                "kind": {"type": "string", "enum": ["api_key", "login", "secret", "keychain_password"]},
                 "purpose": {"type": "string",
                             "description": "Why it is needed, one Korean sentence for the user (1-200 chars). "
                                            "No invisible characters and no emoji made by joining characters."},
@@ -124,6 +209,7 @@ def build_request_schema(allow=()) -> dict:
                                                                    "store (the page warns if the user turns it off)."}},
                                      "required": ["store"]}},
                 "keychain_item": {"type": "string", "description": keychain_item_description(list(allow))},
+                "overwrite": {"type": "boolean", "default": False, "description": OVERWRITE_DESCRIPTION},
             },
             "required": ["kind", "purpose", "label"],
         },
@@ -131,6 +217,21 @@ def build_request_schema(allow=()) -> dict:
 
 
 REQUEST_SCHEMA = build_request_schema()
+
+
+def build_check_schema(allow=()) -> dict:
+    """The ``secure_input_check`` schema: the naming arguments of ``secure_input_request`` only."""
+    req = build_request_schema(allow)["parameters"]["properties"]
+    return {
+        "name": "secure_input_check",
+        "description": CHECK_DESCRIPTION,
+        "parameters": {
+            "type": "object",
+            "properties": {**{k: req[k] for k in ("env_var", "origin", "keychain_item", "target_profile")},
+                           "kind": {"type": "string", "enum": ["api_key", "login", "secret"]}},
+            "required": ["kind"],
+        },
+    }
 
 ENTER_CODE_SCHEMA = {
     "name": "secure_input_enter_code",
@@ -184,13 +285,70 @@ MAIN_CREATED_NOTE = MAIN_CREATED_TEXT  # RC-1: "키체인에 `{service}` 항목�
 TMP_LEFT_NOTE = ("임시 키체인 항목에 이번에 넣은 값이 남아 있을 수 있습니다. "
                  "사용자에게 README의 '남은 임시 키체인 항목' 절의 명령으로 확인해 지우라고 알리세요.")
 EXPIRED_NOTES = {  # by end reason; any other reason of an expired request is the open window
-    "open_window_passed": "사용자가 60초 안에 링크를 열지 않았습니다.",
-    "submit_window_passed": "사용자가 연 뒤 5분 안에 제출하지 않았습니다.",
+    "open_window_passed": "사용자가 {open} 안에 링크를 열지 않았습니다.",
+    "submit_window_passed": "사용자가 연 뒤 {submit} 안에 제출하지 않았습니다.",
     "window_passed_while_saving": "사용자는 시간 안에 제출했지만 저장하는 동안 제출 시간이 지났고 저장은 실패했습니다.",
     "window_passed_after_failed_save": "사용자가 값을 보냈지만 저장하지 못했고, 다시 보내지 않은 채 제출 시간이 지났습니다.",
 }
+
+
+def expired_note(reason: Any, open_s=OPEN_TTL_S, submit_s=SUBMIT_TTL_S) -> str:
+    """The tool note of an expired request, worded with the request's own limits."""
+    text = EXPIRED_NOTES.get(str(reason), EXPIRED_NOTES["open_window_passed"])
+    return text.format(open=duration_ko(open_s), submit=duration_ko(submit_s))
+
+
+# Latest scope C: the request's link was added with Tailscale Funnel (setting use_funnel).
+FUNNEL_NOTE = "이 링크는 인터넷에서 열 수 있었습니다(Tailscale Funnel)."
+START_ERROR_NOTES = {  # StartError.code -> what the agent is told (docs/protocol.md 7)
+    "funnel_not_allowed": ("입력 페이지를 띄우지 못했습니다(사유 funnel_not_allowed). 설정 use_funnel이 켜져 있지만 이 기기는 "
+                           "Tailscale Funnel을 쓸 수 없습니다. Tailscale 관리 화면(Access controls)에서 이 기기에 funnel 권한"
+                           "(노드 속성 funnel)이 필요합니다. Serve로 바꿔 열지 않았습니다. 요청을 만들지 않았습니다."),
+    "funnel_mode_conflict": ("입력 페이지를 띄우지 못했습니다(사유 funnel_mode_conflict). 지금 열린 다른 요청과 링크를 여는 방식"
+                             "(Tailscale Funnel 또는 Serve)이 달라 요청을 만들지 않았습니다. 열린 요청이 끝난 뒤 다시 시도하세요."),
+    "funnel_port_in_use": ("입력 페이지를 띄우지 못했습니다(사유 funnel_port_in_use). 이 기기의 443번 포트에 이 플러그인이 만들지 "
+                           "않은 Tailscale Serve 경로가 있어 Funnel로 열지 않았습니다. Funnel은 포트 전체를 인터넷에 열기 때문에 "
+                           "그 경로도 함께 공개됩니다. 요청을 만들지 않았습니다."),
+}
+# The last Funnel request ended but port 443 kept Funnel on (RequestHandle.funnel_left_on): a Serve path added there
+# meanwhile is on the internet. Nothing switches it off; the agent tells the user.
+FUNNEL_LEFT_ON_NOTE = ("이 기기의 443번 포트에 다른 Tailscale Serve 경로가 남아 있어 Funnel이 꺼지지 않았습니다. 그 경로는 "
+                       "인터넷에서 열립니다. 사용자에게 알리세요.")
 # Per-store sentences of the tool result (plan 5.3; written by this card).
 KEYCHAIN_SAVED_NOTE = "값은 Mac 키체인 항목(service `{service}`, account `{account}`)에 저장했습니다."
+# docs/protocol.md 8.4, 11: the plugin's own item is in the profile's keychain file.
+KEYCHAIN_FILE_SAVED_NOTE = ("값은 Mac 키체인 `{file}`의 항목(service `{service}`, account `{account}`)에 저장했습니다. "
+                            "이 항목을 읽는 명령은 `security find-generic-password -s {service} -a {account} -w "
+                            "~/Library/Keychains/{file}.keychain-db`입니다.")
+KEYCHAIN_CREATED_NOTE = ("키체인 `{file}`을 새로 만들었습니다. 처음 비밀번호는 프로필 이름입니다. 이 장비를 여러 사람이 쓰면 "
+                         "비밀번호를 바꾸라고 사용자에게 알리세요.")
+KEYCHAIN_LOCKED_NOTE = ("키체인 `{file}`이 잠겨 있고 비밀번호가 바뀌어 스스로 열 수 없습니다. secure_input_keychain_unlock을 먼저 "
+                        "불러 사용자에게 비밀번호를 받아 연 뒤 다시 요청하세요.")
+KEYCHAIN_LOCKED_OTHER_NOTE = ("키체인 `{file}`이 잠겨 있고 비밀번호가 바뀌어 스스로 열 수 없습니다. 그 프로필의 세션에서 "
+                              "secure_input_keychain_unlock을 부른 뒤 다시 요청해야 합니다.")
+CHECK_LOCKED_NOTE = "키체인이 잠겨 있습니다. 키체인에 저장하려면 secure_input_keychain_unlock을 먼저 부르세요."
+# keychain_password, keychain_unlock (docs/protocol.md 11.4, 11.5, 13)
+KEYCHAIN_PASSWORD_CHANGED_NOTE = ("키체인 `{file}`의 비밀번호를 바꿨습니다. 새 비밀번호는 어디에도 저장되지 않았습니다. "
+                                  "이 키체인이 잠기면 secure_input_keychain_unlock으로 사용자에게 비밀번호를 받아 엽니다.")
+KEYCHAIN_PASSWORD_INITIAL_NOTE = "키체인 `{file}`의 비밀번호가 처음 비밀번호(프로필 이름)로 돌아갔습니다. 잠겨도 플러그인이 스스로 엽니다."
+KEYCHAIN_OTHER_PROFILE_NOTE = "다른 프로필의 키체인은 이 세션에서 다룰 수 없습니다. 요청을 만들지 않았습니다."
+KEYCHAIN_PASSWORD_ARGS_NOTE = ("keychain_password 요청은 env_var, origin, keychain_item, stores, overwrite를 받지 않습니다. "
+                               "요청을 만들지 않았습니다.")
+KEYCHAIN_LABEL = "키체인 {file}"
+UNLOCK_DEFAULT_PURPOSE = "잠긴 키체인을 열어야 합니다"
+UNLOCK_PURPOSE_NOTE = "purpose는 한 줄 1자에서 200자로 적습니다. 요청을 만들지 않았습니다."
+UNLOCK_OPEN_NOTE = ("키체인 `{file}`이 열려 있습니다. {relock} 값을 읽는 명령: `security find-generic-password -s <service> "
+                    "-a hermes-secure-input -w {path}`. 읽은 값을 대화에 적지 마세요.")
+UNLOCK_RELOCK_SLEEP = "잠자기에 들어가면 다시 잠깁니다."
+UNLOCK_RELOCK_IDLE = "{time} 동안 쓰지 않거나 잠자기에 들어가면 다시 잠깁니다."
+UNLOCK_RELOCK_UNKNOWN = "한동안 쓰지 않거나 잠자기에 들어가면 다시 잠깁니다."
+UNLOCK_NO_KEYCHAIN_NOTE = "키체인 `{file}`이 아직 없습니다. 키체인에 저장한 값이 없습니다."
+UNLOCK_CHECK_FAILED_NOTE = "키체인 `{file}`의 상태를 확인하지 못했습니다(사유 {why})."
+KEYCHAIN_LINK_SENT_TEXT = "입력 링크를 보냈습니다(키체인 {file}). 결과는 링크 메시지에 표시됩니다."
+# The keychain folder, lock probe and security of the check tool's keychain_file (tests replace them).
+KEYCHAIN_DIR = None
+LOCK_PROBE = keychain_file.framework_lock_state
+KEYCHAIN_SECURITY = keychain_file.SECURITY_PATH
 # Security review 3 R3-5: an allow-list item's account (often a login id) never goes to the model; its id does.
 KEYCHAIN_LISTED_SAVED_NOTE = "값은 Mac 키체인 항목(service `{service}`, 허용 목록 항목 `{id}`)에 저장했습니다."
 STORE_FAILED_NOTE = "{store} 에는 저장하지 못했습니다{why}."
@@ -199,7 +357,19 @@ PARTIAL_NOTE = "일부 저장소에만 저장했습니다. 실패한 저장소�
 # Appendix A.8 store result row: the keys the tool result keeps (never a value, its length or a login id).
 TOOL_ROW_KEYS = ("store", "saved", "replaced", "error", "env_var", "profile", "origin", "item_id", "has_otp",
                  "removed_count", "replace_error", "service", "account", "listed", "new_item", "tmp_left",
-                 "main_touched", "main_created")
+                 "main_touched", "main_created", "otp_kept", "keychain_file", "keychain_created")
+
+
+def _locked_file(rows: list, meta: dict, profile: Optional[str]) -> Optional[str]:
+    """The keychain file name when the keychain store failed or was unusable with ``keychain_locked`` (a row's
+    error, or the end report's ``unavailable_reasons``), else ``None``."""
+    for r in rows:
+        if r.get("store") == "keychain" and r.get("error") == "keychain_locked":
+            return r.get("keychain_file") or (f"hermes-{profile}" if profile else None)
+    reasons = meta.get("unavailable_reasons")
+    if isinstance(reasons, list) and "keychain_locked" in reasons and profile:
+        return f"hermes-{profile}"
+    return None
 
 
 def _tool_row(row: dict) -> dict:
@@ -227,11 +397,21 @@ def keychain_refusal(exc: KeychainItemError, name: Any) -> str:
     return text + NOT_CREATED
 
 
+def _targets_text(hits: list) -> str:
+    """``.env EXA_API_KEY, Mac 키체인 hermes-secure-input.exa-api-key``: each store and the name it is about."""
+    return ", ".join(f"{STORE_KO[h['store']]} {h['ident']}" for h in hits)
+
+
+def _start_failure_text(exc: Exception) -> str:
+    """What the agent (or the command's user) is told when the page did not start; a ``StartError`` with a code of
+    :data:`START_ERROR_NOTES` gets that text (never the Serve fallback)."""
+    code = getattr(exc, "code", None)
+    if isinstance(exc, StartError) and code in START_ERROR_NOTES:
+        return START_ERROR_NOTES[code]
+    return f"입력 페이지를 띄우지 못했습니다({exc})."
+
+
 NO_CODE_FIELD_NOTE = "Hermes가 이 페이지의 코드 입력칸을 인식하지 못했습니다. 일회용 코드를 채팅으로 묻지 마세요. 사용자에게는 이 사이트의 코드 칸은 자동 입력이 되지 않는다는 사실만 알리세요. 일회용 코드가 필요 없는 다른 로그인 방법이 있으면 그것을 쓰고, 없으면 이 로그인을 멈추세요."
-
-
-class IdentityUnavailable(StartError):
-    """Nobody to allow on the link: owner account unreadable and ``allowed_tailscale_logins`` empty."""
 
 
 def _session_env(name: str) -> str:
@@ -274,8 +454,15 @@ class SecureInput:
                  notifier_factory: Callable[[Any], Any] = notifier_for_session,
                  hermes_root: Optional[Callable[[], str]] = None, start_kwargs: Optional[dict] = None,
                  wait_budget_s: Optional[float] = None, interrupted: Callable[[], bool] = _default_interrupted,
-                 settings: Optional[Callable[[str, Any], Any]] = None, title_prefix: str = ""):
+                 settings: Optional[Callable[[str, Any], Any]] = None, title_prefix: str = "",
+                 tool_deadline: Callable[[], Optional[float]] = _hermes_tool_deadline,
+                 check_store: Optional[Callable[[Path, dict], dict]] = None):
+        """``check_store(home, request)``: runs the storage process' ``phase: "preflight"`` for
+        :meth:`check_rows` (default: :func:`run_storage` with the python the requests use)."""
         self.ctx = ctx
+        self._tool_deadline = tool_deadline
+        self._check_store = check_store or (
+            lambda home, req: run_storage(str(self._start_kwargs.get("python") or sys.executable), home, req))
         self._start = start
         self._notifier_factory = notifier_factory
         self._root = hermes_root or _default_hermes_root
@@ -302,7 +489,8 @@ class SecureInput:
                 from hermes_cli.config import load_config_readonly
                 from hermes_cli.plugins_state import _plugin_settings_entry
                 entry = _plugin_settings_entry(load_config_readonly() or {}, self.ctx.plugin_id) or {}
-                value = entry.get(key)
+                settings = entry.get("settings")
+                value = settings.get(key) if isinstance(settings, dict) else None
             except Exception:  # health: allow BLE001
                 value = None
         return default if value is None else value
@@ -333,9 +521,10 @@ class SecureInput:
     def build_spec(self, *, kind: str, purpose: str, label: str, requester: dict, target_profile: Optional[str],
                    env_var: Optional[str] = None, origin: Optional[str] = None, site: Optional[str] = None,
                    profile_editable: bool = True, stores: Optional[list] = None,
-                   keychain_item: Optional[str] = None) -> RequestSpec:
+                   keychain_item: Optional[str] = None, overwrite: Any = False) -> RequestSpec:
         """``stores`` is the agent's ``stores`` argument (``None``: the kind's defaults) and ``keychain_item`` its
-        ``keychain_item``; both go through plan 2.3 and 3.2 (``SpecError``, ``KeychainItemError``)."""
+        ``keychain_item``; both go through plan 2.3 and 3.2 (``SpecError``, ``KeychainItemError``). ``overwrite``
+        must be a boolean (``SpecError``)."""
         root = self.hermes_root()
         profile = target_profile or requester["profile"]
         resolve_profile_home(requester["profile"], root)  # ProfileError: session profile unknown
@@ -351,40 +540,87 @@ class SecureInput:
             rows = build_store_rows(kind, stores, history=placements.previous_stores(root, key))
         return RequestSpec(kind=kind, purpose=purpose, label=label, requester=requester, target_profile=profile,
                            profile_editable=profile_editable, hermes_root=root, env_var=env_var, origin=origin,
-                           site=site, stores=rows, keychain=keychain)
+                           site=site, stores=rows, keychain=keychain, overwrite=overwrite)
 
-    def _card(self, spec: RequestSpec, url: str) -> LinkCard:
+    def check_rows(self, spec: RequestSpec, *, keychain_exists_only: Optional[bool] = None) -> tuple[list, list]:
+        """The check of :data:`CHECK_DESCRIPTION` (docs/protocol.md 11.1): one storage process with ``phase:
+        "preflight"`` over every store of the kind, in the requested profile, limited to
+        ``PREFLIGHT_AT_CREATE_TIMEOUT_S``. Returns ``(rows, login ids)``; a row is ``{"store", "ident",
+        "listed"/"allow_list_id" (keychain), "default_selected", "available", "unavailable_reason", "exists"}`` with
+        ``default_selected`` the spec's own preselection. Never a value, its length or a keychain account.
+        ``keychain_exists_only`` (only the check tool passes it, docs/protocol.md 8.5): when true, another profile's
+        keychain file is only asked whether the item is there; it is never opened or probed."""
+        chosen = list(KIND_STORES[spec.kind])
+        request = {"phase": "preflight", "kind": spec.kind, "stores": chosen, "request_id": uuid.uuid4().hex,
+                   **store_fields(spec, chosen), "profile": spec.target_profile,
+                   "keychain_lock_after_seconds": self.keychain_lock_after()}
+        if keychain_exists_only is not None:
+            request["keychain_exists_only"] = keychain_exists_only is True
+        missing = "store_timeout"
+        try:
+            raw = self._check_store(resolve_profile_home(spec.target_profile, spec.hermes_root), request)
+        except ProfileError:
+            raw, missing = {}, "bad_home"
+        except Exception:  # health: allow BLE001 - the reason word only
+            raw, missing = {}, "internal_error"
+        lines = (raw or {}).get("preflight") or {}
+        selected = {r["store"]: r["selected"] for r in spec.stores}
+        kc = spec.keychain or {}
+        rows, ids = [], []
+        for name in chosen:
+            line = lines.get(name)
+            if not isinstance(line, dict):
+                line = {"available": False, "reason": missing, "exists": None}
+            available = line.get("available") is True
+            exists = line.get("exists") if line.get("exists") in (True, False) else None
+            row: dict = {"store": name,
+                         "ident": {"env": spec.env_var, "hermes_vault": spec.origin, "keychain": kc.get("service")}[name]}
+            if name == "keychain":
+                row["listed"] = kc.get("listed") is True
+                if row["listed"]:
+                    row["allow_list_id"] = kc.get("id")
+                if kc.get("id") is None:
+                    exists = None
+            if name == "hermes_vault" and isinstance(line.get("identifiers"), list):
+                ids = [i for i in line["identifiers"] if isinstance(i, str)]
+            row.update(default_selected=selected.get(name) is True, available=available,
+                       unavailable_reason=None if available else line.get("reason"), exists=exists)
+            rows.append(row)
+        return rows, ids
+
+    @staticmethod
+    def overwrite_hits(spec: RequestSpec, rows: list) -> list[dict]:
+        """``[{"store", "ident"}]`` of the preselected ``env`` and ``keychain`` stores that already hold a value."""
+        selected = {r["store"] for r in spec.stores if r["selected"]}
+        return [{"store": r["store"], "ident": r["ident"]} for r in rows
+                if r["store"] in OVERWRITE_STORES and r["store"] in selected and r["exists"] is True]
+
+    def request_options(self) -> tuple:
+        """``(Timeouts, funnel)`` from the settings, read once per request (a change applies to the next one)."""
+        return from_settings(self.setting), parse_use_funnel(self.setting(SETTING_FUNNEL, None))
+
+    def keychain_lock_after(self) -> int:
+        """The setting ``keychain_lock_after_seconds``, read for each request (docs/protocol.md 1.4)."""
+        return parse_keychain_lock_after(self.setting(SETTING_KEYCHAIN_LOCK_AFTER, None))
+
+    def _card(self, spec: RequestSpec, url: str, handle=None, *, overwrite_stores: tuple = ()) -> LinkCard:
+        """The link message for ``url``; the request's ``handle`` gives its limits and Funnel mode (none: the
+        defaults, Serve). ``overwrite_stores``: the preselected stores an ``overwrite`` request overwrites."""
+        open_s, submit_s, funnel = _limits(handle)
         return LinkCard(kind=spec.kind, label=spec.label, purpose=spec.purpose, target_profile=spec.target_profile,
                         url=url, env_var=spec.env_var, origin=spec.origin, site=spec.site,
                         profile_editable=spec.profile_editable, title_prefix=self.title_prefix,
-                        stores=tuple(spec.stores or ()), keychain=spec.keychain)
+                        stores=tuple(spec.stores or ()), keychain=spec.keychain, open_s=open_s, submit_s=submit_s,
+                        funnel=funnel, overwrite_stores=tuple(overwrite_stores))
 
-    def identity_kwargs(self) -> dict:
-        """Who may use the next link (security review S-4), computed for every request.
-
-        The allow list is this Mac's Tailscale owner account plus ``allowed_tailscale_logins``. When the
-        owner cannot be read and the setting is empty there is nobody to allow: :class:`IdentityUnavailable`.
-        ``allow_no_identity_header`` is honoured only as a real ``true`` from the plugin settings.
-        """
-        raw = self.setting(SETTING_ALLOWED_LOGINS, [])
-        extra = [x.strip() for x in ([raw] if isinstance(raw, str) else raw if isinstance(raw, (list, tuple)) else [])
-                 if isinstance(x, str) and x.strip()]
-        serve = self._start_kwargs.get("serve") or ServeManager()
-        try:
-            owner: list[str] = [serve.owner_login()]
-        except ServeError:
-            owner = []
-        if not owner and not extra:
-            raise IdentityUnavailable(NO_IDENTITY_NOTE)
-        return {"allowed_logins": owner + extra,
-                "allow_no_identity_header": self.setting(SETTING_ALLOW_NO_IDENTITY, False) is True}
-
-    def launch(self, spec: RequestSpec):
+    def launch(self, spec: RequestSpec, overwrite_stores: tuple = ()):
         """Start the request and show the link. Returns ``(handle, notifier, ref, card)``."""
-        handle = self._start(spec, **{**self.identity_kwargs(), **self._start_kwargs})
+        limits, funnel = self.request_options()
+        handle = self._start(spec, **{"timeouts": limits, "funnel": funnel,
+                                      "keychain_lock_after_s": self.keychain_lock_after(), **self._start_kwargs})
         with self._lock:
             self._live[handle.request_id] = handle
-        card = self._card(spec, handle.url)
+        card = self._card(spec, handle.url, handle, overwrite_stores=overwrite_stores)
         try:
             notifier = self._notifier_factory(self.ctx)
             ref = notifier.post_link(card)
@@ -398,14 +634,32 @@ class SecureInput:
         with self._lock:
             self._live.pop(handle.request_id, None)
 
-    def budget(self, kind: str) -> float:
-        """The parent's wait for ``kind`` (:func:`parent_wait_s`); ``wait_budget_s`` overrides it (tests)."""
-        return self._budget if self._budget is not None else parent_wait_s(kind)
+    def budget(self, kind: str, handle=None) -> float:
+        """The parent's wait for ``kind`` with the request's own limits (:func:`parent_wait_s`, the handle's
+        ``open_s``/``submit_s``); ``wait_budget_s`` overrides it (tests)."""
+        if self._budget is not None:
+            return self._budget
+        open_s, submit_s, _funnel = _limits(handle)
+        return parent_wait_s(kind, open_s, submit_s)
+
+    def warn_tool_deadline(self, handle) -> None:
+        """Agent tool paths only: one log line when this request's wait is longer than Hermes' tool call deadline.
+        The plugin's limits are the user's choice, so nothing is cut short here."""
+        try:
+            deadline = self._tool_deadline()
+        except Exception:  # health: allow BLE001 - a read failure only skips the warning
+            return
+        if deadline is None or not deadline > 0:
+            return
+        wait = self.budget(handle.spec.kind, handle)
+        if wait > deadline:
+            log.warning("secure-input: the wait for this request (%d s) is longer than Hermes's tool call deadline "
+                        "(%d s); raise timeouts.tools.sequential_call or lower the plugin's timeouts", wait, deadline)
 
     def wait(self, handle, *, session_key: str = "") -> Outcome:
         """Wait for the result; past the kind's budget or on an interrupted turn, cancel. ``handle.cancel()`` gets
         no ``grace``: the handle then waits the kind's cancel wait so a save in progress ends and is reported."""
-        deadline = time.monotonic() + self.budget(handle.spec.kind)
+        deadline = time.monotonic() + self.budget(handle.spec.kind, handle)
         with _human_wait(session_key) as heartbeat:
             while True:
                 try:
@@ -439,6 +693,8 @@ class SecureInput:
     def _storage(kind: str, env_var: Optional[str], origin: Optional[str], meta: Optional[dict],
                  keychain: Optional[dict] = None) -> dict:
         got = (meta or {}).get("storage") or {}
+        if got.get("type") == "keychain_file" or kind in KEYCHAIN_FILE_KINDS:
+            return dict(got)
         if got.get("type") == "keychain" or (kind == "secret" and not got):
             kc = keychain or {}
             if kc.get("listed") is True:  # R3-5: the allow-list id and label instead of the account
@@ -470,9 +726,20 @@ class SecureInput:
                 parts.append(KEYCHAIN_LISTED_SAVED_NOTE.format(service=r.get("service"),
                                                                id=(keychain or {}).get("id")))
             elif ok is True and store == "keychain":
-                parts.append(KEYCHAIN_SAVED_NOTE.format(service=r.get("service"), account=r.get("account")))
+                if isinstance(r.get("keychain_file"), str):
+                    parts.append(KEYCHAIN_FILE_SAVED_NOTE.format(file=r["keychain_file"], service=r.get("service"),
+                                                                 account=r.get("account")))
+                    if r.get("keychain_created") is True:
+                        parts.append(KEYCHAIN_CREATED_NOTE.format(file=r["keychain_file"]))
+                else:
+                    parts.append(KEYCHAIN_SAVED_NOTE.format(service=r.get("service"), account=r.get("account")))
                 if r.get("new_item") is True:
                     parts.append(NEW_ITEM_NOTE)
+            if ok is True and store in STORE_KO:
+                if r.get("replaced") is True:  # docs/protocol.md 13: "덮어썼습니다"
+                    parts.append(OVERWRITTEN_NOTE.format(store=STORE_KO[store]))
+                if store == "hermes_vault" and r.get("otp_kept") is True:
+                    parts.append(OTP_KEPT_NOTE)
             elif store in STORE_KO:
                 word = r.get("error") if r.get("error") in STORE_ERROR_WORDS else None
                 why = f"(사유 {failure_word_text(word)})" if word else ""
@@ -488,7 +755,13 @@ class SecureInput:
 
     def result(self, *, kind: str, label: str, target_profile: Optional[str], env_var=None, origin=None,
                outcome: Optional[Outcome] = None, request_id: Optional[str] = None, note: str = "",
-               spec: Optional[RequestSpec] = None) -> str:
+               spec: Optional[RequestSpec] = None, handle=None, error_code: Optional[str] = None,
+               would_overwrite: Optional[list] = None) -> str:
+        """``handle``: the request's handle once it started; its limits word the expiry sentences and its Funnel
+        mode adds :data:`FUNNEL_NOTE`. ``error_code`` (``would_overwrite``: no request was made) and
+        ``would_overwrite`` (``[{"store", "ident"}]``) are always in the result (``null``, ``[]``), and so is
+        ``reason``, the end reason word (docs/protocol.md 11)."""
+        open_s, submit_s, funnel = _limits(handle)
         status = outcome.status if outcome is not None else "failed"
         meta = outcome.meta if outcome is not None else {}
         rows = [_tool_row(r) for r in meta.get("stores") or [] if isinstance(r, dict) and r.get("store") in STORE_KO]
@@ -498,7 +771,12 @@ class SecureInput:
         session = self.session_profile()
         other = saved and bool(actual) and actual != session  # saved where this session cannot read it
         if not note:
-            if saved and rows:
+            if saved and kind == "keychain_password":
+                state = ((meta.get("keychain_file") or {}).get("password_state"))
+                file = keychain_file.name_for(str(actual))
+                note = (KEYCHAIN_PASSWORD_INITIAL_NOTE if state == "initial" else KEYCHAIN_PASSWORD_CHANGED_NOTE
+                        ).format(file=file)
+            elif saved and rows:
                 note = self._saved_note(kind, rows, actual, other, partial, spec.keychain if spec else None)
             elif saved and kind == "api_key":
                 note = ENV_NOTE.format(profile=actual)
@@ -508,14 +786,18 @@ class SecureInput:
                 note = (VAULT_OTHER_PROFILE_NOTE.format(profile=actual, session=session) if other
                         else VAULT_NOTE.format(profile=actual))
             elif status == "expired":
-                note = EXPIRED_NOTES.get(str(meta.get("reason")), EXPIRED_NOTES["open_window_passed"])
+                note = expired_note(meta.get("reason"), open_s, submit_s)
                 note += " 다시 필요하면 사용자에게 알리고 새 요청을 만드세요."
             elif status == "cancelled":
-                note = "요청이 취소되었습니다. 같은 턴에 다시 요청하지 마세요."
+                note = REJECTED_NOTE if meta.get("reason") == "user_cancelled" else CANCELLED_NOTE
             elif result_unknown(kind, status, meta):
                 note = RESULT_UNKNOWN_NOTE
             else:
                 note = f"저장하지 못했습니다(사유 {meta.get('reason') or 'unknown'})."
+        locked = _locked_file(rows, meta, actual)
+        locked_note = KEYCHAIN_LOCKED_NOTE if actual == session else KEYCHAIN_LOCKED_OTHER_NOTE
+        if locked and locked_note.format(file=locked) not in note:
+            note += " " + locked_note.format(file=locked)
         # A.13, RC-1: a keychain item may have changed, or been made, although the row says not saved; RC2-1: also
         # what an earlier attempt of the request left there (keychain_left), each sentence once.
         left = keychain_left_of(meta)
@@ -533,28 +815,39 @@ class SecureInput:
                     note += f" 사용자가 페이지에서 {STORE_KO[store]} 저장을 켰습니다."
         if saved and target_profile and actual != target_profile:
             note += f" 사용자가 페이지에서 프로필을 {target_profile} 에서 {actual} 로 바꿨습니다."
+        if funnel:
+            note += " " + FUNNEL_NOTE
+        if funnel and getattr(handle, "funnel_left_on", False) is True:
+            note += " " + FUNNEL_LEFT_ON_NOTE
         return json.dumps({"success": saved and not partial, "status": "partial" if saved and partial else status,
                            "request_id": request_id or meta.get("request_id"), "kind": kind, "label": label,
                            "target_profile": actual,
                            "storage": self._storage(kind, env_var, origin, meta, spec.keychain if spec else None),
-                           "stores": rows, "partial": partial, "keychain_left": left, "note": note.strip()},
+                           "stores": rows, "partial": partial, "keychain_left": left,
+                           "error_code": error_code, "would_overwrite": list(would_overwrite or []),
+                           "reason": meta.get("reason") if isinstance(meta.get("reason"), str) else None,
+                           "note": note.strip()},
                           ensure_ascii=False)
 
     # -- agent tool: secure_input_request ----------------------------------------------------------------
-    def tool_request(self, args: dict, **_kw) -> str:
+    def _spec_from_args(self, args: dict, *, purpose: Any, label: Any, request: bool) -> tuple:
+        """The agent's arguments as a ``RequestSpec``: ``(spec, None, info)`` or ``(None, note, info)`` with the
+        sentence ``secure_input_request`` answers for that mistake. ``request`` false (``secure_input_check``):
+        ``stores`` and ``overwrite`` are not read. ``info``: ``kind``, ``env_var``, ``origin``, ``target``."""
         kind = str(args.get("kind") or "")
-        purpose = args.get("purpose")
-        label = args.get("label")
         env_var = args.get("env_var") or None
         origin = args.get("origin") or None
         target = args.get("target_profile") or None
         keychain_item = args.get("keychain_item")
-        stores_arg = args.get("stores")
+        stores_arg = args.get("stores") if request else None
+        overwrite = args.get("overwrite") if request else False
+        overwrite = False if overwrite is None else overwrite
 
-        def fail(note: str) -> str:
-            return self.result(kind=kind, label=str(label or ""), target_profile=target or self.session_profile(),
-                               env_var=env_var, origin=origin, note=note)
+        def fail(note: str) -> tuple:
+            return None, note, dict(kind=kind, env_var=env_var, origin=origin, target=target)
 
+        if kind == "keychain_password" and request:
+            return self._keychain_password_spec(args, purpose=purpose, label=label, fail=fail)
         if kind not in ("api_key", "login", "secret"):
             return fail("kind 는 api_key, login, secret 가운데 하나여야 합니다. "
                         "일회용 코드는 secure_input_enter_code 를 쓰세요.")
@@ -573,7 +866,7 @@ class SecureInput:
         try:
             spec = self.build_spec(kind=kind, purpose=purpose, label=label, target_profile=target,
                                    requester=self.requester("agent"), env_var=env_var, origin=origin,
-                                   stores=stores_arg, keychain_item=keychain_item)
+                                   stores=stores_arg, keychain_item=keychain_item, overwrite=overwrite)
         except ProfileError as exc:
             return fail(f"프로필을 찾지 못해 요청을 만들지 않았습니다({exc}).")
         except KeychainItemError as exc:
@@ -582,24 +875,227 @@ class SecureInput:
             if exc.field == "env_var":
                 return fail(ENV_VAR_REFUSED_NOTE)
             return fail(f"요청 인자가 맞지 않아 요청을 만들지 않았습니다({exc.field}: {exc.reason}).")
-        return self._run_blocking(spec)
+        return spec, None, dict(kind=kind, env_var=env_var, origin=origin, target=target)
 
-    def _run_blocking(self, spec: RequestSpec) -> str:
-        common: dict[str, Any] = dict(kind=spec.kind, label=spec.label, target_profile=spec.target_profile,
-                                      env_var=spec.env_var, origin=spec.origin, spec=spec)
+    def _keychain_password_spec(self, args: dict, *, purpose: Any, label: Any, fail: Callable) -> tuple:
+        """docs/protocol.md 2, 11.4: ``keychain_password`` names no store and acts on this session's profile only."""
+        if any(args.get(k) is not None for k in ("env_var", "origin", "keychain_item", "stores")) or \
+                args.get("overwrite") not in (None, False):
+            return fail(KEYCHAIN_PASSWORD_ARGS_NOTE)
+        session = self.session_profile()
+        target = args.get("target_profile") or None
+        if target is not None and target != session:
+            return fail(KEYCHAIN_OTHER_PROFILE_NOTE)
+        spec, note = self.keychain_file_spec("keychain_password", purpose=purpose, label=label,
+                                             requester=self.requester("agent"))
+        if spec is None:
+            return fail(note)
+        return spec, None, dict(kind="keychain_password", env_var=None, origin=None, target=session)
+
+    def keychain_file_spec(self, kind: str, *, purpose: Any, label: Any, requester: dict) -> tuple:
+        """``(spec, None)`` or ``(None, note)``: a keychain-file request for the requester's own profile, the
+        keychain's name as the default label (docs/protocol.md 2)."""
+        profile = requester["profile"]
+        file = keychain_file.name_for(profile)
+        try:
+            spec = self.build_spec(kind=kind, purpose=purpose, label=label or KEYCHAIN_LABEL.format(file=file),
+                                   requester=requester, target_profile=profile, profile_editable=False, stores=[])
+        except ProfileError as exc:
+            return None, f"프로필을 찾지 못해 요청을 만들지 않았습니다({exc})."
+        except SpecError as exc:
+            return None, f"요청 인자가 맞지 않아 요청을 만들지 않았습니다({exc.field}: {exc.reason})."
+        return spec, None
+
+    def tool_request(self, args: dict, **_kw) -> str:
+        label = args.get("label")
+        spec, note, info = self._spec_from_args(args, purpose=args.get("purpose"), label=label, request=True)
+        if spec is None:
+            return self.result(kind=info["kind"], label=str(label or ""),
+                               target_profile=info["target"] or self.session_profile(), env_var=info["env_var"],
+                               origin=info["origin"], note=note)
+        if spec.kind == "keychain_password":  # no store, nothing to overwrite
+            return self._run_blocking(spec)
+        hits = self.overwrite_hits(spec, self.check_rows(spec)[0])
+        if hits and not spec.overwrite:  # docs/protocol.md 11.2: no server, no Serve path, no Slack message
+            return self.result(kind=spec.kind, label=spec.label, target_profile=spec.target_profile,
+                               env_var=spec.env_var, origin=spec.origin, spec=spec, error_code="would_overwrite",
+                               would_overwrite=hits, note=WOULD_OVERWRITE_NOTE.format(targets=_targets_text(hits)))
+        return self._run_blocking(spec, overwrite_stores=tuple(h["store"] for h in hits))
+
+    # -- agent tool: secure_input_check ------------------------------------------------------------------
+    def tool_check(self, args: dict, **_kw) -> str:
+        """docs/protocol.md 11.1: what is already in the stores of a credential, before any link is made."""
+        spec, note, info = self._spec_from_args(args, purpose=CHECK_PURPOSE, label=CHECK_PURPOSE, request=False)
+        if spec is None:
+            return json.dumps({"success": False, "kind": info["kind"],
+                               "target_profile": info["target"] or self.session_profile(), "stores": [],
+                               "would_overwrite": [], "note": note}, ensure_ascii=False)
+        own = spec.target_profile == self.session_profile()
+        rows, ids = self.check_rows(spec, keychain_exists_only=not own)
+        logins = None
+        for r in rows:
+            if r["store"] == "hermes_vault":
+                if own:
+                    r["identifiers"] = list(ids)
+                else:  # a session reads only its own profile's vault ids (browser_vault list)
+                    r["identifier_count"] = len(ids)
+                if r["exists"] is True:
+                    logins = len(ids)
+        would = [r["store"] for r in rows if r["store"] in OVERWRITE_STORES and r["exists"] is True]
+        if would:
+            note = CHECK_OVERWRITE_NOTE.format(stores=", ".join(STORE_KO[s] for s in would))
+        elif logins is not None:
+            note = CHECK_LOGIN_NOTE.format(n=logins)
+        else:
+            note = CHECK_NONE_NOTE
+        out = {"success": True, "kind": spec.kind, "target_profile": spec.target_profile, "stores": rows,
+               "would_overwrite": would, "note": note}
+        if spec.kind in ("api_key", "secret"):
+            kf = out["keychain_file"] = self.keychain_file_check(spec, own)
+            if own and kf.get("password_state") == "changed" and kf.get("locked") is True:
+                out["note"] = f"{note} {CHECK_LOCKED_NOTE}"
+        return json.dumps(out, ensure_ascii=False)
+
+    def keychain_file_check(self, spec: RequestSpec, own: bool) -> dict:
+        """docs/protocol.md 11.1 ``keychain_file``: the session's own profile gets four fields; another profile only
+        ``name`` and ``exists`` (its keychain file is never opened or probed)."""
+        profile = spec.target_profile
+        name = keychain_file.name_for(profile)
+        path = keychain_file.path_for(profile, keychain_dir=KEYCHAIN_DIR)
+        if not own:
+            return {"name": name, "exists": path.is_file()}
+        try:
+            home = resolve_profile_home(profile, spec.hermes_root)
+        except ProfileError:
+            return {"name": name, "exists": path.is_file(), "password_state": None, "locked": None}
+        got = keychain_file.status(profile, home, lock_after_seconds=self.keychain_lock_after(),
+                                   security_path=KEYCHAIN_SECURITY, keychain_dir=KEYCHAIN_DIR, lock_probe=LOCK_PROBE)
+        return {"name": name, "exists": got["exists"], "password_state": got["password_state"],
+                "locked": got["locked"]}
+
+    # -- agent tool: secure_input_keychain_unlock ---------------------------------------------------------
+    def unlock_inspect(self) -> dict:
+        """Steps 1-4 of docs/protocol.md 11.5: one storage process (``phase: "inspect"``) in this session's
+        profile; it opens a locked file whose password is still the first one. ``{"exists", "password_state",
+        "locked", "opened", "error"}``; a process that does not answer gives ``error: "internal_error"``."""
+        profile = self.session_profile()
+        request = {"phase": "inspect", "kind": "keychain_unlock", "stores": [], "request_id": uuid.uuid4().hex,
+                   "profile": profile, "keychain_lock_after_seconds": self.keychain_lock_after()}
+        try:
+            raw = self._check_store(resolve_profile_home(profile, self.hermes_root()), request)
+        except ProfileError:
+            return {"exists": False, "password_state": None, "locked": None, "opened": False, "error": "bad_home"}
+        except Exception:  # health: allow BLE001 - the reason word only
+            raw = {}
+        line = (raw or {}).get("keychain_file")
+        if not isinstance(line, dict):
+            return {"exists": False, "password_state": None, "locked": None, "opened": False,
+                    "error": "internal_error"}
+        return line
+
+    def unlock_result(self, status: str, *, password_state: Any, note: str = "", request_id: Optional[str] = None,
+                      reason: Any = None, lock_after: Any = "setting") -> str:
+        """The ``secure_input_keychain_unlock`` result (docs/protocol.md 11.5). ``lock_after``: for an open file the
+        auto-lock seconds the file really has (``None``: not known); the other endings say the setting."""
+        profile = self.session_profile()
+        file = keychain_file.name_for(profile)
+        path = f"~/Library/Keychains/{file}.keychain-db"
+        if lock_after == "setting":
+            lock_after = self.keychain_lock_after()
+        elif not isinstance(lock_after, int) or isinstance(lock_after, bool) or lock_after < 0:
+            lock_after = None
+        if status in ("unlocked", "already_unlocked") and not note:
+            relock = (UNLOCK_RELOCK_UNKNOWN if lock_after is None else UNLOCK_RELOCK_SLEEP if lock_after == 0
+                      else UNLOCK_RELOCK_IDLE.format(time=duration_ko(lock_after)))
+            note = UNLOCK_OPEN_NOTE.format(file=file, relock=relock, path=path)
+        return json.dumps({"success": status in ("unlocked", "already_unlocked"), "status": status,
+                           "keychain_file": file, "keychain_path": path,
+                           "password_state": password_state if password_state in ("initial", "changed") else None,
+                           "lock_after_seconds": lock_after, "request_id": request_id,
+                           "reason": reason if isinstance(reason, str) else None, "note": note.strip()},
+                          ensure_ascii=False)
+
+    def unlock_without_link(self, line: dict) -> Optional[str]:
+        """The tool result of steps 2-4 and 7 of docs/protocol.md 11.5; ``None``: a link is needed (steps 5, 6)."""
+        state = line.get("password_state")
+        file = keychain_file.name_for(self.session_profile())
+        error = line.get("error")
+        if line.get("exists") is not True and error in (None, "keychain_missing"):
+            return self.unlock_result("no_keychain", password_state=None,
+                                      note=UNLOCK_NO_KEYCHAIN_NOTE.format(file=file))
+        if error == "keychain_locked":
+            return None
+        if error is None and line.get("locked") is False:
+            return self.unlock_result("unlocked" if line.get("opened") is True else "already_unlocked",
+                                      password_state=state, lock_after=line.get("lock_after_seconds"))
+        why = error if isinstance(error, str) else "unknown"
+        return self.unlock_result("failed", password_state=state, reason=why,
+                                  note=UNLOCK_CHECK_FAILED_NOTE.format(file=file, why=why))
+
+    @staticmethod
+    def unlock_purpose(value: Any) -> Optional[str]:
+        """The tool's ``purpose``: absent -> the default sentence; one line of 1-200 characters; else ``None``."""
+        if value is None:
+            return UNLOCK_DEFAULT_PURPOSE
+        if not isinstance(value, str) or not value.strip() or len(value) > 200 or any(
+                c in value for c in "\r\n\u2028\u2029"):
+            return None
+        return value
+
+    def tool_keychain_unlock(self, args: dict, **_kw) -> str:
+        """docs/protocol.md 11.5. No profile argument: any ``target_profile`` passed is ignored."""
+        purpose = self.unlock_purpose((args or {}).get("purpose"))
+        if purpose is None:
+            return self.unlock_result("failed", password_state=None, note=UNLOCK_PURPOSE_NOTE)
+        line = self.unlock_inspect()
+        done = self.unlock_without_link(line)
+        if done is not None:
+            return done
+        spec, note = self.keychain_file_spec("keychain_unlock", purpose=purpose, label=None,
+                                             requester=self.requester("agent"))
+        if spec is None:
+            return self.unlock_result("failed", password_state=line.get("password_state"), note=str(note))
         try:
             handle, notifier, ref, card = self.launch(spec)
         except TooManyActive:
-            return self.result(**common, note="이미 열린 요청이 3개라 새 요청을 만들지 않았습니다. 기존 요청이 끝난 뒤 다시 시도하세요.")
-        except IdentityUnavailable:
-            return self.result(**common, note=NO_IDENTITY_NOTE)
+            return self.unlock_result("failed", password_state="changed",
+                                      note="이미 열린 요청이 3개라 새 요청을 만들지 않았습니다. 기존 요청이 끝난 뒤 다시 시도하세요.")
         except (StartError, ProfileError) as exc:
-            return self.result(**common, note=f"입력 페이지를 띄우지 못했습니다({exc}).")
+            return self.unlock_result("failed", password_state="changed", note=_start_failure_text(exc))
         except NotifyError:
-            return self.result(**common, note="이 대화에 링크를 보낼 수 없어 요청을 취소했습니다.")
+            return self.unlock_result("failed", password_state="changed",
+                                      note="이 대화에 링크를 보낼 수 없어 요청을 취소했습니다.")
+        self.warn_tool_deadline(handle)
         outcome = self.wait(handle, session_key=spec.requester.get("session_key", ""))
         self.finish(handle, notifier, ref, card, outcome)
-        return self.result(**common, outcome=outcome, request_id=handle.request_id)
+        meta = outcome.meta or {}
+        if outcome.status == "saved":
+            file_meta = meta.get("keychain_file") or {}
+            state = file_meta.get("password_state") or "changed"
+            return self.unlock_result("unlocked", password_state=state, request_id=handle.request_id,
+                                      lock_after=file_meta.get("lock_after_seconds"))
+        # the other endings: the sentence of every kind (secure_input_request)
+        other = json.loads(self.result(kind="keychain_unlock", label=spec.label, target_profile=spec.target_profile,
+                                       outcome=outcome, request_id=handle.request_id, spec=spec, handle=handle))
+        status = outcome.status if outcome.status in ("expired", "cancelled") else "failed"
+        return self.unlock_result(status, password_state="changed", note=other["note"], request_id=handle.request_id,
+                                  reason=meta.get("reason"))
+
+    def _run_blocking(self, spec: RequestSpec, overwrite_stores: tuple = ()) -> str:
+        common: dict[str, Any] = dict(kind=spec.kind, label=spec.label, target_profile=spec.target_profile,
+                                      env_var=spec.env_var, origin=spec.origin, spec=spec)
+        try:
+            handle, notifier, ref, card = self.launch(spec, overwrite_stores=overwrite_stores)
+        except TooManyActive:
+            return self.result(**common, note="이미 열린 요청이 3개라 새 요청을 만들지 않았습니다. 기존 요청이 끝난 뒤 다시 시도하세요.")
+        except (StartError, ProfileError) as exc:
+            return self.result(**common, note=_start_failure_text(exc))
+        except NotifyError:
+            return self.result(**common, note="이 대화에 링크를 보낼 수 없어 요청을 취소했습니다.")
+        self.warn_tool_deadline(handle)
+        outcome = self.wait(handle, session_key=spec.requester.get("session_key", ""))
+        self.finish(handle, notifier, ref, card, outcome)
+        return self.result(**common, outcome=outcome, request_id=handle.request_id, handle=handle)
 
     # -- one-time code prompt (used by otp_flow) ---------------------------------------------------------
     def code_prompt(self, site: str, hint: str = "") -> str:
@@ -616,6 +1112,7 @@ class SecureInput:
             self.last_code_request = None
             return ""
         self.last_code_request = handle.request_id
+        self.warn_tool_deadline(handle)
         outcome = self.wait(handle, session_key=spec.requester.get("session_key", ""))
         self.finish(handle, notifier, ref, card, outcome)
         code = outcome.code if outcome.status == "delivered" else None
@@ -632,10 +1129,12 @@ class SecureInput:
             return USAGE
         requester = self.requester("user", platform=platform, session_key=session_key,
                                    user_id=str(getattr(source, "user_id", "") or ""))
+        if cmd.kind in KEYCHAIN_FILE_KINDS:
+            return self._keychain_file_command(cmd, requester)
         try:
             spec = self.build_spec(kind=cmd.kind, purpose=cmd.purpose, label=cmd.label, requester=requester,
                                    target_profile=cmd.profile, env_var=cmd.env_var, origin=cmd.origin,
-                                   keychain_item=cmd.keychain_item)
+                                   keychain_item=cmd.keychain_item, overwrite=cmd.overwrite)
         except ProfileError:
             return f"프로필을 찾지 못해 요청을 만들지 않았습니다.\n\n{USAGE}"
         except KeychainItemError as exc:
@@ -644,28 +1143,54 @@ class SecureInput:
             if exc.field == "env_var":
                 return ENV_VAR_REFUSED_NOTE
             return f"요청 인자가 맞지 않습니다({exc.field}: {exc.reason}).\n\n{USAGE}"
+        hits = self.overwrite_hits(spec, self.check_rows(spec)[0])
+        if hits and not spec.overwrite:
+            return WOULD_OVERWRITE_COMMAND_TEXT.format(targets=_targets_text(hits))
+        failed = self._launch_in_background(spec, overwrite_stores=tuple(h["store"] for h in hits))
+        if failed is not None:
+            return failed
+        target = {"api_key": f"변수 {spec.env_var}", "login": f"사이트 {spec.origin}",
+                  "secret": f"Mac 키체인 항목 {(spec.keychain or {}).get('service')}"}[spec.kind]
+        return (f"입력 링크를 보냈습니다({target}, 프로필 {spec.target_profile}). 결과는 링크 메시지에 표시됩니다.")
+
+    def _keychain_file_command(self, cmd, requester: dict) -> str:
+        """``keychain-password`` and ``keychain-unlock`` (docs/protocol.md 11.6): the user's own profile only.
+        ``keychain-unlock`` answers at once when no link is needed (steps 2-4 of 11.5)."""
+        if cmd.kind == "keychain_unlock":
+            done = self.unlock_without_link(self.unlock_inspect())
+            if done is not None:
+                return json.loads(done)["note"]
+        purpose = cmd.purpose or (UNLOCK_DEFAULT_PURPOSE if cmd.kind == "keychain_unlock"
+                                  else "키체인 비밀번호를 직접 바꿉니다")
+        spec, note = self.keychain_file_spec(cmd.kind, purpose=purpose, label=None, requester=requester)
+        if spec is None:
+            return str(note)
+        failed = self._launch_in_background(spec)
+        if failed is not None:
+            return failed
+        return KEYCHAIN_LINK_SENT_TEXT.format(file=keychain_file.name_for(spec.target_profile))
+
+    def _launch_in_background(self, spec: RequestSpec, overwrite_stores: tuple = ()) -> Optional[str]:
+        """A command's request: start it, show the link, and report its end on the link message from a thread.
+        Returns the refusal text, or ``None`` once the link was sent."""
         try:
-            handle, notifier, ref, card = self.launch(spec)
+            handle, notifier, ref, card = self.launch(spec, overwrite_stores=overwrite_stores)
         except TooManyActive:
             return "이미 열린 요청이 3개라 새 요청을 만들지 않았습니다."
-        except IdentityUnavailable:
-            return NO_IDENTITY_NOTE
         except (StartError, ProfileError) as exc:
-            return f"입력 페이지를 띄우지 못했습니다({exc})."
+            return _start_failure_text(exc)
         except NotifyError:
             return "이 대화에 링크를 보낼 수 없어 요청을 취소했습니다."
 
         def _bg() -> None:
             try:
-                outcome = handle.wait(timeout=self.budget(spec.kind))
+                outcome = handle.wait(timeout=self.budget(spec.kind, handle))
             except TimeoutError:
                 outcome = handle.cancel()
             self.finish(handle, notifier, ref, card, outcome)
 
         threading.Thread(target=_bg, name=f"secure-input-{handle.request_id[:8]}", daemon=True).start()
-        target = {"api_key": f"변수 {spec.env_var}", "login": f"사이트 {spec.origin}",
-                  "secret": f"Mac 키체인 항목 {(spec.keychain or {}).get('service')}"}[spec.kind]
-        return (f"입력 링크를 보냈습니다({target}, 프로필 {spec.target_profile}). 결과는 링크 메시지에 표시됩니다.")
+        return None
 
     # -- hook ------------------------------------------------------------------------------------------
     def pre_tool_call(self, tool_name: str = "", args: Optional[dict] = None, **_kw):
@@ -696,14 +1221,21 @@ def register(ctx: Any) -> SecureInput:
         sweep_stale(svc.hermes_root())
     except Exception:  # health: allow BLE001 - a sweep failure must not block loading
         log.warning("secure-input: sweep_stale at load failed", exc_info=True)
+    ctx.register_tool(name="secure_input_check", toolset=TOOLSET, schema=build_check_schema(svc.allow_list()),
+                      handler=lambda args, **kw: svc.tool_check(args, **kw),
+                      description="자격증명 저장 위치에 이미 값이 있는지 링크를 만들기 전에 확인", emoji="🔍")
     ctx.register_tool(name="secure_input_request", toolset=TOOLSET, schema=svc.request_schema(),
                       handler=lambda args, **kw: svc.tool_request(args, **kw),
                       description="자격증명을 일회용 보안 페이지로 받기", emoji="🔑")
     ctx.register_tool(name="secure_input_enter_code", toolset=TOOLSET, schema=ENTER_CODE_SCHEMA,
                       handler=lambda args, task_id=None, **kw: otp_flow.enter_code(svc, args, task_id=task_id),
                       description="로그인 일회용 코드를 일회용 보안 페이지로 받아 입력", emoji="🔢")
+    ctx.register_tool(name="secure_input_keychain_unlock", toolset=TOOLSET, schema=KEYCHAIN_UNLOCK_SCHEMA,
+                      handler=lambda args, **kw: svc.tool_keychain_unlock(args, **kw),
+                      description="이 프로필의 잠긴 키체인을 열기", emoji="🔓")
     ctx.register_command("secure-input", svc.command, description="자격증명을 일회용 보안 페이지로 등록",
-                         args_hint="key <ENV_VAR> | login <https://사이트> | secret <keychain_item> | help")
+                         args_hint="key <ENV_VAR> | login <https://사이트> | secret <keychain_item> | "
+                                   "keychain-password | keychain-unlock | help")
     ctx.register_hook("pre_tool_call", svc.pre_tool_call)
     try:
         ctx.register_slack_action_handler(ACTION_ID, _ack_open_click)

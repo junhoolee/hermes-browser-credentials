@@ -17,7 +17,6 @@ import pytest
 
 from conftest import FAKE_DNS, HERMES_AGENT_DIR, REPO_ROOT
 from helpers.browser_client import BrowserClient
-from helpers.fake_tailscale import FAKE_OWNER_LOGIN
 from secure_input.audit import AUDIT_FIELDS
 from secure_input.launcher import (Outcome, TooManyActive, new_token, sweep_stale, start_request)
 from secure_input.serve import ServeManager
@@ -75,7 +74,7 @@ def test_api_key_roundtrip_saves_env_and_cleans_up(launch, hermes_root, fake_tai
     af = active_files(hermes_root)[0]
     assert stat.S_IMODE(af.stat().st_mode) == 0o600
     assert set(json.loads(af.read_text())) >= {"token", "pid", "port", "created_at"}
-    c = BrowserClient(h.local_url, identity=FAKE_OWNER_LOGIN)
+    c = BrowserClient(h.local_url)
     assert c.get().status_code == 200
     assert c.open().status_code == 200
     r = c.submit({"kind": "api_key", "target_profile": "default", "value": canary})
@@ -104,7 +103,7 @@ def test_api_key_roundtrip_saves_env_and_cleans_up(launch, hermes_root, fake_tai
 
 def test_login_roundtrip_adds_vault_item(launch, hermes_root, canary):
     h = launch(kind="login", target_profile="worker")
-    c = BrowserClient(h.local_url, identity=FAKE_OWNER_LOGIN)
+    c = BrowserClient(h.local_url)
     c.open()
     r = c.submit({"kind": "login", "target_profile": "worker", "identifier_type": "email",
                   "identifier": "me@example.com", "password": canary, "otp_secret": "JBSWY3DPEHPK3PXP"})
@@ -131,7 +130,7 @@ def test_login_roundtrip_adds_vault_item(launch, hermes_root, canary):
 def test_otp_code_delivered_only_to_parent(launch, hermes_root, canary, caplog):
     caplog.set_level(logging.DEBUG)
     h = launch(kind="otp_code")
-    c = BrowserClient(h.local_url, identity=FAKE_OWNER_LOGIN)
+    c = BrowserClient(h.local_url)
     c.open()
     assert c.submit({"kind": "otp_code", "code": canary}).status_code == 200
     out = h.wait(timeout=10)
@@ -160,7 +159,7 @@ def test_cleanup_on_expiry(launch, hermes_root, fake_tailscale):
 
 def test_cleanup_on_user_cancel(launch, hermes_root, fake_tailscale):
     h = launch()
-    c = BrowserClient(h.local_url, identity=FAKE_OWNER_LOGIN)
+    c = BrowserClient(h.local_url)
     c.open()
     assert c.cancel().status_code == 200
     assert h.wait(timeout=10).status == "cancelled"
@@ -169,7 +168,7 @@ def test_cleanup_on_user_cancel(launch, hermes_root, fake_tailscale):
 
 def test_cleanup_after_five_failures(launch, hermes_root, fake_tailscale):
     h = launch()
-    c = BrowserClient(h.local_url, identity=FAKE_OWNER_LOGIN)
+    c = BrowserClient(h.local_url)
     c.open()
     codes = [c.submit({"kind": "login"}).status_code for _ in range(5)]
     assert codes == [400, 400, 400, 400, 429]
@@ -299,7 +298,7 @@ class RecordingRelay:
 def test_no_plaintext_canary_on_the_wire(launch, canary):
     h = launch()
     relay = RecordingRelay(h.port)
-    c = BrowserClient(f"http://127.0.0.1:{relay.port}/{token_of(h)}/", origin=None, identity=FAKE_OWNER_LOGIN)
+    c = BrowserClient(f"http://127.0.0.1:{relay.port}/{token_of(h)}/", origin=None)
     assert c.get().status_code == 200
     c.open()
     assert c.submit({"kind": "api_key", "target_profile": "default", "value": canary}).status_code == 200

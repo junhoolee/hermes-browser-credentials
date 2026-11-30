@@ -1,9 +1,12 @@
 """Tailscale Serve path management (docs/protocol.md 7).
 
-Adds ``/<token>`` on the tailnet HTTPS listener and removes exactly that path again. Other
-Serve configuration is never touched. Measured on Tailscale 1.102.3: Serve strips the
-``--set-path`` prefix before proxying, so the proxy target carries the token path again
-(``http://127.0.0.1:<port>/<token>``) and the backend always receives ``/<token>/...``.
+Adds ``/<token>`` on the HTTPS listener of port 443 and removes exactly that path again. Other
+Serve configuration is never touched. With the setting ``use_funnel`` the path is added with
+``tailscale funnel`` instead, which opens the whole port 443 to the internet; the removal is the
+same ``serve ... off``, and Tailscale clears the port's Funnel flag by itself when its last path
+goes (1.102.3 ``ipn/serve.go`` ``RemoveWebHandler``), so nothing here ever switches Funnel off.
+Measured on Tailscale 1.102.3: Serve strips the ``--set-path`` prefix before proxying, so the
+proxy target carries the token path again (``http://127.0.0.1:<port>/<token>``) and the backend always receives ``/<token>/...``.
 """
 
 from __future__ import annotations
@@ -23,6 +26,30 @@ Runner = Callable[[Sequence[str]], "subprocess.CompletedProcess[str]"]
 
 class ServeError(RuntimeError):
     pass
+
+
+class FunnelNotAllowed(ServeError):
+    """``use_funnel`` is on but this device may not use Funnel on port 443 (the tailnet admin must grant it)."""
+
+
+# Tailscale's capability names (tailcfg.CapabilityHTTPS, NodeAttrFunnel, CapabilityFunnelPorts).
+CAP_HTTPS = "https"
+CAP_FUNNEL = "funnel"
+CAP_FUNNEL_PORTS = "https://tailscale.com/cap/funnel-ports"
+FUNNEL_PORT = 443
+FUNNEL_REFUSED_TEXT = "Funnel not available"  # ipn/serve.go NodeCanFunnel
+
+
+def _port_listed(port: int, spec: str) -> bool:
+    """``443,8443`` or ``400-500`` (Tailscale's funnel-ports list) holds ``port``."""
+    for part in spec.split(","):
+        first, dash, last = part.strip().partition("-")
+        try:
+            if (int(first) <= port <= int(last)) if dash else int(first) == port:
+                return True
+        except ValueError:
+            continue
+    return False
 
 
 def find_tailscale_bin() -> Optional[str]:
@@ -69,27 +96,37 @@ class ServeManager:
             raise ServeError("tailscale DNS name is empty (MagicDNS off?)")
         return name
 
-    def owner_login(self) -> str:
-        """Login name of the account this Mac's Tailscale runs as (``User[Self.UserID].LoginName``)."""
+    def check_funnel(self) -> None:
+        """Raise :class:`FunnelNotAllowed` unless this device may open port 443 with Funnel: ``Self.CapMap`` of
+        ``status --json`` has ``https``, the ``funnel`` node attribute and a funnel-ports list with 443. Checked
+        before any ``funnel`` command, because without them the CLI may wait for an admin's approval or exit 0
+        having added nothing (Tailscale 1.102.3 ``cmd/tailscale/cli/serve_legacy.go`` ``enableFeatureInteractive``).
+        """
         proc = self._run("status", "--json")
         if proc.returncode != 0:
             raise ServeError("tailscale status failed")
         try:
-            status = json.loads(proc.stdout)
-            login = status["User"][str(status["Self"]["UserID"])]["LoginName"]
-        except (ValueError, KeyError, TypeError):
-            raise ServeError("tailscale status has no owner login") from None
-        login = str(login).strip() if isinstance(login, str) else ""
-        if not login:
-            raise ServeError("tailscale owner login is empty")
-        return login
+            caps = json.loads(proc.stdout)["Self"].get("CapMap") or {}
+            if not isinstance(caps, dict):
+                raise TypeError
+        except (ValueError, KeyError, TypeError, AttributeError):
+            raise ServeError("tailscale status has no Self.CapMap") from None
+        if CAP_HTTPS not in caps or CAP_FUNNEL not in caps:
+            raise FunnelNotAllowed("this device has no funnel node attribute or HTTPS")
+        ports = [str(k).partition("?ports=")[2] for k in caps if str(k).startswith(CAP_FUNNEL_PORTS + "?")]
+        if not any(_port_listed(FUNNEL_PORT, p) for p in ports):
+            raise FunnelNotAllowed(f"port {FUNNEL_PORT} is not allowed for funnel on this device")
 
-    def add(self, token: str, port: int) -> None:
+    def add(self, token: str, port: int, funnel: bool = False) -> None:
+        """Add ``/<token>``. ``funnel``: with ``tailscale funnel`` (the whole port 443 opens to the internet),
+        else with ``tailscale serve`` (the command this plugin always used)."""
         self._check_token(token)
-        proc = self._run("serve", "--bg", "--https=443", "--set-path", f"/{token}",
+        proc = self._run("funnel" if funnel else "serve", "--bg", "--https=443", "--set-path", f"/{token}",
                          f"http://127.0.0.1:{int(port)}/{token}")
         if proc.returncode != 0:
-            raise ServeError(f"tailscale serve add failed (exit {proc.returncode})")
+            if funnel and FUNNEL_REFUSED_TEXT in ((proc.stderr or "") + (proc.stdout or "")):
+                raise FunnelNotAllowed(f"tailscale funnel refused (exit {proc.returncode})")
+            raise ServeError(f"tailscale {'funnel' if funnel else 'serve'} add failed (exit {proc.returncode})")
 
     def remove(self, token: str) -> bool:
         self._check_token(token)
@@ -98,6 +135,39 @@ class ServeManager:
         except ServeError:
             return False
         return proc.returncode == 0
+
+    def serve_config(self) -> dict:
+        """``serve status --json`` (read only). The CLI prints ``{}`` when there is no Serve configuration (1.102.3
+        ``client/local/serve.go`` ``GetServeConfig`` turns none into an empty ``ServeConfig``, whose fields are all
+        ``omitempty``); ``null`` is read as empty too. Raises :class:`ServeError` on a failed or non-JSON answer."""
+        proc = self._run("serve", "status", "--json")
+        if proc.returncode != 0:
+            raise ServeError("tailscale serve status failed")
+        try:
+            cfg = json.loads(proc.stdout or "")
+        except ValueError:
+            raise ServeError("tailscale serve status is not JSON") from None
+        if cfg is None:
+            return {}
+        if not isinstance(cfg, dict):
+            raise ServeError("tailscale serve status is not a JSON object")
+        return cfg
+
+    @staticmethod
+    def web_paths(cfg: dict, host: str, port: int = FUNNEL_PORT) -> set:
+        """The handler paths of ``<host>:<port>`` in a :meth:`serve_config` answer."""
+        web = cfg.get("Web") if isinstance(cfg, dict) else None
+        if not isinstance(web, dict):
+            return set()
+        entry = web.get(f"{host}:{int(port)}")
+        handlers = entry.get("Handlers") if isinstance(entry, dict) else None
+        return set(handlers) if isinstance(handlers, dict) else set()
+
+    @staticmethod
+    def funnel_on(cfg: dict, host: str, port: int = FUNNEL_PORT) -> bool:
+        """``AllowFunnel["<host>:<port>"]`` of a :meth:`serve_config` answer is true."""
+        allow = cfg.get("AllowFunnel") if isinstance(cfg, dict) else None
+        return isinstance(allow, dict) and allow.get(f"{host}:{int(port)}") is True
 
     def status_text(self) -> str:
         proc = self._run("serve", "status")

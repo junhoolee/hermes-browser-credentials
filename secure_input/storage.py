@@ -2,18 +2,22 @@
 
 The server process calls :func:`run_storage`, which starts ``python -m secure_input.storage`` in a new process
 group with ``HERMES_HOME=<target profile home>`` and passes the request on stdin only (never argv or
-environment). The grandchild answers with JSON lines on stdout, none of them with a value, a value's length or a
-login id:
+environment). The grandchild answers with JSON lines on stdout, none of them with a value or a value's length; only
+the create-time check line of ``hermes_vault`` carries login ids (``identifiers``, docs/protocol.md 8.3):
 
 - one ``{"event": "preflight", "store", "available", "reason", "exists"}`` line per store (``preflight``:
-  writes nothing),
+  writes nothing; ``hermes_vault`` with an origin adds ``identifiers``),
 - for ``phase: "save"`` when every store is usable: one ``{"event": "store", <store result row>}`` line per
   store, written in ``STORE_NAMES`` order and flushed at once,
 - a last ``{"event": "done", "ok", "error"?}`` line. Exit code 0 (done), 2 (``masked_value`` or
   ``store_unavailable``: nothing written), 3 (``internal_error``).
 
-The store modules live in :mod:`secure_input.stores` (A.10). The keychain module gets exactly the five keys
-``service``, ``account``, ``listed``, ``request_id``, ``value`` (``value`` only for ``phase: "save"``).
+The store modules live in :mod:`secure_input.stores` (A.10). The keychain module gets exactly the keys
+``service``, ``account``, ``listed``, ``request_id``, ``profile``, ``home``, ``lock_after_seconds``, ``exists_only``
+(true only when the request's ``keychain_exists_only`` is ``True``: the check tool on another profile,
+docs/protocol.md 8.5) and, for ``phase: "save"`` only, ``value`` and ``overwrite``.
+A save request carries the server's permission ``"overwrite": {"env", "keychain", "login_identifiers"}``
+(docs/protocol.md 6); each store module gets only its own part.
 """
 
 from __future__ import annotations
@@ -31,8 +35,9 @@ from pathlib import Path
 from typing import Optional
 
 from . import stores as store_modules
-from .config import KIND_STORES, PREFLIGHT_AT_CREATE_TIMEOUT_S, STORE_NAMES, STORE_TIMEOUT_S
-from .stores.base import make_row
+from .config import (KEYCHAIN_FILE_KINDS, KIND_STORES, PREFLIGHT_AT_CREATE_TIMEOUT_S, STORE_NAMES, STORE_TIMEOUT_S,
+                     kind_store_timeout_s)
+from .stores.base import make_row, profile_home
 
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent
 SAVE_KINDS = ("api_key", "login", "secret")
@@ -76,24 +81,40 @@ def hermes_agent_dir() -> Optional[Path]:
 
 # --- grandchild side ------------------------------------------------------------------------------------------
 
+def _permission(req: dict) -> dict:
+    """The server's overwrite permission of a save (docs/protocol.md 6): ``{"env": bool, "keychain": bool,
+    "login_identifiers": [str]}``. Missing or malformed: nothing is permitted."""
+    raw = req.get("overwrite") if isinstance(req.get("overwrite"), dict) else {}
+    ids = raw.get("login_identifiers")
+    return {"env": raw.get("env") is True, "keychain": raw.get("keychain") is True,
+            "login_identifiers": [s for s in ids if isinstance(s, str)] if isinstance(ids, list) else []}
+
+
 def store_request(store: str, req: dict) -> dict:
-    """The dict one store module sees (A.10): only that store's fields, the value only for ``phase: "save"``."""
+    """The dict one store module sees (A.10): only that store's fields, the value and that store's overwrite
+    permission only for ``phase: "save"``."""
     save = req.get("phase") == "save"
+    allow = _permission(req)
     if store == "env":
         out = {"env_var": req.get("env_var")}
         if save:
-            out["value"] = req.get("value")
+            out.update(value=req.get("value"), overwrite=allow["env"])
         return out
     if store == "hermes_vault":
         out = {"label": req.get("label"), "origin": req.get("origin")}
         if save:
             out.update({k: req.get(k, "") for k in ("identifier_type", "identifier", "password", "otp_secret")})
+            out["overwrite_identifiers"] = allow["login_identifiers"]
         return out
     kc = req.get("keychain") if isinstance(req.get("keychain"), dict) else {}
+    home = profile_home()  # this process' own HERMES_HOME: the state file of the profile's keychain file (8.4)
     out = {"service": kc.get("service"), "account": kc.get("account"), "listed": kc.get("listed") is True,
-           "request_id": req.get("request_id")}
+           "request_id": req.get("request_id"), "profile": req.get("profile"),
+           "home": str(home) if home is not None else None,
+           "lock_after_seconds": req.get("keychain_lock_after_seconds"),
+           "exists_only": req.get("keychain_exists_only") is True}  # another profile's check (8.5)
     if save:
-        out["value"] = req.get("value")
+        out.update(value=req.get("value"), overwrite=allow["keychain"])
     return out
 
 
@@ -104,10 +125,26 @@ def store_ident(store: str, req: dict) -> dict:
     if store == "hermes_vault":
         return {"origin": req.get("origin")}
     kc = req.get("keychain") if isinstance(req.get("keychain"), dict) else {}
-    return {"service": kc.get("service"), "account": kc.get("account"), "listed": kc.get("listed") is True}
+    return keychain_ident(kc, req.get("profile"))
 
 
-def _preflight_line(mod, request: dict) -> dict:
+def keychain_ident(kc: dict, profile) -> dict:
+    """The naming fields of a keychain row: the item, and the profile's keychain file for the plugin's own item
+    (``keychain_created`` false until the store says otherwise)."""
+    listed = kc.get("listed") is True
+    own_file = None if listed or not isinstance(profile, str) or not profile else f"hermes-{profile}"
+    return {"service": kc.get("service"), "account": kc.get("account"), "listed": listed,
+            "keychain_file": own_file, "keychain_created": False}
+
+
+def _identifiers(raw) -> Optional[list]:
+    """The login ids of the create-time check (``hermes_vault`` only): a list of strings, at most 50."""
+    if not isinstance(raw, list) or not all(isinstance(s, str) for s in raw):
+        return None
+    return raw[:50]
+
+
+def _preflight_line(mod, request: dict, store: str = "") -> dict:
     try:
         res = mod.preflight(request)
     except Exception:  # health: allow BLE001 - the reason word only (A.4 internal_error)
@@ -117,10 +154,50 @@ def _preflight_line(mod, request: dict) -> dict:
     available = res.get("available") is True
     reason = None if available else (res.get("reason") if isinstance(res.get("reason"), str) else "internal_error")
     exists = res.get("exists") if res.get("exists") in (True, False) else None
-    return {"available": available, "reason": reason, "exists": exists}
+    line = {"available": available, "reason": reason, "exists": exists}
+    if store == "hermes_vault" and _identifiers(res.get("identifiers")) is not None:
+        line["identifiers"] = _identifiers(res.get("identifiers"))
+    return line
+
+
+KEYCHAIN_FILE_LINE_KEYS = {"inspect": ("exists", "password_state", "locked", "opened", "error",
+                                       "lock_after_seconds"),
+                           "save": ("ok", "error", "action", "password_state")}
+# keychain_unlock's save line also says the auto-lock time the file has after opening (docs/protocol.md 11.5)
+UNLOCK_SAVE_LINE_KEYS = KEYCHAIN_FILE_LINE_KEYS["save"] + ("lock_after_seconds",)
+
+
+def _run_keychain_file(req: dict) -> int:
+    """``keychain_password`` and ``keychain_unlock`` (docs/protocol.md 8.6): one ``keychain_ops`` call in this
+    process' profile (``HERMES_HOME``), one ``{"event": "keychain_file", ...}`` line, then ``done``. The passwords
+    go to ``keychain_ops`` only; the line carries words and booleans."""
+    from .stores import keychain_ops
+
+    phase, kind = req.get("phase"), req.get("kind")
+    if phase not in KEYCHAIN_FILE_LINE_KEYS:
+        raise ValueError("malformed storage request")
+    home = profile_home()
+    base = {"profile": req.get("profile"), "home": str(home) if home is not None else None,
+            "lock_after_seconds": req.get("keychain_lock_after_seconds")}
+    if phase == "inspect":
+        res = keychain_ops.inspect(dict(base, report_lock_after=kind == "keychain_unlock"))
+    elif kind == "keychain_password":
+        res = keychain_ops.change_password(dict(base, new_password=req.get("new_password"),
+                                                current_password=req.get("current_password"),
+                                                expected=req.get("expected")))
+    else:
+        res = keychain_ops.unlock(dict(base, password=req.get("password")))
+    req.clear()
+    res = res if isinstance(res, dict) else {"error": "internal_error"}
+    keys = UNLOCK_SAVE_LINE_KEYS if (phase, kind) == ("save", "keychain_unlock") else KEYCHAIN_FILE_LINE_KEYS[phase]
+    _emit({"event": "keychain_file", **{k: res.get(k) for k in keys}})
+    _emit({"event": "done", "ok": True})
+    return 0
 
 
 def _run(req: dict) -> int:
+    if req.get("kind") in KEYCHAIN_FILE_KINDS:
+        return _run_keychain_file(req)
     phase, kind, chosen = req.get("phase"), req.get("kind"), req.get("stores")
     if (phase not in ("preflight", "save") or not isinstance(chosen, list) or not chosen
             or any(s not in STORE_NAMES for s in chosen) or len(set(chosen)) != len(chosen)):
@@ -151,7 +228,7 @@ def _run(req: dict) -> int:
         except Exception:  # health: allow BLE001 - e.g. the keychain module is not installed
             line = {"available": False, "reason": "internal_error", "exists": None}
         else:
-            line = _preflight_line(modules[s], store_request(s, req))
+            line = _preflight_line(modules[s], store_request(s, req), s)
         _emit({"event": "preflight", "store": s, **line})
         usable = usable and line["available"]
     if phase == "preflight":
@@ -190,11 +267,37 @@ def main() -> int:
         req = None
 
 
-# --- caller side (server process) -----------------------------------------------------------------------------
+# --- caller side (server process, and the plugin's secure_input_check) ----------------------------------------
+
+def store_fields(spec, chosen) -> dict:
+    """The naming fields of the chosen stores of ``spec`` (a ``RequestSpec``) for the storage process (A.9).
+    Never a value."""
+    out: dict = {}
+    if "env" in chosen:
+        out["env_var"] = spec.env_var
+    if "hermes_vault" in chosen:
+        out.update(label=spec.label, origin=spec.origin)
+    if "keychain" in chosen:
+        kc = spec.keychain or {}
+        out["keychain"] = (None if kc.get("id") is None
+                           else {"service": kc["service"], "account": kc["account"], "listed": kc["listed"]})
+    return out
+
 
 def save_timeout(chosen) -> float:
     """The storage process' time limit for a save: the sum of the chosen stores' ``STORE_TIMEOUT_S`` (A.9)."""
     return float(sum(STORE_TIMEOUT_S[s] for s in chosen))
+
+
+def request_timeout(request: dict) -> float:
+    """The storage process' time limit for ``request`` (docs/protocol.md 8.1): ``PREFLIGHT_AT_CREATE_TIMEOUT_S`` for a
+    check (``preflight``, ``inspect``); a save: the chosen stores' sum, the keychain-file kinds the keychain store's
+    limit."""
+    if request.get("phase") in ("preflight", "inspect"):
+        return PREFLIGHT_AT_CREATE_TIMEOUT_S
+    if request.get("kind") in KEYCHAIN_FILE_KINDS:
+        return kind_store_timeout_s(request["kind"])
+    return save_timeout(list(request.get("stores") or []))
 
 
 def _child_env(home: Path) -> dict:
@@ -231,10 +334,17 @@ def _take_line(result: dict, raw: bytes, chosen) -> None:
         return
     kind = ev.get("event")
     if kind == "preflight" and ev.get("store") in chosen:
-        result["preflight"][ev["store"]] = {"available": ev.get("available") is True, "reason": ev.get("reason"),
-                                            "exists": ev.get("exists")}
+        line = {"available": ev.get("available") is True, "reason": ev.get("reason"), "exists": ev.get("exists")}
+        if ev["store"] == "hermes_vault" and _identifiers(ev.get("identifiers")) is not None:
+            line["identifiers"] = _identifiers(ev.get("identifiers"))
+        result["preflight"][ev["store"]] = line
     elif kind == "store" and ev.get("store") in chosen:
         result["stores"][ev["store"]] = {k: v for k, v in ev.items() if k not in ("event", "store")}
+    elif kind == "keychain_file":
+        keys = KEYCHAIN_FILE_LINE_KEYS["save" if "ok" in ev else "inspect"]
+        if "ok" in ev and "lock_after_seconds" in ev:
+            keys = UNLOCK_SAVE_LINE_KEYS
+        result["keychain_file"] = {k: ev.get(k) for k in keys}
     elif kind == "done":
         result["done"] = ev
 
@@ -246,7 +356,7 @@ def run_storage(python: str, home: Path, request: dict, timeout: Optional[float]
     group is ended and the lines received so far are kept."""
     chosen = list(request.get("stores") or [])
     if timeout is None:
-        timeout = PREFLIGHT_AT_CREATE_TIMEOUT_S if request.get("phase") == "preflight" else save_timeout(chosen)
+        timeout = request_timeout(request)
     result: dict = {"preflight": {}, "stores": {}, "done": None, "timed_out": False, "returncode": None}
     # -P and cwd=PLUGIN_ROOT: never put the profile home (scripts, skills) on sys.path of a process that
     # receives secrets. .env and vault paths come from HERMES_HOME, not cwd. A new session = a new process group,

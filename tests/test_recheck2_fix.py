@@ -129,8 +129,8 @@ def test_rc2_m_touched_then_fails_earlier_then_cancel(spec_dict, static_dir, her
     r = Run(spec_dict, static_dir, hermes_root, canary, "secret_listed", [(TOUCHED, SECRET), (WRITE_FAILED, SECRET)],
             end="cancel")
     sentence = MAIN_TOUCHED_TEXT.format(service=LISTED_SVC)
-    assert r.slack == f"취소: 사용자가 입력 페이지에서 취소했습니다 (비밀번호 '{r.spec.label}') {sentence}"
-    assert r.tool["note"] == ("요청이 취소되었습니다. 같은 턴에 다시 요청하지 마세요. "
+    assert r.slack == f"거절: 사용자가 입력 페이지에서 요청을 거절했습니다 (비밀번호 '{r.spec.label}') {sentence}"
+    assert r.tool["note"] == ("사용자가 입력 페이지에서 요청을 거절했습니다. 같은 턴에 다시 요청하지 마세요. "
                               + MAIN_TOUCHED_NOTE.format(service=LISTED_SVC))
     assert r.last_audit["event"] == "cancelled"
     assert r.last_audit["detail"]["keychain_left"] == _left(LISTED_SVC, True, touched=True)
@@ -140,7 +140,7 @@ def test_rc2_m_touched_then_fails_earlier_then_cancel(spec_dict, static_dir, her
 def test_rc3_c_temp_item_left_then_fails_before_the_temp_step_then_cancel(spec_dict, static_dir, hermes_root, canary):
     r = Run(spec_dict, static_dir, hermes_root, canary, "secret_listed", [(TMP_KEPT, SECRET), (ACL_FAILED, SECRET)],
             end="cancel")
-    assert r.slack == f"취소: 사용자가 입력 페이지에서 취소했습니다 (비밀번호 '{r.spec.label}') {TMP_LEFT_TEXT}"
+    assert r.slack == f"거절: 사용자가 입력 페이지에서 요청을 거절했습니다 (비밀번호 '{r.spec.label}') {TMP_LEFT_TEXT}"
     assert r.tool["note"].endswith(" " + TMP_LEFT_NOTE)
     assert r.tool["keychain_left"] == _left(LISTED_SVC, True, tmp=True)
     assert r.last_audit["detail"]["keychain_left"] == _left(LISTED_SVC, True, tmp=True)
@@ -208,14 +208,14 @@ def test_a_temp_item_left_before_a_keychain_save_is_still_said(spec_dict, static
 
 def test_one_send_that_saves_keeps_the_old_words(spec_dict, static_dir, hermes_root, canary):
     r = Run(spec_dict, static_dir, hermes_root, canary, "secret_listed", [(SAVED, SECRET)])
-    assert r.slack == f"저장 완료: Mac 키체인 {LISTED_SVC}"
+    assert r.slack == f"저장 완료: Mac 키체인 {LISTED_SVC} (기존 값 덮어씀)"  # SAVED says replaced
     assert r.tool["keychain_left"] is None
     assert "keychain_left" not in r.meta and "keychain_left" not in r.last_audit["detail"]
 
 
 def test_nothing_sent_keeps_the_old_words(spec_dict, static_dir, hermes_root, canary):
     r = Run(spec_dict, static_dir, hermes_root, canary, "secret_listed", [], end="cancel")
-    assert r.slack == f"취소: 사용자가 입력 페이지에서 취소했습니다 (비밀번호 '{r.spec.label}')"
+    assert r.slack == f"거절: 사용자가 입력 페이지에서 요청을 거절했습니다 (비밀번호 '{r.spec.label}')"
     assert r.tool["keychain_left"] is None and "keychain_left" not in r.last_audit["detail"]
 
 
@@ -250,4 +250,5 @@ def test_the_longest_result_with_every_keychain_sentence_fits_one_section():
 @pytest.mark.parametrize("meta", [{"keychain_left": None}, {}])
 def test_no_keychain_left_adds_nothing(meta):
     card = LinkCard(kind="api_key", label="L", purpose="p", target_profile="default", url="https://x/", env_var="K")
-    assert result_text(card, "cancelled", dict(meta, reason="user_cancelled")) == "취소: 사용자가 입력 페이지에서 취소했습니다 (API 키 'L')"
+    assert result_text(card, "cancelled", dict(meta, reason="user_cancelled")) == \
+        "거절: 사용자가 입력 페이지에서 요청을 거절했습니다 (API 키 'L')"

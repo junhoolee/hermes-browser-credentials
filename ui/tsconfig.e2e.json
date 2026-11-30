@@ -9,6 +9,7 @@
       "node"
     ],
     "module": "esnext",
+    "jsx": "react-jsx",
     "skipLibCheck": true,
     "noEmit": true,
     "strict": true,

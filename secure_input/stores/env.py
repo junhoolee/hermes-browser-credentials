@@ -64,6 +64,9 @@ def _defined(core, path: Path, name: str) -> bool:
 
 
 def preflight(request: dict) -> dict:
+    """Without ``value`` (the create-time check): whether the variable is there, nothing judged. With ``value``
+    (right before a save): a variable that is there and not permitted (``overwrite`` is not ``True``) is
+    ``would_overwrite``."""
     home = profile_home()
     if home is None:
         return preflight_result(False, "bad_home")
@@ -73,6 +76,8 @@ def preflight(request: dict) -> dict:
         exists = _defined(core, path, name)
     except StoreError as exc:
         return preflight_result(False, exc.reason)
+    if exists and "value" in request and request.get("overwrite") is not True:
+        return preflight_result(False, "would_overwrite", exists=True)
     return preflight_result(True, exists=exists)
 
 
@@ -82,35 +87,37 @@ def save(request: dict) -> dict:
     if home is None:
         return {"saved": False, "replaced": None, "error": "bad_home", "env_var": name}
     try:
-        core, _inv, _load, path = _check(home, name, request.get("value"), True)
-        existed = _defined(core, path, name)
-        write_env(home, name, request.get("value"))
+        out = write_env(home, name, request.get("value"), refuse_existing=request.get("overwrite") is not True)
     except StoreError as exc:
         return {"saved": False, "replaced": None, "error": exc.reason, "env_var": name}
     except Exception:  # health: allow BLE001 - never a traceback with the value in it
         return {"saved": None, "replaced": None, "error": "internal_error", "env_var": name}
-    return {"saved": True, "replaced": existed, "error": None, "env_var": name}
+    return {"saved": True, "replaced": out["replaced"], "error": None, "env_var": name}
 
 
-def write_env(home: Path, name: str, value: str) -> dict:
+def write_env(home: Path, name: str, value: str, *, refuse_existing: bool = False) -> dict:
     """Write ``name=value`` to ``<home>/.env`` through Hermes' own writer (security review S-3).
 
     Order: name and value checks; ``home`` must be the folder Hermes computes from ``HERMES_HOME``;
-    ``require_env_writable``; then under Hermes' ``.env.lock``: capture the file, remove duplicate lines of the
-    same variable, ``save_env_value``, read back with Hermes' own reader, mode 0600. On any failure the file is
-    restored byte-for-byte inside the same lock (security review 2, T-1). Anything Hermes prints goes to stderr
-    so the grandchild's stdout stays JSON lines.
+    ``require_env_writable``; then under Hermes' ``.env.lock``: whether the variable is there (``replaced``; with
+    ``refuse_existing`` a variable that is there ends the write with ``would_overwrite`` before the file is
+    touched), capture the file, remove duplicate lines of the same variable, ``save_env_value``, read back with
+    Hermes' own reader, mode 0600. On any failure the file is restored byte-for-byte inside the same lock (security
+    review 2, T-1). Anything Hermes prints goes to stderr so the grandchild's stdout stays JSON lines.
     """
     core, invalidate, load, path = _check(home, name, value, True)
     with contextlib.redirect_stdout(sys.stderr):
         try:
             with core._env_write_lock(path):  # reentrant: the calls below take it again
+                existed = _defined(core, path, name)
+                if existed and refuse_existing:
+                    raise StoreError("would_overwrite")
                 _write_env_locked(core, path, name, value, invalidate, load)
         except StoreError:
             raise
         except Exception:  # health: allow BLE001 - reason code only, never the value
             raise StoreError("env_write_failed") from None
-    return {"type": "env", "env_var": name}
+    return {"type": "env", "env_var": name, "replaced": existed}
 
 
 def _write_env_locked(core, path: Path, name: str, value: str, invalidate, load) -> None:

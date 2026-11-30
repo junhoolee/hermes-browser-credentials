@@ -1,0 +1,15 @@
+[
+  {"seconds": 1, "text": "1초"},
+  {"seconds": 15, "text": "15초"},
+  {"seconds": 30, "text": "30초"},
+  {"seconds": 59, "text": "59초"},
+  {"seconds": 60, "text": "60초"},
+  {"seconds": 61, "text": "1분 1초"},
+  {"seconds": 90, "text": "1분 30초"},
+  {"seconds": 119, "text": "1분 59초"},
+  {"seconds": 120, "text": "2분"},
+  {"seconds": 300, "text": "5분"},
+  {"seconds": 600, "text": "10분"},
+  {"seconds": 3599, "text": "59분 59초"},
+  {"seconds": 3600, "text": "60분"}
+]

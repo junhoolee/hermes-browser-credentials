@@ -32,7 +32,7 @@ Two terms first:
 - **Store**: a place a value is saved to. There are three. The Korean label each store has on the input page is in quotes.
   - `.env` ("설정 파일(.env)"): the environment-variable file in the profile's folder. Values are not encrypted.
   - vault ("Hermes 암호화 저장소(vault)"): Hermes's encrypted store, one per profile. Hermes uses the logins saved here to fill in login forms in its browser.
-  - macOS Keychain ("Mac 키체인"): the macOS password store. The plugin writes to the default keychain of the macOS user account that runs Hermes (normally its login keychain), using macOS's `/usr/bin/security` command. The Keychain is the same for every profile.
+  - macOS Keychain ("Mac 키체인"): the macOS password store, written with macOS's `/usr/bin/security` command. The plugin keeps its own items in a keychain file of the profile, `~/Library/Keychains/hermes-<profile>.keychain-db` (see [The profile keychain and its password](#the-profile-keychain-and-its-password)). Items on the allow list `keychain_items` stay in the login keychain of the macOS user account that runs Hermes.
 
 | What you enter | Stores you can choose | Store selected at first |
 |---|---|---|
@@ -43,18 +43,18 @@ Two terms first:
 
 How each store keeps the value:
 
-- `.env`: one `NAME=value` line in the chosen profile's `.env`. If a line for the same variable exists, that line is replaced. Other lines are not touched. If saving fails, the file is left exactly as it was.
-- vault: a login item for that site's address in the chosen profile's vault. If an item already exists for the same site address and the same username, the new item is saved and then the old one is deleted, together with the old item's authenticator setup key. So a setup key saved before is lost unless you enter it again. Items saved under a different username stay.
-- macOS Keychain: one Keychain item, found by two names, `service` and `account`. How those names are chosen is in [Keychain item names](#keychain-item-names). If an item with those names exists, its value is replaced and the old value cannot be recovered.
+- `.env`: one `NAME=value` line in the chosen profile's `.env`. If a line for the same variable exists, that line is overwritten, but only by a request that allows overwriting (see [Values that already exist](#values-that-already-exist)). Other lines are not touched. If saving fails, the file is left exactly as it was.
+- vault: a login item for that site's address in the chosen profile's vault. If an item already exists for the same site address and the same username, it is overwritten only by a request that allows overwriting: the new item is saved and then the old one is deleted. If you leave the "2차 인증 키(선택)" (2FA key, optional) field empty, the old item's authenticator setup key is moved to the new item. If that key cannot be moved, nothing is saved and the old item stays. Items saved under a different username stay.
+- macOS Keychain: one Keychain item, found by two names, `service` and `account`. How those names are chosen is in [Keychain item names](#keychain-item-names). If an item with those names exists, its value is overwritten only by a request that allows overwriting, and the old value cannot be recovered.
 - One-time code: Hermes types it once into the code field of the login page it is working on, then discards it.
 
-API keys and Keychain passwords may contain only characters you can type on a US keyboard (ASCII letters, digits, symbols and spaces). An API key may be up to 4,096 characters. Any value going into the Keychain (a Keychain password, or an API key with the Keychain store selected) must be at most 1,024 characters and must not start or end with a space. A website login password may contain any characters except line breaks and control characters, up to 1,024 characters, and is saved exactly as typed, including spaces at the start or end.
+API keys and Keychain passwords may contain only characters you can type on a US keyboard (ASCII letters, digits, symbols and spaces). An API key may be up to 4,096 characters. Any value going into the Keychain (a Keychain password, or an API key with the Keychain store selected) must be at most 1,024 characters and must not start or end with a space. The reason: `security find-generic-password ... -w`, the command a script uses to read the value, prints a value with other characters as a hexadecimal string, and prints spaces at the start or end as they are. A value saved to `.env` must be one line of ASCII, because Hermes's own `.env` writer accepts only that. A website login password may contain any characters except line breaks and control characters, up to 1,024 characters, and is saved exactly as typed, including spaces at the start or end.
 
 You do not need to create or unlock a vault first. If the profile has no vault yet, Hermes creates the vault file and its key when the first login is saved.
 
 You choose the username type on the input page with one of three buttons: "이메일" (email), "사용자 이름" (user name), "전화번호" (phone number).
 The choice changes the label and example of the username field and is saved with the vault item. Hermes fills login forms the same way whichever type you pick.
-An authenticator app is a phone app that makes time-based login codes (TOTP). The authenticator setup key is the text key a site shows when you add your account to such an app.
+An authenticator app is a phone app that makes time-based login codes (TOTP). The authenticator setup key is the key a site shows next to a QR code when you add your account to such an app. It is not the 6-digit code that changes at every login. The input page calls it "2차 인증 키(선택)" (2FA key, optional) and takes a base32 setup key or an `otpauth://totp/...` address.
 If you save the setup key with the login, Hermes generates the code itself when that site later asks for one during a login, and no input page is opened.
 
 ### Keychain passwords
@@ -64,16 +64,16 @@ The value is saved to the macOS Keychain only.
 On the input page you type the password twice, once in each of two fields; the two must match before you can send.
 The value rules are the Keychain rules above.
 In the Slack message and on the input page this request type is called "비밀번호" (password).
-You do not choose a profile on the input page. The "로그를 남길 프로필" (profile to log to) shown in the Slack message is the profile whose [audit log](#audit-log) records the request. It is the profile of the conversation the request came from, unless the agent set another one with the tool argument `target_profile`.
+You do not choose a profile on the input page. The profile shown in the Slack message is the profile whose [audit log](#audit-log) records the request. It is the profile of the conversation the request came from, unless the agent set another one with the tool argument `target_profile`. A plugin-owned item is saved in the keychain file of that profile.
 
 ### Keychain item names
 
 The agent or the command passes only one name, `keychain_item`. The plugin turns that name into the actual Keychain item:
 
 - **A name on the Keychain allow list.** The allow list is the setting `keychain_items`, where you list Keychain items the plugin may write to, normally items a script already reads (see [Letting the plugin write to an existing Keychain item](#letting-the-plugin-write-to-an-existing-keychain-item-keychain_items)). If the name equals an entry's `id`, the plugin writes to the existing item with that entry's `service` and `account`. Allow-list entries can only be used by Keychain password requests; if the agent passes an allow-list `id` for an API key, the tool refuses the request.
-- **Any other name.** The plugin uses its own item: `service` is `hermes-secure-input.<name>` and `account` is `hermes-secure-input`. The name must be 1 to 40 characters of lowercase letters, digits and `-`, starting with a lowercase letter or a digit.
+- **Any other name.** The plugin uses its own item in the profile's keychain file: `service` is `hermes-secure-input.<name>` and `account` is `hermes-secure-input`. The name must be 1 to 40 characters of lowercase letters, digits and `-`, starting with a lowercase letter or a digit.
 - If such a plugin-owned item does not exist yet, the input page says "새 항목입니다. 값을 쓸 프로그램이 이 항목 이름과 키체인 계정 이름으로 읽게 되어 있는지는 값을 보낸 뒤 그 프로그램의 설정에서 직접 확인하세요." (This is a new item. After sending, check in the reading program's own settings that it reads this item name and Keychain account name.) The agent's result carries a different note: no program reads this item yet, the user has to check that in the program's settings, and the agent should tell the user the item name and account name and must not read the item's value. Changing a script to read the new item is up to you.
-- When an API key is saved to the Keychain and the agent passes no name (the `!secure-input key` command never does), the name is the variable name in lowercase with `_` changed to `-`. For example, `EXA_API_KEY` is saved under the service `hermes-secure-input.exa-api-key`. If that name breaks the name rules above (for example, a variable starting with `_` or longer than 40 characters) or is already used by an allow-list entry, the Keychain store cannot be used for that key unless the agent passes a name of its own. The `!secure-input key` command cannot pass one, so save such a key to `.env`.
+- When an API key is saved to the Keychain and the agent passes no name (the `!secure-input key` command never does), the name is the variable name in lowercase with `_` changed to `-`. For example, `EXA_API_KEY` is saved under the service `hermes-secure-input.exa-api-key`. If that name breaks the name rules above (for example, a variable starting with `_` or longer than 40 characters) or is the same as an allow-list entry's `id`, `service` or `account` (ignoring case), the Keychain store cannot be used for that key unless the agent passes a name of its own. The `!secure-input key` command cannot pass one, so save such a key to `.env`. If the agent asked for the Keychain store for such a key, no link is made and the agent is told to pass a name. Otherwise the link is made and the Keychain row on the input page says "지금은 Mac 키체인에 저장할 수 없습니다." (cannot save to the macOS Keychain now) and "키체인 항목 이름이 이름 규칙에 맞지 않습니다." (the Keychain item name does not follow the name rules).
 
 ### Which stores are selected in advance
 
@@ -95,17 +95,28 @@ Only an API key can have more than one store selected. With both selected, the v
 - If one store fails in the middle of writing, the stores already written are not rolled back. The page title is "일부만 저장했습니다" (only partly saved) and it shows, per store, whether it was saved. To fill in the store that failed, ask for a new link and send with that store selected. (If an already-saved store is also selected, it is written again with the value you enter this time.)
 - If none of the selected stores could be saved, it counts as one failed attempt and you can send again from the same page.
 
+### Values that already exist
+
+The plugin does not overwrite a saved value unless the request allows it.
+
+- Before the agent makes a link, it calls the tool `secure_input_check`. The tool tells, for each store, whether a value is already there. It never returns a value or its length, makes no link, sends no Slack message and writes no audit log line.
+- `.env` variables and Keychain items have names that are known before the link is made. If a store selected in advance already holds a value, the link is made only when the agent passes `overwrite=true` or the command has `--overwrite`. The tool description tells the agent to pass `overwrite=true` only after you agreed. Otherwise no link is made: the agent gets the error code `would_overwrite`, and the command replies "이미 값이 있어 요청을 만들지 않았습니다: … 덮어쓰려면 명령 끝에 --overwrite 를 붙이세요." (No request was made because a value already exists: …. To overwrite, add --overwrite at the end of the command.)
+- When an overwriting request is made, the Slack message has the line "이미 있는 값을 덮어쓰는 요청입니다: …" (this request overwrites an existing value: …). The input page shows a warning right above the send button that starts with the store's name, for example "Mac 키체인: 이 이름의 항목에 이미 값이 있습니다. 보내면 기존 값을 덮어씁니다. 예전 값은 되돌릴 수 없습니다." (macOS Keychain: this item already has a value. Sending overwrites the existing value. The old value cannot be recovered.)
+- For a website login, you type the username on the page, and the page compares it with the usernames already saved for that site in the profile the request was made for. If the request allows overwriting, the page warns right above the send button: "이 아이디로 저장된 로그인이 있습니다. 보내면 덮어씁니다. 2차 인증 키 칸을 비워 두면 예전 2차 인증 키는 그대로 둡니다." (a login with this username exists; sending overwrites it; if you leave the 2FA key field empty, the old 2FA key is kept). If the request does not allow it, the page switches the send button off and says above it "이 아이디로 저장된 로그인이 이미 있어 덮어쓸 수 없습니다." (a login with this username already exists and cannot be overwritten), followed by how to ask again; another username can still be sent.
+- An overwrite is allowed only in the profile the request was made for, and only for a value that was already there when the link was made. Right before writing, the plugin checks once more. A value that appeared after the link was made is not overwritten, and if you switch to another profile on the page, no value in that profile is overwritten (the page then shows no overwrite warning for that profile). That store is then handled as in the pre-write check of [Saving to several stores](#saving-to-several-stores): nothing is written anywhere, it does not count as a failed attempt, and your input stays on the page.
+- After a save that overwrote a value, the Slack result line adds "(기존 값 덮어씀)" (existing value overwritten) after that store.
+
 ## Requirements
 
 - **Hermes Agent**: built and tested on v0.23.3. Older versions were not checked; if yours is older, update Hermes first (`hermes update`, see [Updating Hermes](https://hermes-agent.nousresearch.com/docs/getting-started/updating)). `hermes --version` shows the installed version; its first line looks like `Hermes Agent v0.23.3 (2026.9.24) · ...`. The Python packages the plugin needs (a web server and a cryptography library) already come with Hermes, so there is nothing else to install.
 - **Operating system**: the computer running Hermes was tested on macOS only. Other systems were not checked. The macOS Keychain store works only on macOS.
 - **Tailscale**: a service that joins your devices into one private network, called a tailnet. Follow the [Tailscale quickstart](https://tailscale.com/docs/how-to/quickstart) to install it and add devices. You need all of the following:
   - Tailscale is installed and logged in on the computer running Hermes.
-  - The device you type values on (phone or PC) is in the same tailnet with Tailscale switched on. You type values in that device's browser.
-  - That device's Tailscale is logged in to the same Tailscale account as the Hermes computer's. How to allow other accounts is in [Which Tailscale accounts can open a link](#which-tailscale-accounts-can-open-a-link).
-  - If the device you read Slack on is not in the tailnet, the input page does not open there. Press the same Slack message's button on another device that is in the tailnet with the same account, within 60 seconds of the link being made. A try that did not open the page does not use up the link.
+  - The device you type values on (phone or PC) is in the same tailnet with Tailscale switched on, and the tailnet's access rules allow that device to connect to port 443 of the Hermes computer. You type values in that device's browser. Who else can connect is in [Who can open a link](#who-can-open-a-link).
+  - If the device you read Slack on is not in the tailnet, the input page does not open there. Press the same Slack message's button on another device that is in the tailnet, within the open limit (60 seconds by default). A try on which the page did not load does not use up the link (what counts as opening is in [How long a link lives](#how-long-a-link-lives)).
+  - If the device you type on cannot join the tailnet, you can switch on Tailscale Funnel instead (see [Opening links from outside the tailnet (Tailscale Funnel)](#opening-links-from-outside-the-tailnet-tailscale-funnel)). With Funnel the typing device needs no Tailscale, but the Hermes computer needs the `funnel` permission in the tailnet policy.
   - MagicDNS (names for tailnet devices) and HTTPS certificates are enabled for the tailnet. Both are switched on in the admin console's [DNS page](https://console.tailscale.com/admin/dns): MagicDNS under its MagicDNS section ([MagicDNS docs](https://tailscale.com/docs/features/magicdns)), HTTPS with "Enable HTTPS" under "HTTPS Certificates" ([Enabling HTTPS docs](https://tailscale.com/docs/how-to/set-up-https-certificates)). Tailscale warns when you enable HTTPS that the names of devices that get certificates are published in a public certificate log. The plugin does not work without HTTPS certificates, so if you cannot accept device names in a public log, you cannot use this plugin.
-  - Tailscale Serve is available. Serve makes a web server on this computer reachable over HTTPS, only from devices in the same tailnet. Serve needs HTTPS certificates enabled ([Tailscale Serve docs](https://tailscale.com/docs/features/tailscale-serve)).
+  - Tailscale Serve is available. Serve makes a web server on this computer reachable over HTTPS from devices that can connect to this computer through Tailscale, not from the public internet (see [Who can open a link](#who-can-open-a-link)). Serve needs HTTPS certificates enabled ([Tailscale Serve docs](https://tailscale.com/docs/features/tailscale-serve)).
   - The plugin looks for the Tailscale command-line tool in this order. If the environment variable `SECURE_INPUT_TAILSCALE_BIN` has a value, that value is used even if no file exists at that path. Otherwise `/Applications/Tailscale.app/Contents/MacOS/Tailscale` is used, and if that does not exist either, `tailscale` from `PATH`. If you installed the macOS app, the app path above is the command-line tool and you do not need to set anything, even if `which tailscale` prints nothing.
   - Only if you need `SECURE_INPUT_TAILSCALE_BIN`: add the line `SECURE_INPUT_TAILSCALE_BIN=<path>` with a text editor to the `.env` of the profile that starts the gateway (use an editor because the plugin itself refuses to save names starting with `SECURE_INPUT_`). In the standard setup the `default` profile starts the gateway, so that is `~/.hermes/.env`. Hermes reads that `.env` into its environment at startup, so restart the gateway after adding the line (`hermes gateway restart`).
 - **Slack** (optional): to use the plugin from Slack, the Hermes gateway must be connected to Slack. The gateway is the Hermes process that handles messenger and CLI conversations. The plugin also works in Hermes CLI conversations (see [Starting a request yourself](#starting-a-request-yourself-with-a-command)).
@@ -169,7 +180,7 @@ hermes tools list --platform slack
 
 - `hermes plugins list --user` should show `secure-input` as `enabled`.
 - `hermes plugins doctor secure-input` should print "OK: runtime discovery, manifest parsing, import, and registration passed".
-- `hermes tools list --platform slack` should show `secure_input` as `enabled`. `secure_input` is the toolset that holds this plugin's two tools (`secure_input_request` and `secure_input_enter_code`); `enabled` means the agent in Slack conversations can use them.
+- `hermes tools list --platform slack` should show `secure_input` as `enabled`. `secure_input` is the toolset that holds this plugin's four tools (`secure_input_check`, `secure_input_request`, `secure_input_enter_code` and `secure_input_keychain_unlock`); `enabled` means the agent in Slack conversations can use them.
 - If something differs, see the first entry of [Troubleshooting](#troubleshooting).
 
 Finally restart the gateway. The gateway looks for plugins only once, when it starts, so the tools and the command appear in Slack only after a restart.
@@ -212,7 +223,27 @@ If the first line is "✓ Gateway is running via the default-profile multiplexer
 If the first line is "✗ Gateway is not running", no gateway is handling that profile's conversations right now; first check with `hermes -p default gateway status` that the `default` gateway is running.
 Any other first line means the profile runs its own gateway. After changing that profile, restart its gateway with `hermes -p <profile> gateway restart` instead of `hermes gateway restart`.
 
-The plugin's settings (the two interception settings in [Intercepting Hermes's own prompts](#intercepting-hermess-own-prompts-on-by-default-can-be-switched-off), `keychain_items`, `allowed_tailscale_logins`) are per profile. The plugin reads the settings of the profile of the conversation the request came from, not of the profile the value is saved to.
+The plugin's settings (the two interception settings in [Intercepting Hermes's own prompts](#intercepting-hermess-own-prompts-on-by-default-can-be-switched-off), `keychain_items`, the two time limits in [Changing the time limits](#changing-the-time-limits), `use_funnel` and `keychain_lock_after_seconds`) are per profile. The plugin reads the settings of the profile of the conversation the request came from, not of the profile the value is saved to.
+
+### The profile keychain and its password
+
+The plugin keeps its own Keychain items in one keychain file per Hermes profile, `~/Library/Keychains/hermes-<profile>.keychain-db` (for the `default` profile, `hermes-default.keychain-db`). The plugin does not add this file to the keychain list of the Keychain Access app. Items on the allow list `keychain_items` are not in this file; they stay in the login keychain.
+
+- The first Keychain save of a profile creates its keychain file. The first password of the file is the profile name (`default` for the `default` profile).
+- While the password is still the first password, the plugin unlocks the locked file by itself when one of its requests or tools needs the file; it does not unlock it when the gateway starts. So you can start without setting a keychain password.
+- **Keeping the first password is fine only when one person uses the Hermes computer. If several people use that computer, change the password.** The first password is the profile name, so anyone can guess it.
+- To change it, ask the agent (for example "change the keychain password"), or send `!secure-input keychain-password` in Slack (`/secure-input keychain-password` in the CLI). You get a one-time link to a page titled "키체인 비밀번호 바꾸기" (change keychain password); this link and the unlock link below follow the rules of [How long a link lives](#how-long-a-link-lives), and on either page a wrong password shows "비밀번호가 맞지 않습니다. 다시 입력해 주세요." (the password is wrong; type it again) and counts as a failed attempt. On that page you type the new password in "새 비밀번호" (new password) and again in "새 비밀번호 확인" (confirm new password). If you changed the password before, the page also has "지금 비밀번호" (current password) for the current one. The unlock page has one field, "비밀번호" (password). Changing the password and unlocking always apply to the keychain file of the conversation's profile. For another profile's file (for example the `worker` file that was made when you chose `worker` on the page of a request from a `default` conversation), change the password or unlock it from a conversation of that profile, for example a CLI conversation started with `hermes -p worker`.
+- The password follows the Keychain value rules: US-keyboard characters only, no space at the start or end, 1 to 1,024 characters.
+- The new password is not stored anywhere: not in the plugin, its state file, the audit log or Slack. If you forget it, the values in that keychain cannot be read. In that case delete the keychain file and enter the values again.
+- `<profile folder>/secure-input/keychain-state.json` records only whether the password is still the first one (`initial`) or was changed (`changed`).
+- After a change, the plugin cannot unlock the file by itself once it has locked (when the Mac restarts or you log out, at sleep, or after `keychain_lock_after_seconds` without use). A save that meets the locked file writes nothing and stops with `keychain_locked`. Unlock it by sending `!secure-input keychain-unlock` (`/secure-input keychain-unlock` in the CLI), or ask the agent to unlock the keychain; the agent then calls the tool `secure_input_keychain_unlock`. Either way you get a link to a page titled "키체인 잠금 해제" (unlock keychain), where you type the password.
+- Before the agent runs a command that reads a Keychain value, it calls the tool `secure_input_keychain_unlock`. While the password is the first password, the tool unlocks the file without asking anyone. The tool result contains no value and no password.
+- If you change the password back to the profile name (with the same change request, typing the profile name as the new password), the plugin again unlocks the file by itself.
+- The setting `keychain_lock_after_seconds` sets how long the unlocked file may go unused before it locks: 300 seconds by default, `0` for no time limit, otherwise a whole number from 30 to 86400. Whatever the setting, the file also locks at sleep and when the Mac restarts or you log out; restarting only the gateway does not lock it. A changed value applies to a file when the plugin next creates or unlocks it, or when `secure_input_keychain_unlock` finds it already unlocked. Example: `hermes config set plugins.entries.secure-input.settings.keychain_lock_after_seconds 120`. Any other value is replaced by 300, with a warning line in the Hermes log.
+- A program reads a value by naming the keychain file at the end of the command, for example `security find-generic-password -s hermes-secure-input.exa-api-key -a hermes-secure-input -w ~/Library/Keychains/hermes-default.keychain-db`.
+- This README describes version 0.3.0 of the plugin (`version` in `plugin.yaml`). Plugin-owned items that earlier versions (0.1 and 0.2) saved in the login keychain are not moved to the profile's file, and `secure_input_check` does not look at them. If you still need such a value, enter it again, and delete the old item from the login keychain yourself (see [How to delete from each store](#how-to-delete-from-each-store)).
+
+Who can read an unlocked keychain file is in [What it does not protect against](#what-it-does-not-protect-against).
 
 ### Letting the plugin write to an existing Keychain item (`keychain_items`)
 
@@ -234,8 +265,8 @@ hermes gateway restart
 ```
 
 - The agent sees each entry's `id`, `label` and `used_by` in the tool description. `service` and `account` are not in the tool description. The tool description is built when the gateway starts, which is why the example restarts the gateway. Requests, including `!secure-input secret <id>`, always use the current setting, so only the agent's knowledge of a new entry waits for the restart.
-- When a request is made, the entry's `service` appears in the Slack message and in the result the agent receives. `account` does not; it is shown only on the input page. This computer's audit log also records `account` (see [Audit log](#audit-log)).
-- If the agent passes, as `keychain_item`, a name equal to an entry's `service` or `account` (ignoring case) instead of its `id`, the tool makes no request and instead answers which allow-list entry (`id`) uses that name. This comparison runs before the name rules are checked, so a guessed name containing `.` or `@` is compared too. The answer never shows an `account`, but it does tell the agent whether a guessed name matches one, and Slack shows nothing about such a check.
+- When a request is made, the entry's `service` appears in the Slack message and in the result the agent receives. `account` does not; it appears only on the input page and in this computer's audit log (see [Audit log](#audit-log)).
+- If the agent passes, as `keychain_item`, a name equal to an entry's `service` or `account` (ignoring case) instead of its `id`, the tool makes no request and instead answers which allow-list entry (`id`) uses that name. This comparison runs before the name rules are checked, so a guessed name containing `.` or `@` is compared too. The answer never shows an `account`, but it does tell the agent whether a guessed name matches an entry's `service` or `account`, and Slack shows nothing about such a check.
 - Entries that break the rules are left out of the list: entries with a missing or an extra field, entries whose field text breaks the rules above, entries whose `service` starts with `hermes-secure-input.`, and entries with the same `id` as an earlier entry.
 - Only the first 20 valid entries are used; the rest are left out with a warning in the log. The allow list goes into the tool description every time the agent calls the model, so 20 entries make the tool description up to about 6,000 characters longer.
 - Each left-out entry leaves one warning line in the Hermes log, `secure-input: keychain_items item <number> left out (field <field name>)`. Entries left out for going over the limit leave just one line, with the number of the first such entry and the field name `limit`. The warning never contains field text.
@@ -251,7 +282,7 @@ python3 -c 'from secure_input.stores import keychain; print(keychain.preflight({
 
 - `{'available': True, 'reason': None, 'exists': True}`: the item exists and the plugin can write to it.
 - `{'available': False, 'reason': 'keychain_acl_denied', 'exists': True}`: the item exists, but `/usr/bin/security` is not in its access list, so the plugin will not write to it. Items set to "Allow all applications to access this item" in Keychain Access also give this result, because the check passes only if `/usr/bin/security` is literally on the list. Slack and the agent's result show it as `keychain_acl_denied: 접근 허용 목록에 /usr/bin/security 없음` (/usr/bin/security not in the access list). In both of these cases, save to a plugin-owned item under a new name that is not in `keychain_items`, and change the script to read that item.
-- `{'available': True, 'reason': None, 'exists': False}`: no item has those names. For an allow-list entry, saving creates a new item with those names. The input page then shows on the Keychain row: "허용 목록에 적힌 이름의 항목이 키체인에 아직 없습니다. 보내면 이 이름으로 새 항목을 만듭니다. 보내기 전에, 허용 목록에 적은 키체인 항목 이름과 키체인 계정 이름이 맞는지 확인하세요." (The Keychain has no item with the names on the allow list yet. Sending creates a new item with these names. Before sending, check that the item name and account name on the allow list are right.) Check that `service` and `account` are not mistyped.
+- `{'available': True, 'reason': None, 'exists': False}`: no item has those names. For an allow-list entry, saving creates a new item with those names in the login keychain. The input page then shows on the Keychain row: "허용 목록에 적힌 이름의 항목이 키체인에 아직 없습니다. 보내면 이 이름으로 새 항목을 만듭니다. 보내기 전에, 허용 목록에 적은 키체인 항목 이름과 키체인 계정 이름이 맞는지 확인하세요." (The Keychain has no item with the names on the allow list yet. Sending creates a new item with these names. Before sending, check that the item name and account name on the allow list are right.) Check that `service` and `account` are not mistyped.
 - If `python3` is not found, use the Python Hermes uses, which in a standard install is `~/.hermes/hermes-agent/.venv/bin/python`. The check uses only the Python standard library, so any Python 3 works.
 
 ### Disable
@@ -280,7 +311,7 @@ To delete the downloaded folder as well:
 rm -rf ~/hermes-secure-input
 ```
 
-Removing the plugin does not remove values already saved. They live in each profile's `.env` and vault and in the macOS Keychain, not in the plugin folder. How to delete them is in [Finding and deleting saved values](#finding-and-deleting-saved-values).
+Removing the plugin does not remove values already saved. They live in each profile's `.env`, vault and keychain file, and in the login keychain for allow-list items, not in the plugin folder. How to delete them is in [Finding and deleting saved values](#finding-and-deleting-saved-values).
 
 ### Intercepting Hermes's own prompts (on by default, can be switched off)
 
@@ -317,6 +348,7 @@ When the agent gets stuck for lack of a credential, it calls this plugin's tools
 - When it has opened a login page but no login is saved for that site, it calls the same tool for a website login.
 - When a script on this Mac needs a password that it reads from the Keychain, it calls the same tool for a Keychain password.
 - When a site asks for a one-time code during a login, it calls the `secure_input_enter_code` tool.
+- Before it asks for an API key, a website login or a Keychain password, it calls `secure_input_check` to see whether a value already exists (see [Values that already exist](#values-that-already-exist)).
 
 What you see, step by step:
 
@@ -335,18 +367,21 @@ What you see, step by step:
 연 뒤 5분 안에 제출하세요.                                     Submit within 5 minutes of opening.
 ```
 
+The last two lines are written with the default time limits. If you change the limits, they show your values (see [Changing the time limits](#changing-the-time-limits)). The same goes for every other Korean text with a time in this README.
+
 For a website login there is a line such as `사이트: https://admin.example.com` (site) instead of `변수:`.
-For a Keychain password the title is `자격증명 입력 요청: 비밀번호` (credential request: password), and instead of `저장될 프로필:` there is `로그를 남길 프로필: default (Mac 키체인은 프로필과 무관합니다)` (profile to log to: default (the macOS Keychain does not depend on profiles)).
+For a Keychain password the title is `자격증명 입력 요청: 비밀번호` (credential request: password). For a plugin-owned item the profile line is `저장될 프로필: default (키체인 hermes-default)` (profile to save to: default (keychain hermes-default)). For an allow-list item it is `로그를 남길 프로필: default (허용 목록 항목은 로그인 키체인에 있어 프로필과 무관합니다)` (profile to log to: default (allow-list items are in the login keychain and do not depend on profiles)).
 For a one-time code there is no store line, and instead of `저장될 프로필:` it says "저장: 하지 않음(코드는 로그인 페이지에 바로 입력됩니다)" (saved: no (the code is typed straight into the login page)).
 
 **2.** Pressing the button opens the input page. It shows who asked, the list of stores, the input fields, the time left and, for API keys and website logins, a box to choose the profile to save to.
-Check the stores, enter the value and press "암호화해서 보내기" (encrypt and send). If you do not want to enter it, press "요청 취소" (cancel request); the page then changes to "요청을 취소했습니다" (request cancelled).
+Check the stores, enter the value and press "암호화해서 보내기" (encrypt and send). If you do not want to enter it, press "요청 거절" (decline request); the page then changes to "요청을 거절했습니다" (request declined).
 
 **3.** The page changes to "저장했습니다" (saved) and shows the result for each store. For a one-time code it changes to "전달했습니다" (handed over).
 At the same time the Slack message loses its button and is replaced by a result line, for example:
 
 ```text
 저장 완료: EXA_API_KEY, 프로필 default                                    saved: EXA_API_KEY, profile default
+저장 완료: EXA_API_KEY, 프로필 default (기존 값 덮어씀)                     saved: ... (existing value overwritten)
 저장 완료: EXA_API_KEY, 프로필 default; Mac 키체인 hermes-secure-input.exa-api-key  saved: ..., and macOS Keychain ...
 저장 완료: https://admin.example.com 로그인, 프로필 worker                 saved: login for https://admin.example.com, profile worker
 저장 완료: Mac 키체인 hermes-secure-input.backup-script-password          saved: macOS Keychain ...
@@ -354,7 +389,7 @@ At the same time the Slack message loses its button and is replaced by a result 
                                                                           partly saved: ...; failed: macOS Keychain ... (reason keychain_write_failed)
 전달 완료: accounts.example.com 일회용 코드를 로그인 페이지로 넘겼습니다     handed over: the one-time code was passed to the login page
 만료: 60초 안에 열리지 않았습니다 (API 키 'Exa API 키')                     expired: not opened within 60 seconds
-취소: 사용자가 입력 페이지에서 취소했습니다 (API 키 'Exa API 키')            cancelled: the user cancelled on the input page
+거절: 사용자가 입력 페이지에서 요청을 거절했습니다 (API 키 'Exa API 키')      declined: the user declined on the input page
 ```
 
 **4.** The agent receives the result. The result never contains the value. What happens next depends on the type.
@@ -365,7 +400,7 @@ What the agent receives is listed under "What this plugin gives the model" in [S
 - Keychain password: once saved, the agent receives the name of the Keychain item. The script that needs the value reads it from the Keychain itself.
 - API key: even when saved, the agent does not carry on with the work that needed the key. It tells you what to do, as in [After an API key is saved](#after-an-api-key-is-saved).
 
-The agent waits for the result before going on, for at most 6 minutes 40 seconds (60 seconds to open + 5 minutes to submit + up to 30 seconds to save + 10 seconds of margin).
+The agent waits for the result before going on, for at most the open limit + the submit limit + 10 seconds + the longest save limit the request type can have (at most 30 seconds; see [Changing the time limits](#changing-the-time-limits)). For an API key or a website login with the default limits that is 60 + 300 + 10 + 30 = 400 seconds (6 minutes 40 seconds).
 
 For a login one-time code, if the saved login has an authenticator setup key, Hermes makes the code and types it in without any link. A link is sent only when there is no setup key.
 
@@ -386,30 +421,33 @@ The commands below make Hermes read `EXA_API_KEY` from the Keychain item `hermes
 
 ```bash
 hermes config set secrets.command.enabled true
-hermes config set secrets.command.command "printf 'EXA_API_KEY=%s\n' \"\$(/usr/bin/security find-generic-password -s hermes-secure-input.exa-api-key -a hermes-secure-input -w)\""
+hermes config set secrets.command.command "printf 'EXA_API_KEY=%s\n' \"\$(/usr/bin/security find-generic-password -s hermes-secure-input.exa-api-key -a hermes-secure-input -w ~/Library/Keychains/hermes-default.keychain-db)\""
 hermes gateway restart
 ```
 
 - Type the commands as shown; the backslashes are for your shell, and the setting stores the command without them.
-- A command of this shape was checked, with a test item, to make Hermes read the value from the Keychain on the Mac this plugin was built on.
+- The item is in the keychain file of the profile it was saved to; put that profile's name in place of `default` in the file name.
+- A command of this shape without the keychain file path was checked, with a test item, to make Hermes read the value from the login keychain on the Mac this plugin was built on. The form with the file path was not checked through Hermes.
 - If `.env` or the gateway's own environment already has the same variable, Hermes uses that value and not the command's.
 - If the command does not finish within 3 seconds, Hermes does not read any value from it.
 - For several keys, make one command print several `NAME=value` lines. A profile has only one `secrets.command.command`.
 
 **`.env` or Keychain for API keys?**
 `.env` is a plain text file. If it is copied anywhere (a backup, a file attachment, an agent reading the file into a conversation), every key in it goes along. A Keychain item is encrypted and does not travel with copied files.
-The Keychain does not protect against programs running as the same macOS user: Hermes must be able to read the key with no one around, so the plugin's items can be read by `/usr/bin/security` without a prompt, and so can the agent's terminal tool (see [What it does not protect against](#what-it-does-not-protect-against)).
-The Keychain also adds a way to fail: if the keychain is locked when the gateway starts (for example, after a reboot before anyone logs in to the desktop, or when Hermes is started only over SSH), the command may not be able to read the key, and anything that needs the key then fails.
+The Keychain does not protect against programs running as the same macOS user while the keychain file is unlocked: Hermes must be able to read the key with no one around, so the plugin's items can be read by `/usr/bin/security` without a prompt, and so can the agent's terminal tool (see [What it does not protect against](#what-it-does-not-protect-against)).
+The Keychain also adds a way to fail: the file is locked after the Mac restarts or you log out, after sleep and after `keychain_lock_after_seconds`, even while its password is still the first password, because the plugin unlocks it only for its own requests and tools. If the gateway starts while the file is locked, the command cannot read the key, and anything that needs the key fails. Then unlock the file (ask the agent to unlock the keychain, or send `!secure-input keychain-unlock`) and restart the gateway.
 
 ### Starting a request yourself with a command
 
 To put in an API key, a login or a Keychain password ahead of time, start the link with a command.
-In Slack, Hermes commands start with `!` (like Hermes's own `!restart`), as written below. In the Hermes CLI, write `/secure-input` instead. `key` starts an API key request, `login` a website login request and `secret` a Keychain password request.
+In Slack, Hermes commands start with `!` (like Hermes's own `!restart`), as written below. In the Hermes CLI, write `/secure-input` instead. `key` starts an API key request, `login` a website login request and `secret` a Keychain password request. `keychain-password` and `keychain-unlock` change the password of, and unlock, the keychain file of the conversation's profile (see [The profile keychain and its password](#the-profile-keychain-and-its-password)).
 
 ```text
-!secure-input key <variable name> [--profile <profile>] [--purpose "<purpose text>"] [--label "<label>"]
-!secure-input login <https://site address> [--profile <profile>] [--purpose "<purpose text>"] [--label "<label>"]
-!secure-input secret <Keychain item name> [--purpose "<purpose text>"] [--label "<label>"]
+!secure-input key <variable name> [--profile <profile>] [--purpose "<purpose text>"] [--label "<label>"] [--overwrite]
+!secure-input login <https://site address> [--profile <profile>] [--purpose "<purpose text>"] [--label "<label>"] [--overwrite]
+!secure-input secret <Keychain item name> [--purpose "<purpose text>"] [--label "<label>"] [--overwrite]
+!secure-input keychain-password [--purpose "<purpose text>"]
+!secure-input keychain-unlock [--purpose "<purpose text>"]
 !secure-input help
 ```
 
@@ -430,6 +468,7 @@ Examples:
 - Without `--label`, the label is the variable name, the site's host name or the Keychain item name. Without `--purpose`, a default purpose text ending in "직접 등록합니다" (registering it myself) is used.
 - The purpose text is one line of up to 200 characters, the label one line of up to 80 characters. If either contains a line break, a control character or an invisible formatting character (Unicode category Cf, for example U+200B zero-width space or U+202E right-to-left override), no link is made, and the refusal does not repeat that text. U+200D, which joins several emoji into one, is also a Cf character, so joined emoji such as the family emoji cannot be used in the purpose or the label. The same rules apply when the agent asks through the tool.
 - The command has no option to choose stores. Stores are switched on and off on the input page.
+- `--overwrite` lets the link be made when a store selected in advance already holds a value (see [Values that already exist](#values-that-already-exist)). For `login`, it lets the page accept a username that already has a login for that site.
 - Never put the value in the command. The command only sends the link; the value goes only into the input page.
 - One-time codes cannot be started with a command. The agent sends a one-time code link during a login.
 
@@ -452,23 +491,52 @@ There are three ways to change it:
 
 The box also lists profiles where this plugin is not installed. If you choose one, the value is still saved to that profile's `.env` or vault. Using a saved value does not need the plugin.
 
-The macOS Keychain does not depend on profiles. Keychain passwords and one-time codes have no box for choosing a profile.
+Keychain passwords and one-time codes have no box for choosing a profile. When an API key is saved to the Keychain, the plugin-owned item goes into the keychain file of the profile chosen in the box.
 
 ## How long a link lives
 
-- A link must be opened within 60 seconds of being made.
-- A link opens only once. Opening it again shows "이미 열린 링크입니다" (this link was already opened).
-- After opening, you have 5 minutes to send the value. The 5 minutes count from when the link is opened and keep running while saving. If 5 minutes pass while not saving, the page erases what you typed and changes to "제출 시간이 지났습니다" (submission time is over).
-- After you press send, the page says "저장 중입니다. 이 창을 닫지 마세요." (saving, do not close this window). While saving, neither the 5-minute limit nor "요청 취소" (cancel request) stops the save. The plugin finishes the save and reports the result in the Slack message and to the agent. A save that succeeds is reported as saved, even if the 5 minutes ran out while it was running.
+- A link must be opened within the open limit after it is made. The open limit is 60 seconds by default.
+- A link opens only once. It counts as opened when the loaded page sends its first request to the Hermes computer; fetching only the address, as an app does for a link preview, does not use it up. Opening it again shows "이미 열린 링크입니다" (this link was already opened).
+- After opening, you have the submit limit to send the value. The submit limit is 5 minutes by default. It counts from when the link is opened and keeps running while saving. The clock on the page turns red for the last 60 seconds (with a submit limit under 120 seconds, for the last half). If it runs out while not saving, the page erases what you typed and changes to "제출 시간이 지났습니다" (submission time is over).
+- After you press send, the page says "저장 중입니다. 이 창을 닫지 마세요." (saving, do not close this window). While saving, neither the submit limit nor "요청 거절" (decline request) stops the save. The plugin finishes the save and reports the result in the Slack message and to the agent. A save that succeeds is reported as saved on the page, in the Slack message and to the agent, even if the submit limit ran out while it was running.
 - Saving itself has a time limit: 10 seconds for `.env`, 30 seconds for the vault and 20 seconds for the Keychain, added up over the selected stores. Only an API key can select two stores (`.env` and Keychain, 30 seconds together), so saving takes at most 30 seconds. If saving does not finish in that time, the plugin stops it. If at least one store was saved by then, the result is "일부만 저장했습니다" (only partly saved). If no store was confirmed saved, the request ends as failed: the page says "저장했는지 알 수 없습니다" (cannot tell whether it was saved) and the Slack message starts with "저장 여부를 확인하지 못했습니다." (could not confirm whether it was saved).
 - If sending a value fails, you can send again. After 5 failures the request ends.
 - When the plugin cannot tell whether a save worked, the request ends at once as failed (see the Troubleshooting entry that starts with "저장했는지 알 수 없습니다"). Otherwise, a failure is when the Hermes computer received what was sent but could not decrypt or save it: the content had the wrong format, decryption failed, none of the selected stores could be saved, or the value looked masked.
 - A send where the pre-write check found a store that cannot be written, so nothing was written, does not count as a failure.
-- A try that never reached the Hermes computer because of a broken connection does not count either. The page then says "Hermes 컴퓨터에 연결하지 못했습니다. 연결을 확인하고 다시 보내세요." (could not connect to the Hermes computer; check the connection and send again).
+- A try that never reached the Hermes computer because of a broken connection does not count either. The page then says "Hermes 구동중인 장비에 연결하지 못했습니다. 연결을 확인하고 다시 보내세요." (could not connect to the device running Hermes; check the connection and send again).
 - A site saying the password or code is wrong does not count as a failure. The plugin does not check values against the site.
 - At most 3 requests can be open at the same time on one computer, across all profiles.
 - When a request ends (saved, partly saved, handed over, expired, cancelled, failed), the server that served its input page stops, and its address is removed from Tailscale Serve. That address never opens again.
 - If you missed a link or entered a wrong value, ask the agent again or send the command again. Each time a new link is made.
+
+### Changing the time limits
+
+The two limits are plugin settings:
+
+| Setting | Meaning | Default | Allowed values |
+|---|---|---|---|
+| `open_timeout_seconds` | seconds to open a link after it is made | 60 | a whole number from 15 to 600 |
+| `submit_timeout_seconds` | seconds to send the value after opening | 300 | a whole number from 60 to 3600 |
+
+```bash
+hermes config set plugins.entries.secure-input.settings.open_timeout_seconds 90
+hermes config set plugins.entries.secure-input.settings.submit_timeout_seconds 600
+```
+
+- A change applies from the next request. No gateway restart is needed. A link already made keeps the limits it was made with.
+- The plugin reads these settings from the profile of the conversation the request came from, as in [Using it in other profiles](#using-it-in-other-profiles). For another profile, use `hermes -p <profile> config set ...`.
+- To go back to the default, remove the setting, for example `hermes config unset plugins.entries.secure-input.settings.open_timeout_seconds`.
+- A value that is not a whole number in its range (for example `5`, `90.0`, or `"90"` written in quotes as text in the configuration file) is not used. That setting falls back to its default, the other setting is not affected, and the Hermes log gets one warning line such as `secure-input: setting open_timeout_seconds is not an integer from 15 to 600 (got 5); using 60`. Hermes writes warnings to `agent.log` and `errors.log` in the `logs` folder of its home folder (`~/.hermes/logs/` in the standard setup).
+- The Slack messages, the agent's result and the input page show each request's own limits. The Korean text writes up to 60 seconds as "N초" (N seconds), whole minutes as "N분" (N minutes) and anything else as "M분 S초": 90 seconds is "1분 30초".
+- The agent waits for up to the open limit + the submit limit + 10 seconds + the longest save limit the request type can have, that is the save limit with every store it can use selected, the same whichever stores you actually select: 30 seconds for an API key or a website login, 20 seconds for a Keychain password, a keychain password change or a keychain unlock, nothing for a one-time code.
+
+**Hermes's tool call deadline.** Hermes stops a tool call that runs longer than its deadline: the setting `timeouts.tools.sequential_call`, or `timeouts.tools.concurrent_batch` if that is unset, or 420 seconds if both are unset. With the default limits the longest wait is 400 seconds, which fits. Longer limits can make the wait longer than the deadline.
+
+- When the wait of an agent's request is longer than the deadline, the plugin writes one warning line to the Hermes log: `secure-input: the wait for this request (<wait> s) is longer than Hermes's tool call deadline (<deadline> s); raise timeouts.tools.sequential_call or lower the plugin's timeouts`. The plugin does not shorten its limits.
+- Hermes does not count time spent waiting for a person toward the deadline, and it counts the plugin's wait as such a wait for up to `approvals.timeout` + 60 seconds (`approvals.timeout` is the Hermes setting for how long Hermes waits for a person's approval, 300 seconds by default), so with the default settings Hermes cuts the call off only after 420 + (300 + 60) = 780 seconds. To know whether a request will be cut off, compare its wait with that sum (780 seconds with the default settings). The warning compares the wait with the deadline alone (420 seconds by default), so it can appear even when the call is not cut off.
+- If Hermes does cut the call off, the plugin cancels the request within about a second, and the link no longer opens. The agent gets a timeout error instead of the result.
+- To give longer limits room, raise the deadline in the same profile, for example `hermes config set timeouts.tools.sequential_call 900`.
+- A request started with the `!secure-input` command is not a tool call, so this deadline does not apply to it and no warning is written.
 
 ## Security: the path a value takes
 
@@ -485,7 +553,7 @@ The path a value takes, and who cannot see it on each part of the path:
 What goes to Slack and what does not:
 
 - Goes: the link address, purpose text, type, label, profile to save to, stores, the variable name or site address or Keychain item name (`service`), reasons the agent gave, and the result status. For a plugin-owned item, the Keychain account name (always `hermes-secure-input`) goes too. For an allow-list entry, its `id`, `label` and `used_by` go too.
-- Does not go: the value (API key, password, authenticator setup key, one-time code), the login username, and the Keychain account name (`account`) of an allow-list entry. An allow-list entry's account name appears only on the input page, which opens only over Tailscale.
+- Does not go: the value (API key, password, authenticator setup key, one-time code), the login username, and the Keychain account name (`account`) of an allow-list entry. An allow-list entry's account name appears only on the input page and in this computer's audit log.
 
 What the AI model sees and does not see:
 
@@ -494,45 +562,62 @@ What the AI model sees and does not see:
 - However, Hermes itself shows login usernames when it lists saved logins, so the agent can see the usernames saved in the vault. Passwords and authenticator setup keys are not in that list.
 - When Hermes fills a login page with a saved login, it types the password into the page directly; the model does not see it.
 
-Only devices that can reach this computer in the same tailnet can reach the input page.
+By default the plugin publishes each link with Tailscale Serve, so only devices that the tailnet's access rules allow to connect to port 443 of the Hermes computer can reach the input page.
 If your tailnet has access rules, they apply to Serve too ([Tailscale Serve docs](https://tailscale.com/docs/features/tailscale-serve)).
-The page is not published to the internet; the plugin does not use Tailscale Funnel, Tailscale's feature for publishing to the internet.
+The page is published to the internet only if you switch on Tailscale Funnel with the setting `use_funnel` (see [Opening links from outside the tailnet (Tailscale Funnel)](#opening-links-from-outside-the-tailnet-tailscale-funnel)).
 Each link address contains an unguessable random string made fresh for each request. If the path of an address does not start with that string, the server answers 404 with "찾을 수 없습니다." (not found).
-The plugin adds to and removes from Tailscale Serve only the one address of its own request. It does not touch any other Serve configuration.
+The plugin adds to and removes from Tailscale Serve only the one address (path) of its own request on port 443. It does not touch other ports or other paths; the one exception is in the Funnel section below.
 
-### Which Tailscale accounts can open a link
+### Who can open a link
 
-- The input page opens only on devices logged in to an allowed Tailscale account. The input page server decides from the Tailscale account that Tailscale Serve adds to each request it forwards (the `Tailscale-User-Login` request header).
-- By default the only allowed account is the one the Hermes computer's Tailscale is logged in to.
-- Opening the link on a device with another account shows "이 기기의 Tailscale 계정으로는 열 수 없습니다" (this device's Tailscale account cannot open it). The link is not used up by this, so within 60 seconds of the link being made you can still open it on a device with the allowed account.
-- See the Hermes computer's account with the two lines below on the Hermes computer (`plutil` comes with macOS). See the typing device's account in its Tailscale app.
+The input page server does not check which Tailscale account connects. With Serve (the default), the devices that can connect to the input page are the devices that the tailnet's access rules let connect to port 443 of the Hermes computer. The link address is posted only in the conversation the request came from.
 
-```bash
-uid=$(tailscale status --json | plutil -extract Self.UserID raw -o - -)
-tailscale status --json | plutil -extract "User.$uid.LoginName" raw -o - -
+- **A tailnet only you use**: only your own devices can connect.
+- **A tailnet several people use (a company or team tailnet)**: another user's device in the same tailnet can also open the link within the open limit if it has the address. To narrow this, use the tailnet's access rules (ACLs).
+- **A device shared to you from another tailnet**: Tailscale quarantines shared machines by default, so such a device cannot start a connection to the Hermes computer ([Share your machines with other users](https://tailscale.com/kb/1084/sharing): "A shared machine can receive incoming connections (from the other user's tailnet) but cannot start connections.").
+- **The Hermes computer shared to a user of another tailnet**: once that user accepts the share, the user can connect to the Hermes computer as your tailnet's access rules allow ([Share your machines with other users](https://tailscale.com/kb/1084/sharing): "When a user accepts a share, the user can make outbound requests to the shared machine, which will adhere to any access control policies defined in the tailnet that owns the shared machine.").
+
+An example rule for the tailnet policy file, in the syntax of the [Tailscale ACL docs](https://tailscale.com/docs/features/access-control/acls): it lets the user `someone@example.com` connect to port 443 of the Hermes computer, named `hermes-computer` in the `hosts` section. Put the Tailscale IP address of your Hermes computer in place of `100.100.123.123`.
+
+```json
+{
+  "acls": [
+    {"action": "accept", "src": ["someone@example.com"], "dst": ["hermes-computer:443"]}
+  ],
+  "hosts": {"hermes-computer": "100.100.123.123"}
+}
 ```
 
-- The second line prints the logged-in account name on one line, like `someone@example.com` or `octocat@github`.
-- To allow other accounts, put them in the setting `allowed_tailscale_logins`: a list of accounts allowed in addition to the Hermes computer's own, empty by default. Write the whole list at once, as below. A change applies from the next request, so no gateway restart is needed.
+- ACL rules only allow; anything not allowed is denied. A rule like this narrows access only if no other rule allows more. The default policy of a new tailnet allows every device to reach every other device, so that default allow-all rule has to be removed or narrowed first ([ACL policy examples](https://tailscale.com/docs/reference/examples/acls)).
+- Earlier versions of this plugin checked the Tailscale account of each connection, with the settings `allowed_tailscale_logins` and `allow_no_identity_header`. Both settings are gone. If they are still in your configuration they are ignored without a warning, and you can delete them with `hermes config unset plugins.entries.secure-input.settings.allowed_tailscale_logins`.
 
-```bash
-hermes config set plugins.entries.secure-input.settings.allowed_tailscale_logins '["someone@example.com", "other@example.com"]'
-hermes config set plugins.entries.secure-input.settings.allowed_tailscale_logins '[]'
-```
+### Opening links from outside the tailnet (Tailscale Funnel)
 
-- The second line removes all additional accounts.
-- The plugin reads this setting from the profile of the conversation the request came from. So for someone else to open links from conversations running as `worker`, put it in `worker` with `hermes -p worker config set ...`. The setting of the profile the value is saved to is not read.
-- An account in this setting can open the links of every request from that profile's conversations. There is no way to choose accounts per request.
+Use Funnel only if the device you type values on cannot join the tailnet. If it can, keep the default, Serve.
+
+- Switch it on with `hermes config set plugins.entries.secure-input.settings.use_funnel true` (default `false`). It applies from the next request, with no restart.
+- The Hermes computer needs the `funnel` permission: in the admin console open the Access controls page, expand the Funnel section and select "Add Funnel to policy" ([Tailscale Funnel docs](https://tailscale.com/kb/1223/funnel)). MagicDNS and HTTPS certificates are needed as for Serve.
+- Without the permission no request is made. The agent and the command get "입력 페이지를 띄우지 못했습니다(사유 funnel_not_allowed)…" (could not start the input page (reason funnel_not_allowed)…). The plugin does not fall back to Serve.
+- **With Funnel, anyone on the internet who has the link address can open it.** What still protects the link: the address contains an unguessable random path, it opens only once, it has the open limit and the submit limit, and the browser encrypts the value before sending.
+- The Funnel relay servers do not see the content. Tailscale's docs: "Funnel relay servers do not decrypt the traffic between public devices and your device." The Tailscale on the Hermes computer ends the HTTPS connection, as with Serve.
+- The Slack message of a Funnel request has the line "이 링크는 인터넷에서 열립니다(Tailscale Funnel)." (this link opens from the internet).
+- Funnel opens a whole port, not one path. So a Funnel request and a Serve request are never open at the same time; a request of the other kind is refused with `funnel_mode_conflict`. If port 443 of the Hermes computer has a Serve path that this plugin did not make, a Funnel request is refused with `funnel_port_in_use`, because that path would be published too. Funnel on other ports (for example 8443) is not touched.
+- When the last Funnel request ends and its path is removed, Tailscale switches Funnel off on port 443 by itself. If someone added another Serve path on port 443 during the request, Funnel stays on; the plugin writes a warning line to the Hermes log and tells the agent, and does not switch it off.
+- If you switched on Funnel on port 443 yourself, the `tailscale serve` command the plugin runs for a request without Funnel switches that Funnel off, and it stays off after the request ends. If you use Funnel on port 443 for something else, do not use port 443 for that and for this plugin's Serve requests at the same time.
+- On a tailnet that uses Funnel for the first time, public DNS records can take up to 10 minutes to appear (Tailscale docs). That can be longer than the open limit; raise `open_timeout_seconds` for the first try.
+- Funnel is in beta at Tailscale and has bandwidth limits.
 
 ## What it does not protect against
 
-- Someone else using a device logged in to an allowed Tailscale account (for example a shared PC logged in to the same account) can open the link first, within the 60 seconds. The plugin checks accounts, not devices. Whoever opens it first cannot see values already saved, but can enter a value of their choosing and have it saved. If you then open the link, you get "이미 열린 링크입니다" (this link was already opened). If you see that without having opened it, ask for a new link and enter the value again.
-- Programs running inside the Hermes computer can reach the input page server directly, without going through Tailscale Serve, and can send any `Tailscale-User-Login` header they like. The account check therefore does not stop them.
+- Any device that can connect to the input page (see [Who can open a link](#who-can-open-a-link)), or anyone on the internet with Funnel, can open the link first if it has the address, within the open limit. Whoever opens it first cannot see values already saved, but can enter a value of their choosing and have it saved. If you then open the link, you get "이미 열린 링크입니다" (this link was already opened). If you see that without having opened it, ask for a new link and enter the value again.
+- Programs running inside the Hermes computer can reach the input page server directly, without going through Tailscale Serve.
 - The link button is visible to everyone in that Slack conversation.
 - If the computer running Hermes itself is compromised, nothing is protected, because that computer decrypts and saves the values.
 - A saved `.env` is a plain text file. The plugin writes it with permissions that let only the owner read and write it, but programs running as the same user on that computer can read the values.
 - The vault encrypts all saved items (site address, username, password, authenticator setup key) into one file. In the default setup, the key that decrypts that file is the `vault.key` file in the same folder, so programs running as the same user on this computer can use that key to decrypt and read the vault.
-- Values in the macOS Keychain can be read with the `security` command by programs of the same macOS user logged in on this Mac. Hermes's terminal tool is one of them.
+- While a keychain file is unlocked, any program running as the same macOS user can read its items with `security find-generic-password ... -w <keychain file>` without being asked. Hermes's terminal tool is one of them. A locked file cannot be read this way. Allow-list items in the login keychain can be read the same way while the login keychain is unlocked.
+- The Keychain cannot tell Hermes profiles apart, because every profile runs as the same macOS user. While profile A's keychain file is unlocked, profile B can read it too. The Keychain's per-item list of allowed programs does not help, because every profile is the same program. After you change the password, the plugin no longer unlocks the file by itself, so once the file locks it stays locked until you unlock it yourself.
+- If several people use one Hermes computer, do not give the terminal tool or code execution tools to the profiles other people use. Such a profile then reaches the Keychain only through the plugin's tools, and the plugin unlocks only the keychain file of the profile that made the request. To separate people fully, give each person their own macOS user account.
 - An agent that can use the terminal tool can read and overwrite Keychain items directly with the `security` command. The same agent can also edit `keychain_items` in the configuration file itself. What the allow list stops is only the agent passing another item's name to this plugin's tool, for example after being misled by text on a web page.
 - When you save to an existing Keychain item, its old value cannot be recovered. The plugin keeps no copy of it.
 - During a username-and-password login, Hermes may not recognise a one-time code field labelled only in Korean (for example the "일회용 번호" (one-time number) field of the Korean portal Naver). Then no link is sent. The agent does not ask for the code in chat; it says that this site's code field cannot be filled automatically, and then either uses another way to log in that needs no code or stops the login. Separately, some sites offer other ways to log in, such as logging in with a one-time number or a QR code instead of a password; the description of this plugin's login request tool always tells the agent to use the username-and-password way on such sites. The plugin does not look at the login page to decide which way to log in.
@@ -565,16 +650,16 @@ hermes vault list
 hermes vault rm <handle>
 ```
 
-Delete a Keychain item by its `service` and `account`. This command does not print the value. Deleting prints "password has been deleted."
+Delete a Keychain item by its `service` and `account`. For a plugin-owned item, add the profile's keychain file at the end; for an allow-list item or an item saved by an earlier version (0.1 or 0.2), leave the file out (login keychain). This command does not print the value.
 
 ```bash
-security delete-generic-password -s hermes-secure-input.exa-api-key -a hermes-secure-input
+security delete-generic-password -s hermes-secure-input.exa-api-key -a hermes-secure-input ~/Library/Keychains/hermes-default.keychain-db
 ```
 
-Find the Keychain items this plugin made (its own items, and the temporary items in [Leftover temporary Keychain items](#leftover-temporary-keychain-items)) with the command below. It shows only each item's `service` name, never the value. Allow-list items keep their own names and are not found this way; the copies record lists them.
+Find the Keychain items this plugin made (its own items, and the temporary items in [Leftover temporary Keychain items](#leftover-temporary-keychain-items)) with the command below, while the keychain file is unlocked (to unlock it yourself, run `security unlock-keychain ~/Library/Keychains/hermes-default.keychain-db`, which asks for the keychain password in the terminal). Put the profile's name in place of `default`. It shows only each item's `service` name, never the value. Allow-list items keep their own names and are not found this way; the copies record lists them. To find items saved by an earlier version, run it without the file path.
 
 ```bash
-security dump-keychain | grep '"svce"<blob>="hermes-secure-input\.'
+security dump-keychain ~/Library/Keychains/hermes-default.keychain-db | grep '"svce"<blob>="hermes-secure-input\.'
 ```
 
 ### Leftover temporary Keychain items
@@ -590,16 +675,16 @@ The Slack result message at the end of a request and the tool result the agent r
 - The temporary-item sentence is added if any try left a temporary item, whatever later tries did.
 - The sentences saying that an existing item's old value may have changed, or that an item was newly created, are added if any try did that, unless a later try saved to that same Keychain item. In that case they are left out, because the item now holds the value reported as saved.
 
-See whether temporary items are left with the command below. If it prints nothing, none are left.
+Temporary items of plugin-owned items are in the same profile keychain file. See whether temporary items are left with the command below (put the profile's name in place of `default`; for an allow-list item, leave the file path out). If it prints nothing, none are left.
 
 ```bash
-security dump-keychain | grep '"svce"<blob>="hermes-secure-input\.tmp\.'
+security dump-keychain ~/Library/Keychains/hermes-default.keychain-db | grep '"svce"<blob>="hermes-secure-input\.tmp\.'
 ```
 
 If some are left, delete each by putting the name in quotes from the printed line as `service`. The name below is an example.
 
 ```bash
-security delete-generic-password -s hermes-secure-input.tmp.0123456789ab -a hermes-secure-input
+security delete-generic-password -s hermes-secure-input.tmp.0123456789ab -a hermes-secure-input ~/Library/Keychains/hermes-default.keychain-db
 ```
 
 ## Audit log
@@ -609,7 +694,7 @@ Every time something happens to a request (made, opened, saved and so on), the p
 - Location: `logs/secure-input.jsonl` in the folder of the profile chosen when the request was made (if none was chosen, the profile of the conversation the request came from). For `default` that is `~/.hermes/logs/secure-input.jsonl`; for another profile, `~/.hermes/profiles/<profile name>/logs/secure-input.jsonl`.
 - If you choose another profile on the input page, the lines from the save onward are written to the logs of both profiles, with the originally requested profile noted as `requested_profile`.
 - The file is created with permissions that let only the owner read and write it.
-- What is recorded: time, event type (made, opened, account refused, submitted, saving, saved, handed over, expired, cancelled, failed, server cleanup), request number, a short identifier standing in for the link address, the requester (agent or user, profile, platform, conversation identifier, the messenger's user ID), purpose text, type, label, profile to save to, the stores selected in advance and the reasons the agent gave, the variable name or site address, the Keychain item name (`service`) and Keychain account name (`account`), and failure reasons. The account name is recorded for allow-list entries too, although it is never sent to Slack or the agent.
+- What is recorded: time, event type (made, opened, submitted, saving, saved, handed over, expired, cancelled, failed, server cleanup), request number, a short identifier standing in for the link address, the requester (agent or user, profile, platform, conversation identifier, the messenger's user ID), purpose text, type, label, profile to save to, the stores selected in advance and the reasons the agent gave, the variable name or site address, the Keychain item name (`service`) and Keychain account name (`account`), and failure reasons. The account name is recorded for allow-list entries too, although it is never sent to Slack or the agent.
 - A save line (`saved`) has `detail.stores`, recording per store whether it was saved (`saved`), whether an old value was replaced (`replaced`), and the failure reason (`error`). The Keychain entry in `detail.stores` also records whether an item that existed before was written (`main_touched`), whether a missing item was written and so newly created (`main_created`), and whether a temporary item was left (`tmp_left`). For a partial save, `detail.partial` is `true`.
 - A line that ends a request (saved, ended by failure, expired, cancelled) has `detail.keychain_left`, recording what may have been left in the Keychain by this and all earlier tries of the request (`main_touched`, `main_created`, `tmp_left`) and that item's `service`. If none of the three applies, the field is absent. It never contains the Keychain account name. The `keychain_left` in the tool result the agent receives has the same shape.
 - Never recorded: values or their length, website login usernames, the link address itself, encryption keys, ciphertext.
@@ -627,51 +712,49 @@ For other errors, doctor's `ERROR:` line names the step that failed and the orig
 If the same error remains, check with `hermes --version` that Hermes is v0.23.3 or newer; v0.23.3 is the version this plugin was tested on (see [Requirements](#requirements)).
 If the version is fine and the error remains, run `HERMES_PLUGINS_DEBUG=1 hermes plugins doctor secure-input`. This prints an error record starting with `Traceback` above the `ERROR:` line. Its last `File "…", line …` line is the file and line where the error happened, and the line right after it is the original error. Please report those two lines in a GitHub issue.
 
-#### Pressing the button does not open the page, or the page says "Hermes 컴퓨터에 연결하지 못했습니다" (could not connect to the Hermes computer)
+#### Pressing the button does not open the page, or the page says "Hermes 구동중인 장비에 연결하지 못했습니다" (could not connect to the device running Hermes)
 
 The typing device's Tailscale is off, or the device is in a different tailnet from the Hermes computer. Switch Tailscale on on that device and check it is the same tailnet.
 Also check that the Hermes computer is on and that the readiness command in [Requirements](#requirements) shows `"BackendState": "Running"` there.
 If your tailnet uses access rules (ACLs), check in the admin console that the typing device may reach port 443 of the Hermes computer ([Tailscale ACL docs](https://tailscale.com/docs/features/access-control/acls)).
-A link whose request has already ended does not open either. That includes a link not opened within 60 seconds of being made; the Slack message then starts with "만료:" (expired). Opening such a link shows a connection-failure screen or a 404 (not found) in the browser. Ask for a new link.
+A link whose request has already ended does not open either. That includes a link not opened within the open limit (60 seconds by default); the Slack message then starts with "만료:" (expired). If the page loaded just as the open limit ran out, it shows "열 수 있는 시간이 지났습니다" (the time to open it has passed) and "링크는 만든 뒤 60초 안에 열어야 합니다." (a link must be opened within 60 seconds of being made); once the request has ended, its address is removed from Tailscale Serve, so the browser shows a connection-failure screen or a 404 (not found). Ask for a new link.
 
 #### "이미 열린 링크입니다" (this link was already opened)
 
-The link has already been opened once, perhaps in another window or on another device logged in to an allowed Tailscale account. Ask for a new link.
+The link has already been opened once, perhaps in another window or on another device. If you did not open it, see the first entry of [What it does not protect against](#what-it-does-not-protect-against). Ask for a new link.
 
-#### "이 기기의 Tailscale 계정으로는 열 수 없습니다" (this device's Tailscale account cannot open it)
+#### The agent or the command replies "이미 값이 있어 요청을 만들지 않았습니다: …" (no request was made because a value already exists: …)
 
-The device that opened the link is logged in to a Tailscale account that is not allowed. Look up the account in that device's Tailscale app and compare it with the Hermes computer's account, found with the commands in [Which Tailscale accounts can open a link](#which-tailscale-accounts-can-open-a-link).
-The link was not used up, so within 60 seconds of it being made you can open it again on a device with the same account. After 60 seconds, ask for a new link.
-If it has to open on someone else's device, add that person's account to `allowed_tailscale_logins`.
+A store selected in advance already holds a value, and the request did not allow overwriting. Nothing was changed. To overwrite, add `--overwrite` to the command, or tell the agent that it may overwrite. See [Values that already exist](#values-that-already-exist).
 
-#### The agent or the command replies "Tailscale 계정을 확인하지 못해 입력 페이지를 띄우지 못했습니다" (could not start the input page because the Tailscale account could not be checked)
+#### A Keychain store fails with `keychain_locked` ("키체인이 잠겨 있고 비밀번호가 바뀌어 스스로 열 수 없음", the keychain is locked and its password was changed, so the plugin cannot unlock it)
 
-The plugin could not read the Hermes computer's Tailscale account. Check that the readiness command in [Requirements](#requirements) shows `"BackendState": "Running"`. If it does not, open the Tailscale app on the Hermes computer, log in and ask again.
+The profile's keychain file is locked and its password is no longer the first password. Nothing was written. Unlock it with `!secure-input keychain-unlock`, or ask the agent to unlock the keychain, then send again from the same page. You can also switch the Keychain store off and send. See [The profile keychain and its password](#the-profile-keychain-and-its-password).
 
 #### Under the API key field: "API 키에는 영문, 숫자, 기호, 공백만 넣을 수 있습니다." (API keys may contain only letters, digits, symbols and spaces)
 
 The pasted value contains other characters (for example Korean, full-width characters or an invisible line separator). Copy the key from the service's admin page again and paste it. The page catches this before sending, so it does not count toward the 5 failures.
 
-#### "제출 시간이 지났습니다" (submission time is over) with "값은 링크를 연 뒤 5분 안에 보내야 합니다." (values must be sent within 5 minutes of opening the link)
+#### "제출 시간이 지났습니다" (submission time is over) with "값은 링크를 연 뒤 5분 안에 보내야 합니다." (values must be sent within 5 minutes of opening the link; default submit limit)
 
-Nothing was sent within 5 minutes of opening. The value went nowhere and the page erased what you typed. The Slack message also changes to a line starting with "만료: 연 뒤 5분 안에 제출되지 않았습니다" (expired: not submitted within 5 minutes of opening). Ask for a new link.
+Nothing was sent within the submit limit (5 minutes by default) after opening. The value went nowhere and the page erased what you typed. The Slack message also changes to a line starting with "만료: 연 뒤 5분 안에 제출되지 않았습니다" (expired: not submitted within 5 minutes of opening). Ask for a new link.
 
 #### "제출 시간이 지났습니다" with "앞서 보낸 값은 저장하지 못했고, 다시 보내지 않은 채 제출 시간이 지났습니다." (the value sent earlier was not saved, and the time ran out without sending again), or the Slack message "만료: 보낸 값은 저장하지 못했고, 다시 보내지 않은 채 제출 시간이 지났습니다"
 
-A value was sent but not saved (the notices "값을 저장하지 못했습니다" (could not save the value), "아무 데도 저장하지 않았습니다" (nothing was saved) or "가려진 값처럼 보여 저장하지 않았습니다" (not saved because it looks masked)), and 5 minutes passed after opening without sending again from the same page.
+A value was sent but not saved (the notices "값을 저장하지 못했습니다" (could not save the value), "아무 데도 저장하지 않았습니다" (nothing was saved) or "가려진 값처럼 보여 저장하지 않았습니다" (not saved because it looks masked)), and the submit limit passed without sending again from the same page.
 No store was reported as saved. The page erased what was left in the input fields.
 If the page or the Slack message carries one of the Keychain sentences — "기존 값이 바뀌었을 수 있습니다" (the existing value may have changed), "새로 만들어졌고 이번에 넣은 값이 들어 있을 수 있습니다" (was newly created and may hold the value you entered), "임시 키체인 항목에 이번에 넣은 값이 남아 있을 수 있습니다" (the value you entered may remain in a temporary Keychain item) — that Keychain item or temporary item may hold this value. If you sent several times from the same page, the sentence may come from an earlier try rather than the last one.
 Ask for a new link and save again. Check for and delete temporary items with the commands in [Leftover temporary Keychain items](#leftover-temporary-keychain-items).
 
 #### The Slack message starts with "만료: 저장하는 동안 제출 시간이 지났고 저장하지 못했습니다" (expired: the submission time ran out while saving, and nothing was saved), and the page says "저장했는지 알 수 없습니다" (cannot tell whether it was saved)
 
-The value was sent in time, but saving did not succeed in any selected store, and by the time saving ended the 5 minutes were over. The page only says it could not confirm the result, because time was already up when the server answered. The Slack message is right: nothing was saved. If the Slack message carries one of the Keychain sentences above, that Keychain item or temporary item may hold this value. Ask for a new link and save again.
+The value was sent in time, but saving did not succeed in any selected store, and by the time saving ended the submit limit had passed. The page only says it could not confirm the result, because time was already up when the server answered. The Slack message is right: nothing was saved. If the Slack message carries one of the Keychain sentences above, that Keychain item or temporary item may hold this value. Ask for a new link and save again.
 
 #### The page says "아무 데도 저장하지 않았습니다" (nothing was saved) with a store and a reason
 
 The pre-write check found a selected store that cannot be written right now. Nothing was written, and it does not count as a failure.
 If the reason starts with "이 키체인 항목의 접근 허용 목록에 /usr/bin/security가 없어서 Hermes가 이 항목의 값을 바꾸지 않습니다." (Hermes will not change this item because /usr/bin/security is not in its access list), `/usr/bin/security` is missing from that existing item's access list. Items set to "Allow all applications" give this reason too. Check with the check command in [Letting the plugin write to an existing Keychain item](#letting-the-plugin-write-to-an-existing-keychain-item-keychain_items); if it gives `keychain_acl_denied`, ask again under a new name as that section says.
-If the reason is "Hermes가 도는 컴퓨터에서 키체인에 접근하지 못했습니다." (the Hermes computer could not reach the Keychain) or "Mac 키체인이 5초 안에 답하지 않았습니다." (the macOS Keychain did not answer within 5 seconds; each `security` command the plugin runs gets 5 seconds, separate from the 20-second save limit), check on the Hermes computer that `security default-keychain` prints a path such as `"/Users/<user>/Library/Keychains/login.keychain-db"`. If it does, send again from the same page; if not, the macOS default keychain has to be fixed first (not covered here).
+If the reason is "Hermes 구동중인 장비에서 키체인에 접근하지 못했습니다." (the Hermes computer could not reach the Keychain) or "Mac 키체인이 5초 안에 답하지 않았습니다." (the macOS Keychain did not answer within 5 seconds; each `security` command the plugin runs gets 5 seconds), and the item is an allow-list item, check on the Hermes computer that `security default-keychain` prints a path such as `"/Users/<user>/Library/Keychains/login.keychain-db"`. If it does, send again from the same page; if not, the macOS default keychain has to be fixed first (not covered here).
 After fixing the cause, send again from the same page. For an API key you can also switch that store off and send.
 
 #### The page title is "일부만 저장했습니다" (only partly saved) and the Slack message starts with "일부만 저장:"
@@ -706,6 +789,7 @@ The cause is in the parentheses.
 - "tailscale CLI not found": the Tailscale command-line tool was not found. This does not happen if `/Applications/Tailscale.app/Contents/MacOS/Tailscale` exists. If it does not exist and `which tailscale` in a terminal prints a path, put that path in `SECURE_INPUT_TAILSCALE_BIN` and restart the gateway, because the gateway process's `PATH` can differ from the terminal's. If `which tailscale` prints nothing either, this computer has no Tailscale command-line tool; install Tailscale with the quickstart in [Requirements](#requirements).
 - "tailscale CLI failed to run": the tool the plugin picked could not be started. If you set `SECURE_INPUT_TAILSCALE_BIN`, check that a program exists at that path; the plugin uses that path even if nothing is there.
 - "MagicDNS off?": switch MagicDNS on.
+- "사유 funnel_not_allowed", "사유 funnel_mode_conflict", "사유 funnel_port_in_use": see [Opening links from outside the tailnet (Tailscale Funnel)](#opening-links-from-outside-the-tailnet-tailscale-funnel). For `funnel_mode_conflict`, ask again after the open request ends.
 - "serve_add_failed": Tailscale Serve could not publish the address.
   1. Run the Tailscale readiness command in [Requirements](#requirements) and check that this computer's name appears on the line after `"CertDomains"`. If not, enable HTTPS in the admin console's DNS page and ask again.
   2. If the name is there, look at `"BackendState"` in the same output. If it is not `"Running"`, open the Tailscale app on the Hermes computer, log in and ask again.
@@ -736,8 +820,6 @@ Run the tests from the downloaded folder with the Python that comes with Hermes:
 ```bash
 ~/.hermes/hermes-agent/.venv/bin/python -m pytest tests -q
 ```
-
-The test-only setting `allow_no_identity_header` (default `false`) accepts connections without account information when set to `true`. Never switch it on in a Hermes you actually use.
 
 Building and testing the input page was checked with Node.js 22 (`node --version` printed `v22.23.1`) and npm 10.9.8; other major versions were not checked. Install Node.js from the [Node.js download page](https://nodejs.org/en/download).
 After changing the input page, rebuild it in the `ui/` folder. The build is written to `secure_input/static/`; commit that folder along with your change.

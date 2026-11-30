@@ -4,6 +4,7 @@
 // Text between backticks is a literal name (a file, a command) and is drawn in the code face
 // by the components (see Literal in form-parts.tsx); the backticks themselves are not shown.
 
+import { formatDurationKo } from './duration'
 import {
   RETRYABLE,
   type EndReason,
@@ -11,7 +12,6 @@ import {
   type OpenResponse,
   type StoreName,
   type StoreResult,
-  type StoreRow,
   type SubmitResult,
   type UnavailableStore,
 } from './types'
@@ -21,6 +21,8 @@ export const KIND_NAME: Record<Kind, string> = {
   login: '사이트 로그인 정보',
   otp_code: '일회용 코드',
   secret: '비밀번호',
+  keychain_password: '키체인 비밀번호',
+  keychain_unlock: '키체인 비밀번호',
 }
 
 export const requestBand = (kind: Kind) => `${KIND_NAME[kind]} 입력 요청`
@@ -43,12 +45,15 @@ export const STORE_NAME: Record<StoreName, string> = {
   keychain: KEYCHAIN,
 }
 
+/** The machine running Hermes, in the words of the 2026-11-28 copy review. */
+export const HERMES_MACHINE = 'Hermes 구동중인 장비'
+
 // ---------------------------------------------------------------------------
-// Fixed sentences of plan appendix A.12. Written exactly as there.
+// Fixed sentences (plan appendix A.12, docs/protocol.md 13). Written exactly as there.
 // ---------------------------------------------------------------------------
 export const A12 = {
   newItem: '새 항목입니다. 값을 쓸 프로그램이 이 항목 이름과 키체인 계정 이름으로 읽게 되어 있는지는 값을 보낸 뒤 그 프로그램의 설정에서 직접 확인하세요.',
-  overwrite: '이 이름의 항목에 이미 값이 있습니다. 보내면 그 값을 바꿉니다. 예전 값은 되돌릴 수 없습니다.',
+  overwrite: '이 이름의 항목에 이미 값이 있습니다. 보내면 기존 값을 덮어씁니다. 예전 값은 되돌릴 수 없습니다.',
   saving: '저장 중입니다. 이 창을 닫지 마세요.',
   resultUnknown: '이 화면은 저장 결과를 받지 못했습니다. Slack 대화의 결과 메시지를 확인하세요.',
   envOff: 'Hermes는 이 키를 `.env`에서 읽습니다. 끄면 Hermes는 이번에 넣는 키를 쓰지 못하고, `.env`에 이미 값이 있으면 그 값은 바뀌지 않습니다.',
@@ -58,12 +63,12 @@ export const A12 = {
 export const plainText = (s: string) => s.replace(/`/g, '')
 
 // ---------------------------------------------------------------------------
-// Store failure words of plan appendix A.4 (closed list). Every word has its own sentence; an
-// unknown word falls back to a general sentence, so no other program's text reaches the screen.
+// Store failure words of plan appendix A.4 and docs/protocol.md 10 (closed list). Every word has its own
+// sentence; an unknown word falls back to a general sentence, so no other program's text reaches the screen.
 // ---------------------------------------------------------------------------
 export const REASON_TEXT: Record<string, string> = {
   store_timeout: '정해진 시간 안에 확인이 끝나지 않았습니다.',
-  keychain_unavailable: 'Hermes가 도는 컴퓨터에서 키체인에 접근하지 못했습니다.',
+  keychain_unavailable: `${HERMES_MACHINE}에서 키체인에 접근하지 못했습니다.`,
   keychain_timeout: 'Mac 키체인이 5초 안에 답하지 않았습니다.',
   keychain_acl_denied:
     "이 키체인 항목의 접근 허용 목록에 `/usr/bin/security`가 없어서 Hermes가 이 항목의 값을 바꾸지 않습니다. 접근 설정이 '모든 프로그램 허용'인 항목의 값도 Hermes는 바꾸지 않습니다.",
@@ -73,6 +78,15 @@ export const REASON_TEXT: Record<string, string> = {
   keychain_line_too_long: '값이 너무 길어 Mac 키체인에 넣지 못합니다.',
   keychain_write_failed: 'Mac 키체인에 쓰지 못했습니다.',
   keychain_verify_failed: 'Mac 키체인에 쓴 값을 다시 읽어 보니 넣은 값과 달랐습니다.',
+  keychain_locked:
+    '키체인이 잠겨 있고 비밀번호가 바뀌어 Hermes가 스스로 열 수 없습니다. Hermes에게 키체인 잠금 해제를 요청하거나(`/secure-input keychain-unlock`), 키체인 저장을 끄고 다시 보내세요.',
+  keychain_create_failed: '이 프로필의 키체인 파일을 만들지 못했습니다.',
+  keychain_password_unsupported: '키체인 비밀번호 규칙에 맞지 않습니다.',
+  keychain_state_changed: '링크를 연 뒤 키체인 상태가 바뀌어 아무것도 바꾸지 않았습니다. 새 링크를 요청하세요.',
+  keychain_missing: '키체인 파일이 없어 열지 못했습니다. 아무것도 바뀌지 않았습니다.',
+  wrong_password: '비밀번호가 맞지 않습니다. 다시 입력해 주세요.',
+  would_overwrite: '이미 값이 있어 저장하지 않았습니다.',
+  otp_keep_failed: '예전 2차 인증 키를 옮기지 못해 저장하지 않았습니다. 예전 로그인은 그대로 있습니다. 2차 인증 키를 직접 넣어 다시 보내세요.',
   invalid_env_var: '변수 이름이 Hermes의 이름 규칙에 맞지 않습니다.',
   invalid_value: '값이 한 줄의 영문, 숫자, 기호가 아닙니다.',
   env_write_failed: '설정 파일(.env)에 쓰지 못했습니다. 파일은 저장하기 전 그대로입니다.',
@@ -91,23 +105,20 @@ export const reasonText = (word: string | null | undefined) =>
   (word && REASON_TEXT[word]) || '저장 위치가 이유를 알려 주지 않았습니다.'
 
 // ---------------------------------------------------------------------------
-// The storage list (plan 4.1): one row per store the kind can use.
+// The storage list (plan 4.1): one row per store the kind can use. A row says only which store it is, whether
+// it is on, the name of the target, and the facts of this request (an existing item, an overwrite, the reason the
+// AI model gave); the page no longer describes who reads each store (copy review 2026-11-28).
 // ---------------------------------------------------------------------------
 export const STORES = {
   heading: '저장 위치',
-  /**
-   * Shown when the user can switch stores on and off. A screen with one store says nothing here: its row
-   * already says the value goes to that one place only (STORES.fixed). That a page with every row off cannot
-   * be sent is said by noneOn, when it happens.
-   */
-  choose: '켠 곳마다 같은 값을 저장합니다.',
+  /** Shown when the user can switch stores on and off. A screen whose rows are all fixed says nothing here. */
+  choose: '저장할 곳을 선택하세요.',
   noneOn: '저장 위치를 한 곳 이상 켜세요. 모두 끄면 보낼 수 없습니다.',
   reasonCaption: 'AI 모델이 이 저장 위치에 적은 이유',
   identCaption: { env: '변수 이름', hermes_vault: '사이트 주소', keychain: '키체인 항목 이름' } as Record<StoreName, string>,
-  scopeTerm: '쓰는 범위',
-  whyOnTerm: '처음 상태',
-  readTerm: '읽을 수 있는 쪽',
-  accountTerm: '키체인 계정 이름',
+  accountCaption: '키체인 계정 이름',
+  /** The profile keychain file a plugin-owned item goes to (protocol 8.4). */
+  keychainFileCaption: '키체인 이름',
   /**
    * A listed item (plan 3.2, rule 3): the user put it on the plugin's allow-list under this label. It is called
    * an existing item only when the keychain has it (row `exists` true); otherwise the send creates it (R3-4).
@@ -117,14 +128,9 @@ export const STORES = {
   listedMissing:
     '허용 목록에 적힌 이름의 항목이 키체인에 아직 없습니다. 보내면 이 이름으로 새 항목을 만듭니다. 보내기 전에, 허용 목록에 적은 키체인 항목 이름과 키체인 계정 이름이 맞는지 확인하세요.',
   usedBy: (u: string) => `이 항목을 쓰는 곳: ${u}`,
-  switchable: '켜고 끌 수 있습니다.',
-  fixed: '이 요청의 저장 위치는 이 한 곳뿐이라 켜 두었고, 끌 수 없습니다.',
-  envExists: '이 변수에는 이미 값이 있습니다. 보내면 그 값을 바꿉니다. 예전 값은 되돌릴 수 없습니다.',
-  /** Fix 3 of the last reader test: the match is on the value, whatever id type it was saved with. */
-  vaultReplace: [
-    '저장할 프로필에 같은 사이트 주소로 저장해 둔 로그인 가운데, 아래에 넣는 이메일 주소, 사용자 이름 또는 전화번호와 값이 같은 로그인이 있으면 그 로그인을 되돌릴 수 없게 지우고 이번에 넣은 것으로 바꿉니다.',
-    '예전 로그인의 아이디 종류가 이번과 달라도 값이 같으면 바꿉니다.',
-  ],
+  envExists: '이 변수에는 이미 값이 있습니다. 보내면 기존 값을 덮어씁니다. 예전 값은 되돌릴 수 없습니다.',
+  /** A row whose target has a value the request does not allow to overwrite (protocol 화면이 보여 줄 것). */
+  overwriteBlocked: '이미 값이 있어 덮어쓸 수 없습니다.',
   keychainNameMissing: '이 키의 키체인 항목 이름을 정하지 못했습니다.',
   unavailable: (s: StoreName) => `지금은 ${STORE_NAME[s]}에 저장할 수 없습니다.`,
   unavailableNext: (fixed: boolean, s: StoreName) =>
@@ -133,103 +139,23 @@ export const STORES = {
   neededOff: (_s: StoreName) => '끄면 이곳에서 이 값을 읽는 프로그램은 이번에 넣는 값을 쓰지 못하고, 이곳에 이미 값이 있으면 그 값은 바뀌지 않습니다.',
 }
 
-/** 을 or 를 after a Korean word: 을 when the last syllable has a final consonant. */
-export function objectParticle(word: string): string {
-  const code = word.charCodeAt(word.length - 1)
-  if (code < 0xac00 || code > 0xd7a3) return '를'
-  return (code - 0xac00) % 28 === 0 ? '를' : '을'
-}
-
-/** Why a row started on or off (A.6 `by`). The default store is set per kind, so that sentence names the kind. */
-export function whyOn(row: StoreRow, kind: Kind): string {
-  switch (row.by) {
-    case 'agent':
-      return 'AI 모델이 골라서 켜 두었습니다.'
-    case 'history':
-      return '전에 이 입력 페이지로 같은 이름의 값을 저장할 때 쓴 저장 위치라 켜 두었습니다.'
-    case 'default':
-      return `${KIND_NAME[kind]}${objectParticle(KIND_NAME[kind])} 기본으로 저장하는 곳이라 켜 두었습니다.`
-    default:
-      return '처음에는 꺼져 있었습니다.'
-  }
-}
-
-// The keychain is the login keychain of the user account that runs Hermes, not one shared by the whole computer
-// (N-5). The row's use and readers lines already say "Hermes가 도는 컴퓨터에서", so this line names only the keychain.
-export function scopeText(row: StoreRow, profile: string): string {
-  return row.scope === 'mac'
-    ? '프로필과 상관없이, Hermes를 돌리는 사용자 계정의 로그인 키체인에 저장합니다.'
-    : `${profile} 프로필만 씁니다. 다른 프로필의 Hermes는 이 값을 읽지 않습니다.`
-}
-
-/** What the store is for (row item 2 of plan 4.1). */
-export function storeUse(store: StoreName, open: OpenResponse): string {
-  switch (store) {
-    case 'env':
-      return 'Hermes가 이 키를 쓰는 서비스를 호출할 때 이 값을 읽습니다.'
-    case 'hermes_vault':
-      return `Hermes가 앞으로 ${open.target.origin ?? ''}에 로그인할 때마다 이 로그인 정보를 로그인 화면에 자동으로 입력합니다.`
-    case 'keychain':
-      return 'Hermes가 도는 컴퓨터에서 이 항목 이름과 키체인 계정 이름으로 읽게 되어 있는 프로그램이 있으면, 그 프로그램이 이 값을 읽어 씁니다.'
-  }
-}
-
-/** Who can read the value once it is there (row item 9 of plan 4.1; plan 6.1). */
-export function storeReaders(store: StoreName): string[] {
-  switch (store) {
-    case 'env':
-      return ['이 파일은 암호화되지 않습니다.', 'Hermes가 도는 컴퓨터에서 Hermes를 돌리는 사용자 계정만 읽을 수 있게 저장하고, Hermes 안의 AI 모델도 그 계정으로 명령을 실행하면 이 파일을 읽을 수 있습니다.']
-    case 'hermes_vault':
-      // The id is item metadata Hermes lists to the AI model (hermes-agent tools/browser_vault_tool.py, list).
-      return [
-        '암호화해 저장합니다.',
-        'Hermes가 도는 컴퓨터에서 Hermes를 돌리는 사용자 계정의 프로그램은 풀어 읽을 수 있습니다.',
-        'Hermes 안의 AI 모델은 비밀번호와 인증 앱 설정 키를 건네받지 않지만, 그 계정으로 명령을 실행하면 풀어 읽을 수 있습니다. 이메일, 사용자 이름, 전화번호 중 어느 것을 넣든 그 값은 저장한 뒤 AI 모델이 볼 수 있습니다.',
-      ]
-    case 'keychain':
-      return ['Hermes가 도는 컴퓨터에서 Hermes를 돌리는 사용자 계정의 프로그램만 이 값을 읽을 수 있고, Hermes 안의 AI 모델도 그 계정으로 명령을 실행하면 이 값을 읽을 수 있습니다.']
-  }
-}
-
-/** Sentences that hold for the whole request, shown above the storage list. */
-export function pageNotes(open: OpenResponse): string[] {
-  const agent = open.requester.type === 'agent'
-  switch (open.kind) {
-    case 'api_key':
-      return [
-        '이 페이지는 키 값을 Hermes 안의 AI 모델에게 보내지 않습니다.',
-        // A user command's result goes back to the user, never to the AI model, so only a Hermes request says this.
-        ...(agent ? ['AI 모델은 저장 위치마다 저장했는지를 받고, 사용자가 처음 상태에서 바꿔 끄거나 켠 저장 위치도 받습니다.'] : []),
-      ]
-    case 'secret':
-      return [
-        '이 페이지는 비밀번호를 Hermes 안의 AI 모델에게 보내지 않습니다.',
-        // Security review 3 R3-5: an allow-list item's account stays on this page; the plugin's own fixed one does not.
-        ...(agent
-          ? [
-              open.target.keychain?.listed === true
-                ? 'AI 모델은 저장 결과와 키체인 항목 이름만 받습니다. 키체인 계정 이름은 받지 않습니다.'
-                : 'AI 모델은 저장 결과와 키체인 항목 이름, 이 플러그인이 정한 키체인 계정 이름만 받습니다.',
-            ]
-          : []),
-      ]
-    default:
-      return []
-  }
+/** A login whose id is already saved for this site (protocol 3.1 `existing_identifiers`, 화면이 보여 줄 것). */
+export const LOGIN_EXISTS = {
+  overwrite: '이 아이디로 저장된 로그인이 있습니다. 보내면 덮어씁니다. 2차 인증 키 칸을 비워 두면 예전 2차 인증 키는 그대로 둡니다.',
+  blocked: (r: Requester) =>
+    [
+      '이 아이디로 저장된 로그인이 이미 있어 덮어쓸 수 없습니다.',
+      r.type === 'agent'
+        ? '덮어쓰려면 Hermes에게 덮어써도 된다고 말하고 다시 요청하게 하세요.'
+        : '덮어쓰려면 명령 끝에 `--overwrite`를 붙여 다시 보내세요.',
+    ].join(' '),
 }
 
 export type Destination = {
   /** Short title of the last route step. */
   title: string
-  /** The literal name the user should recognise, set large. Null for one-time codes. */
-  ident: string | null
-  identCaption: string | null
-  /** Sentences shown right under the caption (what happens to an entry that already exists). */
-  identNotes: string[]
   /** How Hermes will use the value. */
   use: string
-  /** Sentences shown under `use`: how the value is kept and where it never appears. */
-  notes: string[]
 }
 
 /** The last route step for a one-time code (unchanged since protocol 1: a code is never stored). */
@@ -237,24 +163,19 @@ export function destination(open: OpenResponse): Destination {
   const t = open.target
   return {
     title: `${t.site ?? ''} 로그인 화면에 한 번 입력`,
-    ident: null,
-    identCaption: null,
-    identNotes: [],
     use: `Hermes가 지금 진행 중인 ${t.site ?? ''} 로그인 화면에 한 번 입력하고 버립니다.`,
-    notes: ['이 페이지는 코드를 Hermes 안의 AI 모델에게 보내지 않습니다.'],
   }
 }
 
 export const NOT_STORED = '일회용 코드는 어디에도 저장하지 않습니다.'
 
 export const ROUTE = {
-  heading: '보낸 값이 가는 길',
   encrypt: {
     title: '이 기기에서 암호화',
-    body: ['보내기 전에 이 기기에서 값을 암호화합니다.', 'Hermes가 도는 컴퓨터만 풀 수 있습니다.'],
+    body: [] as string[],
   },
   transfer: {
-    title: 'Hermes가 도는 컴퓨터로 바로 전송',
+    title: `${HERMES_MACHINE}로 바로 전송`,
     body: ['값은 Slack을 거치지 않습니다.'],
   },
   /** One-time codes are not stored, so their Slack line says delivered, not saved. */
@@ -262,13 +183,31 @@ export const ROUTE = {
     kind === 'otp_code' ? 'Slack 대화에는 전달 결과만 표시됩니다.' : 'Slack 대화에는 저장 결과만 표시됩니다.',
 }
 
+/** The two keychain file screens (protocol 8.6, 화면이 보여 줄 것). Kept short: title, keychain, fields. */
+export const KEYCHAIN_FILE = {
+  title: { keychain_password: '키체인 비밀번호 바꾸기', keychain_unlock: '키체인 잠금 해제' } as Record<
+    'keychain_password' | 'keychain_unlock',
+    string
+  >,
+  nameTerm: '키체인 이름',
+  /** keychain_password with `exists` false: the submit makes the keychain. */
+  missing: '이 키체인은 아직 없습니다. 보내면 새 비밀번호로 만듭니다.',
+  currentLabel: '지금 비밀번호',
+  newLabel: '새 비밀번호',
+  newHelp: [
+    '한글과 앞뒤 공백은 쓸 수 없습니다.',
+    '바꾼 비밀번호는 어디에도 저장되지 않습니다. 잊으면 이 키체인의 값을 꺼낼 수 없습니다.',
+    '비밀번호를 프로필 이름으로 되돌리면 잠겨도 Hermes가 다시 스스로 엽니다.',
+  ],
+  confirmLabel: '새 비밀번호 확인',
+  passwordLabel: '비밀번호',
+  done: { password_changed: '비밀번호를 바꿨습니다', unlocked: '잠금을 풀었습니다' } as Record<'password_changed' | 'unlocked', string>,
+}
+
 export const FORM = {
   heading: '입력',
   profileLabel: '저장할 프로필',
-  /**
-   * What a profile is. Which profile each store reaches, and that the Mac keychain is shared by the whole
-   * Mac, is said once, on the store's own row (scopeText), and that row follows this select.
-   */
+  /** What a profile is. */
   profileHelp: ['프로필은 Hermes 안에서 설정과 저장소를 따로 쓰는 작업 공간입니다.'],
   /**
    * Shown under the profile select only when the chosen profile is not the requester's. One fact per sentence.
@@ -301,23 +240,22 @@ export const FORM = {
   passwordLabel: '비밀번호',
   passwordHelp: '입력한 그대로 저장합니다. 앞뒤 공백도 지우지 않습니다.',
   secretLabel: '비밀번호',
-  secretHelp: '영문 대소문자, 숫자, 영문 자판의 기호와 공백으로 된 1,024자 이하만 받습니다. 맨 앞이나 맨 뒤에 공백이 있으면 보낼 수 없습니다.',
+  /** The keychain value rule in short (protocol 1.3); other refused letters and the length are said on send. */
+  secretHelp: '한글과 앞뒤 공백은 쓸 수 없습니다.',
   secretConfirmLabel: '비밀번호 다시 입력',
   secretConfirmHelp: '이 값은 보낸 뒤에 맞게 입력했는지 확인할 방법이 없어서, 같은 값을 한 번 더 받아 두 칸을 비교합니다.',
-  otpSecretToggle: '인증 앱 설정 키 추가(선택)',
-  otpSecretLabel: '인증 앱 설정 키(선택)',
-  otpSecretWhat: '인증 앱에 계정을 등록할 때 사이트가 보여 주는 영문 키입니다. 예: JBSWY3DPEHPK3PXP',
+  passwordMismatch: '두 칸의 값이 다릅니다. 같은 비밀번호를 다시 입력하세요.',
+  otpSecretLabel: '2차 인증 키(선택)',
+  /** Name of the button that opens the explanation next to the label. */
+  otpSecretInfoButton: '2차 인증 키 설명',
   // With a saved key, Hermes' enter_code mints the code itself and asks nobody
-  // (hermes-agent tools/browser_vault_tool.py browser_vault_enter_code, tools/browser_vault_context.py write_backend_code).
-  otpSecretUse: ['로그인 때 사이트가 6자리 코드를 물으면 Hermes가 이 키로 코드를 만들어 입력합니다.', '그때는 코드 입력 요청이 따로 오지 않습니다.'],
-  /**
-   * Fix 2 of the last reader test: shown next to the toggle whether or not the section is open, because the
-   * older item is removed whole, its setup key included, even when this section is never opened
-   * (secure_input/storage.py add_login).
-   */
-  otpSecretLoss: [
-    '저장할 프로필에 같은 사이트 주소와 이번과 같은 이메일 주소, 사용자 이름 또는 전화번호로 저장해 둔 로그인이 있으면, 이번에 설정 키를 넣지 않고 보내도 그 로그인의 인증 앱 설정 키가 함께 지워집니다.',
-    '그 설정 키를 계속 쓰려면 위의 인증 앱 설정 키 추가(선택)를 눌러 이번에도 넣으세요.',
+  // (hermes-agent tools/browser_vault_tool.py browser_vault_enter_code). What the field takes: protocol 1.3.
+  otpSecretInfo: [
+    '사이트에서 2단계 인증을 켤 때 QR 코드와 함께 보여 주는 설정 키입니다. 영문과 숫자로 된 긴 문자열입니다. 예: JBSWY3DPEHPK3PXP',
+    '`otpauth://totp/`로 시작하는 주소도 받습니다.',
+    '로그인할 때마다 받는 6자리 인증번호가 아닙니다.',
+    '넣어 두면 사이트가 6자리 번호를 물을 때 Hermes가 6자리 번호를 직접 만들어 입력합니다.',
+    '비워 두고 같은 아이디의 로그인을 덮어쓰면 예전 2차 인증 키가 그대로 남습니다.',
   ],
   otpLabel: '일회용 코드',
   otpHelp: '문자나 인증 앱에 표시된 코드를 입력하세요. 예: 123456',
@@ -328,15 +266,14 @@ export const FORM = {
   sending: '암호화해서 보내는 중…',
   /** Button text while a saved kind is being stored (the A.12 line is shown above the button). */
   saving: '저장 중…',
-  savingNext: '남은 시간은 저장 중에도 줄지만, 다 지나도 저장은 멈추지 않고 끝나면 이 화면이 결과로 바뀝니다.',
   afterSubmit: '이 링크는 한 번만 열립니다. 이 창을 닫거나 새로 고치면 다시 열 수 없습니다.',
   timeoutNote: '남은 시간이 끝나면 입력한 값을 지우고, 이 링크는 더 쓸 수 없게 됩니다.',
-  cancel: '요청 취소',
-  cancelConfirm: '요청을 취소할까요? 이 링크는 다시 열 수 없습니다.',
-  cancelYes: '요청 취소하기',
+  cancel: '요청 거절',
+  cancelConfirm: '요청을 거절할까요? 이 링크는 다시 열 수 없습니다.',
+  cancelYes: '요청 거절하기',
   cancelNo: '계속 입력하기',
   retryable: '다시 보낼 수 있습니다.',
-  networkError: 'Hermes 컴퓨터에 연결하지 못했습니다. 연결을 확인하고 다시 보내세요.',
+  networkError: 'Hermes 구동중인 장비에 연결하지 못했습니다. 연결을 확인하고 다시 보내세요.',
   genericError: '보내지 못했습니다.',
 }
 
@@ -362,6 +299,14 @@ export function storeUnavailableAlert(open: OpenResponse, stores: UnavailableSto
   }
 }
 
+/**
+ * 422 store_unavailable of keychain_password or keychain_unlock (protocol 3.2): the keychain changed since the link
+ * opened, or it is gone. Nothing changed; sending again cannot help, so the alert says what to do instead.
+ */
+export function keychainFileAlert(reason: string): StoreAlert {
+  return { title: '아무것도 바꾸지 않았습니다', lines: [plainText(reasonText(reason))], next: [] }
+}
+
 /** A keychain line whose main item was written before the save failed (A.13, main_touched). */
 export const MAIN_TOUCHED = '이 항목에 새 값을 쓰기 시작했으므로, 있던 예전 값이 바뀌었을 수 있습니다.'
 
@@ -375,10 +320,9 @@ export function mainCreated(r: StoreResult): boolean {
 
 /**
  * A temporary keychain item may still hold the value sent (R3-3): the store left it behind (`tmp_left`), or it
- * stopped at its time limit or without a result, which can be during the temporary step. Same words as the Slack message.
+ * stopped at its time limit or without a result, which can be during the temporary step.
  */
-export const TMP_LEFT =
-  "임시 키체인 항목에 이번에 넣은 값이 남아 있을 수 있습니다. Hermes가 도는 컴퓨터에서 README의 '남은 임시 키체인 항목' 절의 명령으로 확인해 지우세요."
+export const TMP_LEFT = `임시 키체인 항목에 이번에 넣은 값이 남아 있을 수 있습니다. ${HERMES_MACHINE}에서 README의 '남은 임시 키체인 항목' 절의 명령으로 확인해 지우세요.`
 
 export function tmpMayBeLeft(r: StoreResult): boolean {
   return r.store === 'keychain' && (r.tmp_left === true || r.error === 'store_timeout' || r.error === 'no_result')
@@ -409,8 +353,10 @@ export function storageFailedAlert(stores: StoreResult[], serverMessage?: string
 
 export const TIMER = {
   label: '남은 시간',
-  spoken: (m: number, s: number) => `남은 시간 ${m}분 ${s}초`,
-  oneMinute: '남은 시간이 1분입니다.',
+  /** Read by a screen reader: a zero minute or second is left out ("남은 시간 1분", "남은 시간 45초"). */
+  spoken: (m: number, s: number) => `남은 시간 ${[m ? `${m}분` : '', s || !m ? `${s}초` : ''].filter(Boolean).join(' ')}`,
+  /** Said once, when the time left reaches warnAt (duration.ts). */
+  warn: (seconds: number) => `남은 시간이 ${formatDurationKo(seconds)}입니다.`,
 }
 
 /** One store's line on the done screen. */
@@ -433,6 +379,12 @@ export type DoneText = {
   lines: string[]
 }
 
+/** A save that made the profile keychain file (protocol 화면이 보여 줄 것, `keychain_created`). */
+export const keychainCreated = (file: string) => [
+  `키체인 \`${file}\`을 새로 만들었습니다. 처음 비밀번호는 프로필 이름입니다.`,
+  '이 장비를 여러 사람이 쓰면 비밀번호를 바꾸세요(`/secure-input keychain-password`).',
+]
+
 function doneStore(r: StoreResult, open: OpenResponse, chosenProfile: string): DoneStore {
   const name = STORE_NAME[r.store]
   const status = r.saved === true ? 'saved' : r.saved === false ? 'failed' : 'unknown'
@@ -445,7 +397,7 @@ function doneStore(r: StoreResult, open: OpenResponse, chosenProfile: string): D
   const statusText =
     status === 'saved'
       ? r.replaced
-        ? '예전 값을 바꿔 저장했습니다.'
+        ? '덮어썼습니다.'
         : '저장했습니다.'
       : status === 'failed'
         ? keptOld
@@ -463,9 +415,11 @@ function doneStore(r: StoreResult, open: OpenResponse, chosenProfile: string): D
     idents.push({ term: '사이트 주소', value: r.origin || open.target.origin || '' })
   } else {
     const kc = open.target.keychain
+    if (r.keychain_file) idents.push({ term: STORES.keychainFileCaption, value: r.keychain_file })
     idents.push({ term: '키체인 항목 이름', value: r.service || kc?.service || '' })
     idents.push({ term: '키체인 계정 이름', value: r.account || kc?.account || '' })
     if (status === 'saved' && r.new_item) notes.push(A12.newItem)
+    if (status === 'saved' && r.keychain_created && r.keychain_file) notes.push(...keychainCreated(r.keychain_file))
     // The item may hold a new value although the read-back failed (A.4 keychain_verify_failed, A.13).
     if (status !== 'saved' && r.main_touched) notes.push(MAIN_TOUCHED)
     if (mainCreated(r)) notes.push(MAIN_CREATED)
@@ -496,7 +450,7 @@ function doneLeftLines(rows: StoreResult[], f: EndFacts, storedInKeychain: boole
 }
 
 /**
- * `withOtpSecret` says whether the user sent an authenticator setup key with a login. The done screen
+ * `withOtpSecret` says whether the user sent a 2FA setup key with a login. The done screen
  * keeps only that yes or no, never the key. `facts`: what the earlier answers of this page said about the keychain
  * (`touched`, `created`, `tmpLeft`, RC2-1).
  */
@@ -504,6 +458,13 @@ export function doneText(open: OpenResponse, result: SubmitResult, chosenProfile
   const s = result.storage
   const label = result.label || open.label
   const profile = s.profile || chosenProfile
+  if (s.type === 'keychain_file') {
+    return {
+      heading: KEYCHAIN_FILE.done[s.action === 'unlocked' ? 'unlocked' : 'password_changed'],
+      rows: [{ term: KEYCHAIN_FILE.nameTerm, value: s.keychain_file || open.target.keychain_file?.name || '', ident: true }],
+      lines: doneCommon(),
+    }
+  }
   const left = open.kind === 'otp_code' ? [] : doneLeftLines(result.stores ?? [], facts, s.type === 'keychain')
   if (result.stores && result.stores.length && open.kind !== 'otp_code') {
     const stores = result.stores.map((r) => doneStore(r, open, chosenProfile))
@@ -513,10 +474,7 @@ export function doneText(open: OpenResponse, result: SubmitResult, chosenProfile
     const lines: string[] = []
     if (open.kind === 'login') {
       lines.push('아이디와 비밀번호를 한 항목으로 저장했습니다.')
-      if (withOtpSecret) lines.push('인증 앱 설정 키도 같은 항목에 저장했습니다.')
-      lines.push('비밀번호는 화면에 다시 보여 주지 않습니다.')
-    } else {
-      lines.push(open.kind === 'secret' ? '비밀번호는 화면에 다시 보여 주지 않습니다.' : '값은 화면에 다시 보여 주지 않습니다.')
+      if (withOtpSecret) lines.push('2차 인증 키도 같은 항목에 저장했습니다.')
     }
     if (open.kind === 'api_key' && !envSaved && keychainSaved) {
       lines.push('Hermes는 이 키를 .env에서 읽습니다. 이번에는 .env에 저장하지 않았으므로 Hermes가 이번에 넣은 키를 쓰지 못합니다.')
@@ -529,7 +487,7 @@ export function doneText(open: OpenResponse, result: SubmitResult, chosenProfile
       rows: [{ term: '입력한 항목', value: label }],
       stores,
       partial,
-      lines: [...lines, ...left, ...doneCommon(open.kind, open.requester)],
+      lines: [...lines, ...left, ...doneCommon()],
     }
   }
   if (s.type === 'env') {
@@ -540,7 +498,7 @@ export function doneText(open: OpenResponse, result: SubmitResult, chosenProfile
         { term: '저장한 곳', value: `${profile} 프로필의 ${ENV_FILE}` },
         { term: '변수 이름', value: s.env_var || open.target.env_var || '', ident: true },
       ],
-      lines: ['값은 화면에 다시 보여 주지 않습니다.', ...left, ...doneCommon(open.kind, open.requester)],
+      lines: [...left, ...doneCommon()],
     }
   }
   if (s.type === 'vault') {
@@ -553,10 +511,9 @@ export function doneText(open: OpenResponse, result: SubmitResult, chosenProfile
       ],
       lines: [
         '아이디와 비밀번호를 한 항목으로 저장했습니다.',
-        ...(withOtpSecret ? ['인증 앱 설정 키도 같은 항목에 저장했습니다.'] : []),
-        '비밀번호는 화면에 다시 보여 주지 않습니다.',
+        ...(withOtpSecret ? ['2차 인증 키도 같은 항목에 저장했습니다.'] : []),
         ...left,
-        ...doneCommon(open.kind, open.requester),
+        ...doneCommon(),
       ],
     }
   }
@@ -568,7 +525,7 @@ export function doneText(open: OpenResponse, result: SubmitResult, chosenProfile
         { term: '저장한 곳', value: KEYCHAIN },
         { term: '키체인 항목 이름', value: s.service || open.target.keychain?.service || '', ident: true },
       ],
-      lines: ['값은 화면에 다시 보여 주지 않습니다.', ...left, ...doneCommon(open.kind, open.requester)],
+      lines: [...left, ...doneCommon()],
     }
   }
   return {
@@ -582,22 +539,14 @@ export function doneText(open: OpenResponse, result: SubmitResult, chosenProfile
       'Hermes가 곧바로 로그인 화면에 입력합니다.',
       '로그인이 됐는지, 코드가 틀렸는지는 이 화면에 나오지 않습니다. Slack 대화에서 확인하세요.',
       NOT_STORED,
-      ...doneCommon(open.kind, open.requester),
+      ...doneCommon(),
     ],
   }
 }
 
-/** `r` is the requester: a Hermes request's tool call gets the save result back (secure_input/plugin.py, result()). */
-export function doneCommon(kind: Kind, r?: Requester): string[] {
-  return [
-    '입력한 값은 이 브라우저 화면에서 지웠습니다.',
-    kind === 'otp_code'
-      ? 'Slack 대화에도 전달 결과가 표시됩니다.'
-      : r?.type === 'agent'
-        ? '저장 결과는 Hermes 안의 AI 모델과 Slack 대화에도 전달됩니다.'
-        : 'Slack 대화에도 저장 결과가 표시됩니다.',
-    '이 창을 닫아도 됩니다.',
-  ]
+/** The last line of every done screen (copy review 2026-11-28: the lines about clearing and Slack went). */
+export function doneCommon(): string[] {
+  return ['이 창을 닫아도 됩니다.']
 }
 
 /**
@@ -617,12 +566,11 @@ export const END_HEADING: Record<EndReason, string> = {
   already_opened: '이미 열린 링크입니다',
   expired: '열 수 있는 시간이 지났습니다',
   deadline_passed: '제출 시간이 지났습니다',
-  cancelled: '요청을 취소했습니다',
+  cancelled: '요청을 거절했습니다',
   too_many_attempts: '시도 횟수를 넘었습니다',
   already_submitted: '이미 제출한 링크입니다',
   unusable: '이 링크를 더 쓸 수 없습니다',
-  unreachable: 'Hermes 컴퓨터에 연결하지 못했습니다',
-  identity_denied: '이 기기의 Tailscale 계정으로는 열 수 없습니다',
+  unreachable: 'Hermes 구동중인 장비에 연결하지 못했습니다',
   result_unknown: '저장했는지 알 수 없습니다',
 }
 
@@ -638,8 +586,18 @@ export const END_HEADING: Record<EndReason, string> = {
  * `tmpLeft`: an answer had a keychain line for which tmpMayBeLeft holds (RC-3).
  * `touched`, `created` and `tmpLeft` show on the cancelled, deadline_passed, too_many_attempts and result_unknown
  * screens and on the done screen (doneText; RC2-1, RC2-3).
+ * `submitDeadlineS`: the request's submit window from api/open (deadline_passed). `openDeadlineS`: its open window
+ * from the 410 expired reply, when the server sent one (expired).
  */
-export type EndFacts = { sent?: boolean; touched?: boolean; created?: boolean; code?: boolean; tmpLeft?: boolean }
+export type EndFacts = {
+  sent?: boolean
+  touched?: boolean
+  created?: boolean
+  code?: boolean
+  tmpLeft?: boolean
+  submitDeadlineS?: number
+  openDeadlineS?: number
+}
 
 /** The pointer at the Slack result message, which repeats a keychain sentence with the item's name. */
 const RESULT_MESSAGE = 'Slack 대화의 결과 메시지를 확인하세요.'
@@ -658,19 +616,23 @@ function keychainLeftLines(f: EndFacts, where: string): string[] {
 }
 
 /**
- * The first lines of the cancelled screen (R3-2). The Slack cancel message says something about the value only
- * when a keychain item was touched or made (secure_input/notify.py result_text, _touched), so only then does this
- * point there.
+ * The first lines of the rejected screen (R3-2). The Slack message says something about the value only when a
+ * keychain item was touched or made (secure_input/notify.py result_text, _touched), so only then does this point there.
  */
 function cancelledLines(f: EndFacts): string[] {
   if (!f.sent && !f.touched) return ['아무 값도 보내지 않았습니다.']
   if (f.code) return ['보낸 코드는 로그인 화면에 전달하지 못했습니다.']
-  return ['보낸 값은 저장하지 못했습니다.', ...keychainLeftLines(f, 'Slack 대화의 취소 결과 메시지를 확인하세요.')]
+  return ['보낸 값은 저장하지 못했습니다.', ...keychainLeftLines(f, 'Slack 대화의 거절 결과 메시지를 확인하세요.')]
 }
 
 /** The first lines of the submit time passed screen (RC-2): what happened to a value the page had sent. */
 function deadlineLines(f: EndFacts): string[] {
-  if (!f.sent) return ['값은 링크를 연 뒤 5분 안에 보내야 합니다.', '입력한 값은 지웠고 보내지 않았습니다.']
+  if (!f.sent) {
+    return [
+      ...(f.submitDeadlineS ? [`값은 링크를 연 뒤 ${formatDurationKo(f.submitDeadlineS)} 안에 보내야 합니다.`] : []),
+      '입력한 값은 지웠고 보내지 않았습니다.',
+    ]
+  }
   return [
     '앞서 보낸 값은 저장하지 못했고, 다시 보내지 않은 채 제출 시간이 지났습니다.',
     '입력 칸에 남아 있던 값은 지웠습니다.',
@@ -698,7 +660,14 @@ export function endText(reason: EndReason, r?: Requester, facts: EndFacts = {}):
         ],
       }
     case 'expired':
-      return { heading, lines: ['링크는 만든 뒤 60초 안에 열어야 합니다.', NEW_LINK] }
+      return {
+        heading,
+        lines: [
+          // Without the open window the heading already says it: only where to ask again.
+          ...(facts.openDeadlineS ? [`링크는 만든 뒤 ${formatDurationKo(facts.openDeadlineS)} 안에 열어야 합니다.`] : []),
+          NEW_LINK,
+        ],
+      }
     case 'deadline_passed':
       return {
         heading,
@@ -717,9 +686,9 @@ export function endText(reason: EndReason, r?: Requester, facts: EndFacts = {}):
         heading,
         lines: [
           ...cancelledLines(facts),
-          'Slack 대화에도 취소 결과가 표시됩니다.',
-          // The requesting tool call returns status "cancelled" (secure_input/plugin.py, result()).
-          ...(r?.type === 'agent' ? ['요청한 AI 모델에도 취소했다고 전달됩니다.'] : []),
+          'Slack 대화에도 거절 결과가 표시됩니다.',
+          // The requesting tool call returns status "cancelled", reason user_cancelled (secure_input/plugin.py, result()).
+          ...(r?.type === 'agent' ? ['요청한 AI 모델에도 거절했다고 전달됩니다.'] : []),
           `나중에 다시 넣으려면 ${newLink(r)}`,
           '이 창을 닫아도 됩니다.',
         ],
@@ -733,22 +702,10 @@ export function endText(reason: EndReason, r?: Requester, facts: EndFacts = {}):
     case 'already_submitted':
       return { heading, lines: ['이 링크로는 더 보낼 수 없습니다.', '저장 결과는 Slack 대화에서 확인하세요.'] }
     case 'unusable':
-      return { heading, lines: ['입력한 값은 지웠습니다.', newLink(r)] }
+      // Ended before the request was opened (no requester): no field was ever shown, so nothing was typed.
+      return { heading, lines: r ? ['입력한 값은 지웠습니다.', newLink(r)] : [NEW_LINK] }
     case 'unreachable':
       return { heading, lines: ['Tailscale 연결을 확인하세요.', '연결한 뒤에도 안 되면 새 링크가 필요합니다.', NEW_LINK] }
-    // api/open answered 403 identity_required or identity_not_allowed. The identity check runs before the
-    // link is consumed, so the link stays unused and its 60 s open window keeps running (secure_input/server.py).
-    // After those 60 s the link expires (state expired, detail open_window_passed) and only a new link works.
-    case 'identity_denied':
-      return {
-        heading,
-        lines: [
-          '이 링크는 Hermes 컴퓨터에 허용된 Tailscale 계정으로 로그인한 기기에서만 열 수 있습니다.',
-          '이 기기에서 열려고 한 것은 링크를 연 것으로 치지 않았습니다. 그래서 이 링크는 아직 한 번 열 수 있습니다.',
-          '허용된 계정의 기기에서 링크를 만든 뒤 60초 안에 여세요. 60초가 지나면 링크가 만료되고, 그때는 링크를 받은 Slack 대화에서 새 링크를 요청해야 합니다.',
-          '본인 기기에서 이 화면이 나왔다면 이 기기의 Tailscale 앱이 어느 계정으로 로그인되어 있는지 확인하세요.',
-        ],
-      }
     // Saving had started (the button was pressed) and the page lost the answer, or the server said
     // result_unknown (A.8). The page offers no resubmit: the server may still be writing.
     case 'result_unknown':
@@ -777,6 +734,7 @@ export function formErrorText(code: string, serverMessage?: string): string {
   return RETRYABLE.has(code) ? FORM.genericError : `${FORM.genericError} (${code})`
 }
 
+/** An open refused with a code the page has no screen for (any other 4xx, e.g. a 403) is the general end screen. */
 export function endReasonFor(code: string): EndReason {
   switch (code) {
     case 'already_opened':
@@ -785,9 +743,6 @@ export function endReasonFor(code: string): EndReason {
     case 'too_many_attempts':
     case 'already_submitted':
       return code
-    case 'identity_required':
-    case 'identity_not_allowed':
-      return 'identity_denied'
     // A second submit or a cancel while the first submit is still being saved (A.3): this page has
     // lost track of that first submit, so it cannot say how it ended.
     case 'saving_in_progress':

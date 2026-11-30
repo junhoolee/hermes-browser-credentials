@@ -32,6 +32,7 @@ HTTP_STATUS = {
     "already_submitted": 409,
     "saving_in_progress": 409,
     "store_unavailable": 422,
+    "wrong_password": 422,  # keychain_password, keychain_unlock: the keychain password was wrong (counts)
 }
 
 
@@ -78,7 +79,7 @@ class Lifecycle:
         return "window_passed_after_failed_save" if self.failed_save else "submit_window_passed"
 
     def restart_open_clock(self) -> None:
-        """Start the 60 s open window now (A.6: after the create-time check, just before ``ready``)."""
+        """Start the open window now (A.6: after the create-time check, just before ``ready``)."""
         with self._lock:
             if self.state == "created":
                 self.created_at = self._clock()

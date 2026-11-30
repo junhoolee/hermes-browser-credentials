@@ -13,8 +13,11 @@ from secure_input.stores.base import StoreError
 
 
 def save_one(python: str, home, req: dict) -> dict:
+    """``req["overwrite"]`` (optional) is the server's permission passed as is (docs/protocol.md 6)."""
     kind = req["kind"]
     request = {"phase": "save", "kind": kind, "request_id": "0" * 32}
+    if "overwrite" in req:
+        request["overwrite"] = req["overwrite"]
     if kind == "api_key":
         store = "env"
         request.update(stores=["env"], env_var=req.get("env_var"), value=req.get("value"), masked_check=False)

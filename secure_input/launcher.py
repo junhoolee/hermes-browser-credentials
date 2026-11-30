@@ -24,23 +24,30 @@ import time
 import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Optional, Sequence
+from typing import Callable, Optional
 
 from .audit import AuditLog
-from .config import (CANCEL_MARGIN_S, KIND_STORES, MAX_ACTIVE_REQUESTS, OPEN_TTL_S, READY_TIMEOUT_S, STORE_TIMEOUT_S,
-                     SUBMIT_TTL_S)
+from .config import CANCEL_MARGIN_S, MAX_ACTIVE_REQUESTS, READY_TIMEOUT_S, kind_store_timeout_s
 from .profiles import ProfileError, all_profile_homes, resolve_profile_home
-from .serve import ServeError, ServeManager
+from .serve import FUNNEL_PORT, FunnelNotAllowed, ServeError, ServeManager
 from .spec import RequestSpec
 from .storage import hermes_agent_dir
+from .timeouts import DEFAULT_STALE_AFTER_S, Timeouts, record_stale_after, server_ttl, stale_after_s
 
 log = logging.getLogger(__name__)
 
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_STATIC_DIR = Path(__file__).resolve().parent / "static"
-STALE_AFTER_S = OPEN_TTL_S + SUBMIT_TTL_S + 120
+STALE_AFTER_S = DEFAULT_STALE_AFTER_S  # a record without its own stale_after_s (written before it existed)
 HEARTBEAT_INTERVAL_S = 5.0
 STDERR_KEEP = 64 * 1024
+
+# Error codes of StartError (docs/protocol.md 7).
+FUNNEL_NOT_ALLOWED = "funnel_not_allowed"
+FUNNEL_MODE_CONFLICT = "funnel_mode_conflict"
+FUNNEL_PORT_IN_USE = "funnel_port_in_use"
+FUNNEL_LEFT_ON_LOG = ("secure-input: port 443 still has Tailscale Funnel on after the last request (another Serve "
+                      "path was added to it); that path is open to the internet")
 
 
 class TooManyActive(RuntimeError):
@@ -48,7 +55,12 @@ class TooManyActive(RuntimeError):
 
 
 class StartError(RuntimeError):
-    pass
+    """The request did not start. ``code``: ``funnel_not_allowed``, ``funnel_mode_conflict``,
+    ``funnel_port_in_use`` or ``None``."""
+
+    def __init__(self, message: str, code: Optional[str] = None):
+        super().__init__(message)
+        self.code = code
 
 
 @dataclass
@@ -64,8 +76,9 @@ class Outcome:
 def cancel_grace_s(kind: str) -> float:
     """How long the parent waits after closing the child's stdin before SIGTERM (plan appendix A.1): the sum of
     ``STORE_TIMEOUT_S`` over the stores the kind can use, plus ``CANCEL_MARGIN_S`` (api_key 35, login 35, secret 25,
-    otp_code 5 seconds), so a save in progress can finish and be reported."""
-    return float(sum(STORE_TIMEOUT_S[s] for s in KIND_STORES[kind]) + CANCEL_MARGIN_S)
+    otp_code 5, keychain_password and keychain_unlock 25 seconds: ``config.kind_store_timeout_s``), so a save in
+    progress can finish and be reported."""
+    return float(kind_store_timeout_s(kind) + CANCEL_MARGIN_S)
 
 
 def new_token() -> str:
@@ -129,7 +142,8 @@ def sweep_stale(hermes_root, serve: Optional[ServeManager] = None) -> int:
     for path, data in _iter_active(hermes_root):
         if data is not None:
             alive = _pid_alive(data.get("pid"))
-            too_old = now - float(data.get("created_at") or 0) > STALE_AFTER_S
+            # The record's own limit: it may come from another profile or other settings than the sweeper's.
+            too_old = now - _created_at(data) > record_stale_after(data.get("stale_after_s"))
             if alive and not too_old:
                 continue
             token = data.get("token")
@@ -146,14 +160,49 @@ def sweep_stale(hermes_root, serve: Optional[ServeManager] = None) -> int:
     return removed
 
 
+def _created_at(data: dict) -> float:
+    try:
+        return float(data.get("created_at") or 0)
+    except (TypeError, ValueError):
+        return 0.0
+
+
 def count_active(hermes_root) -> int:
     return sum(1 for _p, d in _iter_active(hermes_root) if d is not None and _pid_alive(d.get("pid")))
 
 
+def active_funnel_modes(hermes_root) -> set:
+    """``True``/``False`` for each live request's mode (a record without ``funnel`` is a Serve request)."""
+    return {d.get("funnel") is True for _p, d in _iter_active(hermes_root)
+            if d is not None and _pid_alive(d.get("pid"))}
+
+
+def active_tokens(hermes_root) -> set:
+    """The path tokens of live secure-input requests (every profile)."""
+    return {d["token"] for _p, d in _iter_active(hermes_root)
+            if d is not None and isinstance(d.get("token"), str) and _pid_alive(d.get("pid"))}
+
+
+def foreign_paths(cfg: dict, host: str, tokens: set) -> set:
+    """Handler paths on ``<host>:443`` that are not ``/<token>`` of a live secure-input request."""
+    ours = {f"/{t}" for t in tokens} | {f"/{t}/" for t in tokens}
+    return {p for p in ServeManager.web_paths(cfg, host, FUNNEL_PORT) if p not in ours}
+
+
 class RequestHandle:
     def __init__(self, spec: RequestSpec, proc: subprocess.Popen, token: str, request_id: str, public_host: str,
-                 active_file: Path, serve: ServeManager):
+                 active_file: Path, serve: ServeManager, open_s: float = server_ttl("open", None),
+                 submit_s: float = server_ttl("submit", None), funnel: bool = False):
         self.spec = spec
+        # The limits the server uses and the Serve mode: every sentence about this request is made from these,
+        # never from the settings again (they may change while the request runs).
+        self.open_s = int(open_s) if float(open_s).is_integer() else open_s
+        self.submit_s = int(submit_s) if float(submit_s).is_integer() else submit_s
+        self.funnel = funnel
+        # True when this was the last live Funnel request and port 443 still had Funnel on after its path went
+        # (someone added a Serve path to 443 meanwhile): that path is on the internet.
+        self.funnel_left_on = False
+        self._host = public_host
         self._proc = proc
         self._token = token
         self.request_id = request_id
@@ -247,6 +296,8 @@ class RequestHandle:
                     "returncode": self.returncode})
                 self._audit.write("failed", detail={"reason": "child_exited", "returncode": self.returncode})
             self._audit.write("cleanup", detail={"by": "launcher", "serve_removed": removed})
+            if self.funnel:
+                self._check_funnel_left_on()
             log.info("secure-input request %s ended: %s", self.request_id, self._outcome.status)
             self._ready.set()
             self._finished.set()
@@ -256,6 +307,19 @@ class RequestHandle:
                         s.close()
                 except OSError:
                     pass
+
+    def _check_funnel_left_on(self) -> None:
+        """After the last live Funnel request: read ``serve status --json`` once; port 443 still on Funnel means a
+        Serve path was added there meanwhile. Logged and kept in :attr:`funnel_left_on`; never switched off here
+        (that path is not this plugin's). A failed read is skipped."""
+        try:
+            if True in active_funnel_modes(self.spec.hermes_root):
+                return
+            if ServeManager.funnel_on(self._serve.serve_config(), self._host, FUNNEL_PORT):
+                self.funnel_left_on = True
+                log.warning(FUNNEL_LEFT_ON_LOG)
+        except Exception:  # health: allow BLE001 - only the report is skipped
+            return
 
     # -- public API ------------------------------------------------------------------------
     @property
@@ -304,21 +368,22 @@ class RequestHandle:
 
 
 def start_request(spec: RequestSpec, *, static_dir=None, serve: Optional[ServeManager] = None,
-                  python: str = sys.executable, _test_ttls: Optional[dict] = None,
-                  allowed_logins: Optional[Sequence[str]] = None,
-                  allow_no_identity_header: bool = False) -> RequestHandle:
-    """``allowed_logins``: Tailscale accounts that may use the link (``Tailscale-User-Login``). ``None`` means
-    only this Mac's Tailscale owner (``serve.owner_login()``; failure is :class:`StartError`). The plugin
-    always passes the list it computed. ``allow_no_identity_header`` is for tests that talk to 127.0.0.1."""
+                  python: str = sys.executable, timeouts: Optional[Timeouts] = None, funnel: bool = False,
+                  keychain_lock_after_s: int = 300, _test_ttls: Optional[dict] = None) -> RequestHandle:
+    """``timeouts``: the request's limits (default 60 and 300 s). ``funnel``: add the path with Tailscale Funnel
+    (the link opens on the internet). ``keychain_lock_after_s``: the setting ``keychain_lock_after_seconds``, read for
+    this request (docs/protocol.md 1.4). ``_test_ttls`` (tests only) overrides the keys it has."""
     if not isinstance(spec, RequestSpec):
         raise TypeError("spec must be a RequestSpec")
-    if allowed_logins is not None and (isinstance(allowed_logins, str)
-                                       or not all(isinstance(x, str) for x in allowed_logins)):
-        raise TypeError("allowed_logins must be a list of strings")
     static = Path(static_dir) if static_dir is not None else DEFAULT_STATIC_DIR
     if not (static / "index.html").is_file():
         raise StartError("static_dir has no index.html (build the UI first)")
     serve = serve or ServeManager()
+    timeouts = timeouts or Timeouts()
+    funnel = funnel is True
+    ttls = {"open": timeouts.open_s, "submit": timeouts.submit_s}
+    if _test_ttls:
+        ttls.update({k: v for k, v in _test_ttls.items() if k in ttls})
     root = spec.hermes_root
     requester_home = resolve_profile_home(spec.requester["profile"], root)
     resolve_profile_home(spec.target_profile, root)
@@ -326,10 +391,21 @@ def start_request(spec: RequestSpec, *, static_dir=None, serve: Optional[ServeMa
     sweep_stale(root, serve=serve)
     if count_active(root) >= MAX_ACTIVE_REQUESTS:
         raise TooManyActive(f"at most {MAX_ACTIVE_REQUESTS} secure-input requests may be open at once")
+    # Funnel is on or off for the whole port 443 (docs/protocol.md 7): one mode at a time.
+    if active_funnel_modes(root) - {funnel}:
+        raise StartError("a secure-input request in the other Serve mode is open", code=FUNNEL_MODE_CONFLICT)
 
     try:
         host = serve.dns_name()
-        logins = [serve.owner_login()] if allowed_logins is None else list(allowed_logins)
+        if funnel:
+            serve.check_funnel()
+            # Funnel opens the whole port 443: a Serve path there that no live request of this plugin made would go
+            # on the internet with it (and keep the port public after the last request). Nothing is changed.
+            if foreign_paths(serve.serve_config(), host, active_tokens(root)):
+                raise StartError("port 443 has a Tailscale Serve path this plugin did not make",
+                                 code=FUNNEL_PORT_IN_USE)
+    except FunnelNotAllowed as exc:
+        raise StartError(str(exc), code=FUNNEL_NOT_ALLOWED) from None
     except ServeError as exc:
         raise StartError(str(exc)) from None
 
@@ -349,7 +425,8 @@ def start_request(spec: RequestSpec, *, static_dir=None, serve: Optional[ServeMa
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd=str(PLUGIN_ROOT))
     try:
         _write_private_json(active_file, {"request_id": request_id, "token": token, "pid": proc.pid, "port": None,
-                                          "created_at": time.time()})
+                                          "created_at": time.time(), "stale_after_s": stale_after_s(timeouts),
+                                          "funnel": funnel})
     except OSError as exc:
         proc.kill()
         proc.wait()
@@ -359,11 +436,11 @@ def start_request(spec: RequestSpec, *, static_dir=None, serve: Optional[ServeMa
         raise StartError(f"could not write active record ({type(exc).__name__})") from None
     cfg = {"spec": spec.to_dict(), "token": token, "request_id": request_id, "static_dir": str(static.resolve()),
            "public_host": host, "tailscale_bin": serve.bin, "parent_pid": os.getpid(),
-           "active_file": str(active_file), "python": python,
-           "allowed_logins": logins, "allow_no_identity_header": allow_no_identity_header is True}
-    if _test_ttls:
-        cfg["ttls"] = dict(_test_ttls)
-    handle = RequestHandle(spec, proc, token, request_id, host, active_file, serve)
+           "active_file": str(active_file), "python": python, "ttls": ttls, "funnel": funnel,
+           "keychain_lock_after_s": keychain_lock_after_s}
+    handle = RequestHandle(spec, proc, token, request_id, host, active_file, serve,
+                           open_s=server_ttl("open", ttls["open"]), submit_s=server_ttl("submit", ttls["submit"]),
+                           funnel=funnel)
     try:
         assert proc.stdin is not None
         proc.stdin.write((json.dumps(cfg) + "\n").encode("utf-8"))
@@ -374,5 +451,6 @@ def start_request(spec: RequestSpec, *, static_dir=None, serve: Optional[ServeMa
     if not handle._ready.wait(READY_TIMEOUT_S) or handle.port is None:
         outcome = handle.cancel(grace=1.0)
         reason = outcome.meta.get("reason") or outcome.status
-        raise StartError(f"secure-input server did not start ({reason})")
+        raise StartError(f"secure-input server did not start ({reason})",
+                         code=FUNNEL_NOT_ALLOWED if reason == FUNNEL_NOT_ALLOWED else None)
     return handle

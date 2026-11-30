@@ -17,12 +17,14 @@ ALLOW = [{"id": "example-vault-password", "service": "example-unlock-item", "acc
 def test_config_constants_are_appendix_a1():
     assert config.PROTOCOL_VERSION == 2
     assert config.HKDF_INFO == b"hermes-secure-input/v1/submit"
-    assert config.KINDS == ("api_key", "login", "otp_code", "secret")
+    assert config.KINDS == ("api_key", "login", "otp_code", "secret", "keychain_password", "keychain_unlock")
     assert config.STORE_NAMES == ("env", "hermes_vault", "keychain")
     assert config.KIND_STORES == {"api_key": ("env", "keychain"), "login": ("hermes_vault",),
-                                  "secret": ("keychain",), "otp_code": ()}
+                                  "secret": ("keychain",), "otp_code": (), "keychain_password": (),
+                                  "keychain_unlock": ()}
     assert config.KIND_DEFAULT_STORES == {"api_key": ("env",), "login": ("hermes_vault",),
-                                          "secret": ("keychain",), "otp_code": ()}
+                                          "secret": ("keychain",), "otp_code": (), "keychain_password": (),
+                                          "keychain_unlock": ()}
     assert config.STORE_TIMEOUT_S == {"env": 10.0, "hermes_vault": 30.0, "keychain": 20.0}
     assert config.PREFLIGHT_AT_CREATE_TIMEOUT_S == 10.0
     assert config.WAIT_MARGIN_S == 10.0
@@ -336,7 +338,8 @@ def test_create_time_preflight_reports_every_store_and_writes_nothing(hermes_roo
     assert out["stores"] == {}
     assert (hermes_root / ".env").read_text() == "EXA_API_KEY=old\n"
     assert [c["fn"] for c in calls()] == ["preflight"]
-    assert calls()[0]["keys"] == ["account", "listed", "request_id", "service"]  # no value at create time
+    assert calls()[0]["keys"] == ["account", "exists_only", "home", "listed", "lock_after_seconds", "profile",
+                                  "request_id", "service"]  # no value at create time
 
 
 def test_save_writes_in_store_order_and_reports_each_store(hermes_root, kc, canary):
@@ -437,14 +440,41 @@ def run_in_process(request, monkeypatch, cfg=None):
     return code, [json.loads(x) for x in out.getvalue().splitlines()], mod
 
 
-def test_keychain_module_gets_exactly_five_keys_on_save(hermes_root, monkeypatch, canary):
+def test_keychain_module_gets_exactly_ten_keys_on_save(hermes_root, monkeypatch, canary):
+    """overwrite: docs/protocol.md 6. profile, home, lock_after_seconds: the profile's keychain file (8.4).
+    exists_only: another profile's check (8.5)."""
     monkeypatch.setenv("HERMES_HOME", str(hermes_root))
     request = req(kind="secret", stores=("keychain",), value=canary, env_var="IGNORED", label="x",
                   identifier="me@example.com")
     code, lines, mod = run_in_process(request, monkeypatch)
     assert code == 0
-    assert mod.calls == [("preflight", ["account", "listed", "request_id", "service", "value"]),
-                         ("save", ["account", "listed", "request_id", "service", "value"])]
+    base = ["account", "exists_only", "home", "listed", "lock_after_seconds", "profile", "request_id", "service"]
+    keys = sorted(base + ["overwrite", "value"])
+    assert mod.calls == [("preflight", keys), ("save", keys)]
+
+
+@pytest.mark.parametrize("given,expected", [(True, True), (False, False), (None, False), ("yes", False), (1, False)])
+def test_keychain_exists_only_reaches_the_module_only_when_true(given, expected):
+    request = req("preflight", kind="secret", stores=("keychain",))
+    if given is not None:
+        request["keychain_exists_only"] = given
+    assert storage.store_request("keychain", request)["exists_only"] is expected
+
+
+def test_keychain_module_gets_profile_lock_setting_and_its_own_home(hermes_root, monkeypatch, canary, tmp_path):
+    """``home`` is the storage process' own ``HERMES_HOME``; a request field of that name changes nothing."""
+    monkeypatch.setenv("HERMES_HOME", str(hermes_root))
+    seen = []
+    mod = fake_keychain.make_module({})
+    mod.preflight = lambda r, **kw: seen.append(dict(r)) or {"available": True, "reason": None, "exists": False}
+    monkeypatch.setitem(sys.modules, "secure_input.stores.keychain", mod)
+    request = req("preflight", kind="secret", stores=("keychain",))
+    request.update(profile="work", keychain_lock_after_seconds=60, home=str(tmp_path))
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(request)))
+    monkeypatch.setattr(sys, "stdout", io.StringIO())
+    assert storage.main() == 0
+    assert seen[0]["profile"] == "work" and seen[0]["lock_after_seconds"] == 60
+    assert seen[0]["home"] == str(hermes_root)
 
 
 def test_null_keychain_name_reaches_the_module_as_none(hermes_root, monkeypatch, canary):
@@ -462,7 +492,8 @@ def test_null_keychain_name_reaches_the_module_as_none(hermes_root, monkeypatch,
     out = io.StringIO()
     monkeypatch.setattr(sys, "stdout", out)
     assert storage.main() == 0
-    assert seen == {"service": None, "account": None, "listed": False, "request_id": RID}
+    assert seen == {"service": None, "account": None, "listed": False, "request_id": RID, "profile": None,
+                    "home": str(hermes_root), "lock_after_seconds": None, "exists_only": False}
     lines = [json.loads(x) for x in out.getvalue().splitlines()]
     assert lines[1] == {"event": "preflight", "store": "keychain", "available": False,
                         "reason": "keychain_name_invalid", "exists": None}
@@ -511,7 +542,8 @@ def test_early_exit_without_rows_is_no_result(hermes_root, kc, canary):
     assert rows["env"]["saved"] is True
     assert rows["keychain"] == {"store": "keychain", "saved": None, "replaced": None, "error": "no_result",
                                 "service": None, "account": None, "listed": None, "new_item": None,
-                                "tmp_left": None, "main_touched": None, "main_created": None}
+                                "tmp_left": None, "main_touched": None, "main_created": None,
+                                "keychain_file": None, "keychain_created": None}
 
 
 def test_timeout_before_any_line_marks_every_chosen_store(hermes_root, kc, canary):

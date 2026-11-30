@@ -205,7 +205,8 @@ def test_server_masked_value_is_422_with_message_and_env_unchanged(hermes_root, 
     p = hermes_root / ".env"
     p.write_text(f"EXA_API_KEY={canary}-old\nKEEP_ME=original\nEXA_API_KEY={canary}-dup\n")
     before = p.read_bytes()
-    h = Harness(RequestSpec.from_dict(spec_dict()), static_dir)
+    h = Harness(RequestSpec.from_dict(spec_dict(overwrite=True)), static_dir)  # the variable is already there
+    h.ctx.run_create_preflight()  # the page is told it is there, so the next submit may overwrite it
     h.client.open()
     r = h.client.submit({"kind": "api_key", "target_profile": "default", "value": "sk-abc...wxyz"})
     assert r.status_code == 422
@@ -438,9 +439,6 @@ def _plugin(root: Path):
 
     class Serve:
         bin = "/nonexistent/tailscale"
-
-        def owner_login(self):
-            return "owner@example.test"
 
     svc = SecureInput(Ctx(), start=start, hermes_root=lambda: str(root), start_kwargs={"serve": Serve()},
                       settings=lambda k, d: d)

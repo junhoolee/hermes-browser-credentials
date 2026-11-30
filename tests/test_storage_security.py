@@ -18,7 +18,6 @@ import pytest
 
 from conftest import HERMES_AGENT_DIR, REPO_ROOT
 from helpers.browser_client import BrowserClient
-from helpers.fake_tailscale import FAKE_OWNER_LOGIN
 from secure_input.server import PayloadError, ServerContext
 from secure_input.spec import RequestSpec
 from secure_input.stores.base import StoreError as StorageError
@@ -69,7 +68,7 @@ def test_write_env_refused_name_creates_no_file(home, canary):
 
 
 def test_write_env_accepts_ordinary_name(home, canary):
-    assert write_env(home, "EXA_API_KEY", canary) == {"type": "env", "env_var": "EXA_API_KEY"}
+    assert write_env(home, "EXA_API_KEY", canary) == {"type": "env", "env_var": "EXA_API_KEY", "replaced": False}
     assert core_read(home)["EXA_API_KEY"] == canary
 
 
@@ -258,7 +257,7 @@ def test_u2028_submit_through_real_server_is_refused_and_env_unchanged(hermes_ro
     h = start_request(RequestSpec.from_dict(spec_dict()), static_dir=static_dir,
                       serve=ServeManager(bin=str(fake_tailscale.bin)))
     try:
-        c = BrowserClient(h.local_url, identity=FAKE_OWNER_LOGIN)
+        c = BrowserClient(h.local_url)
         assert c.open().status_code == 200
         r = c.submit({"kind": "api_key", "target_profile": "default", "value": canary + "\u2028INJECTED_VAR=x"})
         assert r.status_code != 200

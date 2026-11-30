@@ -94,7 +94,8 @@ def test_login_and_otp_cards_name_site():
     ("delivered", {"target_profile": "default"}, "전달 완료"),
     ("expired", {"reason": "open_window_passed"}, "만료: 60초 안에 열리지 않았습니다"),
     ("expired", {"reason": "submit_window_passed"}, "만료: 연 뒤 5분 안에 제출되지 않았습니다"),
-    ("cancelled", {"reason": "user_cancelled"}, "취소"),
+    ("cancelled", {"reason": "user_cancelled"}, "거절: 사용자가 입력 페이지에서 요청을 거절했습니다"),
+    ("cancelled", {"reason": "parent_gone"}, "취소"),
     ("failed", {"reason": "too_many_attempts"}, "실패"),
 ])
 def test_result_text(status, meta, expect):

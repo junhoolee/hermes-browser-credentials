@@ -45,8 +45,7 @@ def _start_server(spec_dict, static_dir, fake_tailscale, tmp_path, monkeypatch, 
     cfg = {"spec": RequestSpec.from_dict(spec_dict()).to_dict(), "token": token, "request_id": os.urandom(16).hex(),
            "static_dir": str(static_dir), "public_host": "orphan.example-tailnet.ts.net",
            "tailscale_bin": str(fake_tailscale.bin), "parent_pid": os.getpid(), "active_file": None,
-           "python": str(python), "allowed_logins": ["owner@example.test"], "allow_no_identity_header": True,
-           "ttls": ttls}
+           "python": str(python), "ttls": ttls}
     proc.stdin.write((json.dumps(cfg) + "\n").encode())
     proc.stdin.flush()
     proc.stdout.close()  # the parent's end of the pipe is gone before "ready"
@@ -289,7 +288,7 @@ def test_r3_3_slack_text_ends_with_the_temp_item_sentence(case):
 def test_r3_3_slack_text_saved_with_tmp_left():
     status, meta = TMP_CASES["saved"]
     assert result_text(card(), status, meta) == (
-        f"저장 완료: EXA_API_KEY, 프로필 default; Mac 키체인 {KC} {TMP_SLACK}")
+        f"저장 완료: EXA_API_KEY, 프로필 default; Mac 키체인 {KC} (기존 값 덮어씀) {TMP_SLACK}")
 
 
 @pytest.mark.parametrize("error", ["store_timeout", "no_result"])

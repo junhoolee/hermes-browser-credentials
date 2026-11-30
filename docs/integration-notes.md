@@ -5,7 +5,9 @@
 ## 1. 도구 대기 방식: 동기 대기(도구 1건이 끝까지 기다림)
 
 `secure_input_request`는 링크를 보낸 뒤 결과가 날 때까지 같은 도구 호출 안에서 기다린다. 최대 대기는
-60초(열기) + 300초(제출) + 10초(여유) = 370초다(`secure_input/plugin.py` `WAIT_BUDGET_S`).
+여는 시한 + 제출 시한 + 10초(여유) + 그 요청 종류가 쓸 수 있는 저장 위치의 저장 시한 합이다(`secure_input/plugin.py`
+`parent_wait_s`). 0.3.0의 기본 시한에서 API 키와 사이트 로그인은 60 + 300 + 10 + 30 = 400초다. 두 시한은 설정
+`open_timeout_seconds`, `submit_timeout_seconds`로 바꿀 수 있다(README "시간 제한 바꾸기").
 두 번째 도구(`secure_input_status`)를 쓰는 대체 방식은 필요하지 않아 만들지 않았다.
 
 근거:
@@ -13,11 +15,11 @@
 - 도구 호출 마감의 기본값은 420초다. `agent/tool_executor.py:136` `_DEFAULT_CONCURRENT_TOOL_TIMEOUT_S = 420.0`.
   순차 호출도 같은 값을 쓴다(`agent/tool_executor.py:854-861` `_resolve_sequential_tool_timeout`, 설정
   `timeouts.tools.sequential_call`이 없으면 `timeouts.tools.concurrent_batch`, 그것도 없으면 420초).
-  370초는 420초보다 짧다.
+  기본 시한의 400초는 420초보다 짧다. 시한을 늘려 대기가 마감보다 길어지면 플러그인은 Hermes 로그에 경고를 한 줄 남긴다.
 - 대기는 `tools/approval_human_wait.py`의 `human_wait_window(session_key)` 안에서 한다. 이 창에 든 시간은
   도구 마감에서 빠진다(`agent/tool_executor.py:891` `remaining = deadline + authorization_gate.excluded_seconds() - ...`,
   `:544` `excluded_seconds`). 한 창이 빼 주는 시간의 상한은 `approvals.timeout`(기본 300초) + 60초다
-  (`tools/approval_human_wait.py` `human_wait_ceiling`). 그래서 사용자가 `timeouts.tools.*`를 370초보다 짧게
+  (`tools/approval_human_wait.py` `human_wait_ceiling`). 그래서 사용자가 `timeouts.tools.*`를 대기보다 짧게
   줄여도 사람 대기 시간만큼 마감이 늘어난다.
 - 게이트웨이의 무응답 감시(`agent.inactivity_timeout`, 실제 설정 120초, `~/.hermes/config.yaml:72`)는
   `activity_heartbeat("waiting for the user on a secure-input page")`를 약 1초마다 불러 막는다(본체 쪽에서 10초 간격으로

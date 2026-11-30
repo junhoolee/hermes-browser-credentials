@@ -1,7 +1,8 @@
 import { useId, useState } from 'react'
-import { AlertCircle, Eye, EyeOff, LoaderCircle, LockKeyhole } from 'lucide-react'
+import { AlertCircle, AlertTriangle, CircleHelp, Eye, EyeOff, LoaderCircle, LockKeyhole } from 'lucide-react'
 import type { UseFormRegisterReturn } from 'react-hook-form'
 
+import { Ident } from '@/components/Ident'
 import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert'
 import { Button } from '@/components/ui/button'
 import { Field, FieldDescription, FieldError, FieldLabel } from '@/components/ui/field'
@@ -41,6 +42,54 @@ export function Literal({ text }: { text: string }) {
   )
 }
 
+/**
+ * An explanation that opens from a small button next to a field label. It answers a tap, a click and the keyboard
+ * (Enter or Space on the button, Escape to close); it never depends on hovering. `id` is the panel's id.
+ */
+export function useInfoToggle({ label, lines, id }: { label: string; lines: string[]; id: string }) {
+  const [open, setOpen] = useState(false)
+  return {
+    button: (
+      <button
+        type="button"
+        aria-expanded={open}
+        aria-controls={id}
+        aria-label={label}
+        onClick={() => setOpen((v) => !v)}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape' && open) {
+            e.preventDefault()
+            setOpen(false)
+          }
+        }}
+        className={cn(
+          // 44px hit area around a 20px mark, pulled back so the label line keeps its height.
+          '-my-3 inline-flex size-11 shrink-0 items-center justify-center rounded-full text-route',
+          'hover:bg-route-soft focus-visible:outline-3 focus-visible:-outline-offset-3 focus-visible:outline-ring',
+          open && 'bg-route-soft',
+        )}
+        data-testid="info-toggle"
+      >
+        <CircleHelp aria-hidden="true" className="size-5" />
+      </button>
+    ),
+    panel: (
+      <div
+        id={id}
+        hidden={!open}
+        className="flex flex-col gap-1 rounded-md border border-route bg-route-soft px-3 py-2.5 text-sm text-ink"
+        data-testid="info-panel"
+      >
+        {lines.map((l) => (
+          <p key={l}>
+            <Literal text={l} />
+          </p>
+        ))}
+      </div>
+    ),
+  }
+}
+
 /** Text input with a visible label, help text, inline error and an optional show/hide toggle. */
 export function TextField({
   label,
@@ -49,6 +98,8 @@ export function TextField({
   reg,
   secret,
   inputProps,
+  labelEnd,
+  aboveInput,
   children,
 }: {
   label: string
@@ -57,6 +108,10 @@ export function TextField({
   reg: UseFormRegisterReturn
   secret?: boolean
   inputProps?: React.ComponentProps<'input'>
+  /** Drawn at the end of the label line (an info button). */
+  labelEnd?: React.ReactNode
+  /** Drawn between the label and the input (the panel the info button opens). */
+  aboveInput?: React.ReactNode
   children?: React.ReactNode
 }) {
   const id = useId()
@@ -67,9 +122,19 @@ export function TextField({
 
   return (
     <Field data-invalid={!!error}>
-      <FieldLabel htmlFor={id} className="text-base font-semibold text-ink">
-        {label}
-      </FieldLabel>
+      {labelEnd ? (
+        <div className="flex items-center gap-1">
+          <FieldLabel htmlFor={id} className="text-base font-semibold text-ink">
+            {label}
+          </FieldLabel>
+          {labelEnd}
+        </div>
+      ) : (
+        <FieldLabel htmlFor={id} className="text-base font-semibold text-ink">
+          {label}
+        </FieldLabel>
+      )}
+      {aboveInput}
       <div className="flex gap-2">
         <Input
           id={id}
@@ -154,7 +219,7 @@ export function ProfileField({
         <p className="text-base font-semibold text-ink">{FORM.profileLabel}</p>
         <p className="text-base text-ink">
           <span translate="no" className="ident">
-            {fixedValue}
+            <Ident text={fixedValue} />
           </span>
           <span className="text-sm text-ink-muted"> (이 요청에서는 바꿀 수 없습니다)</span>
         </p>
@@ -200,13 +265,18 @@ export function ProfileField({
   )
 }
 
-/** Submit, cancel (with a confirm step), retryable error and the what-happens-next notes. */
+/** A sentence right above the send button: an overwrite warning, or why the page cannot send. */
+export type SendNote = { testId: string; text: string; block?: boolean }
+
+/** Submit, reject (with a confirm step), retryable error and the what-happens-next notes. */
 export function FormActions({
   sending,
   formError,
   onCancel,
   saving = false,
   storeAlert = null,
+  notes = [],
+  blocked = false,
 }: {
   sending: boolean
   formError: string | null
@@ -215,8 +285,13 @@ export function FormActions({
   saving?: boolean
   /** A retryable store failure (A.8 store_unavailable or storage_failed), shown store by store. */
   storeAlert?: StoreAlert | null
+  /** Overwrite warnings and send blocks, right above the button so a phone shows them with it. */
+  notes?: SendNote[]
+  /** True when the page cannot send as it is (a value it may not overwrite, a keychain that changed). */
+  blocked?: boolean
 }) {
   const [confirming, setConfirming] = useState(false)
+  const notesId = useId()
   return (
     <div className="flex flex-col gap-4">
       {saving && (
@@ -226,10 +301,7 @@ export function FormActions({
           data-testid="saving"
         >
           <LoaderCircle aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-route motion-safe:animate-spin" />
-          <p className="flex flex-col gap-0.5">
-            <span className="text-base font-semibold text-ink">{A12.saving}</span>
-            <span className="text-sm text-ink">{FORM.savingNext}</span>
-          </p>
+          <p className="text-base font-semibold text-ink">{A12.saving}</p>
         </div>
       )}
       {storeAlert && !saving && (
@@ -258,9 +330,30 @@ export function FormActions({
           </AlertDescription>
         </Alert>
       )}
+      {/* Always rendered so a screen reader announces a warning that appears while typing (a login id). */}
+      <div id={notesId} aria-live="polite" className="flex flex-col gap-2 empty:hidden" data-testid="send-notes">
+        {!saving &&
+          notes.map((n) => (
+            <p
+              key={n.testId}
+              className="flex items-start gap-2 rounded-md border border-seal bg-seal-soft px-3 py-2 text-sm font-medium text-ink"
+              data-testid={n.testId}
+            >
+              {n.block ? (
+                <AlertCircle aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-seal" />
+              ) : (
+                <AlertTriangle aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-seal" />
+              )}
+              <span>
+                <Literal text={n.text} />
+              </span>
+            </p>
+          ))}
+      </div>
       <Button
         type="submit"
-        disabled={sending}
+        disabled={sending || blocked}
+        aria-describedby={notes.length && !saving ? notesId : undefined}
         className="h-12 w-full gap-2 rounded-md text-base font-semibold hover:bg-route-strong"
         data-testid="submit"
       >

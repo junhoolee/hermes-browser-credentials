@@ -1,18 +1,24 @@
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useId } from 'react'
 import { zodResolver } from '@hookform/resolvers/zod'
-import { AlertTriangle, ChevronDown } from 'lucide-react'
 import { useForm } from 'react-hook-form'
 
-import { FormActions, ProfileField, SECRET_ATTRS, TextField } from '@/components/form-parts'
+import { FormActions, ProfileField, SECRET_ATTRS, TextField, useInfoToggle, type SendNote } from '@/components/form-parts'
 import { FieldLegend, FieldSet } from '@/components/ui/field'
-import { FORM, type StoreAlert } from '@/lib/copy'
+import { FORM, KEYCHAIN_FILE, LOGIN_EXISTS, REASON_TEXT, type StoreAlert } from '@/lib/copy'
+import { loginIdState } from '@/lib/overwrite'
 import {
   apiKeySchema,
+  keychainPasswordSchema,
+  keychainUnlockSchema,
   loginSchema,
   otpSchema,
   secretSchema,
   type ApiKeyInput,
   type ApiKeyOutput,
+  type KeychainPasswordInput,
+  type KeychainPasswordOutput,
+  type KeychainUnlockInput,
+  type KeychainUnlockOutput,
   type LoginInput,
   type LoginOutput,
   type OtpInput,
@@ -40,6 +46,12 @@ export type FormProps = {
   /** True while a saved kind is being stored (plan 5.7). */
   saving: boolean
   storeAlert: StoreAlert | null
+  /** Sentences for right above the send button that the page as a whole decides (overwrite warnings). */
+  notes: SendNote[]
+  /** True when the page cannot send as it is. */
+  blocked: boolean
+  /** Goes up by one on every 422 wrong_password, so the keychain forms clear the password field and say why. */
+  wrongPassword: number
 }
 
 function defaultProfile(open: OpenResponse) {
@@ -57,9 +69,17 @@ function FormFrame({ children, onSubmit }: { children: React.ReactNode; onSubmit
   )
 }
 
-function Actions(p: FormProps) {
+function Actions(p: FormProps & { extraNotes?: SendNote[]; extraBlock?: boolean }) {
   return (
-    <FormActions sending={p.sending} formError={p.formError} onCancel={p.onCancel} saving={p.saving} storeAlert={p.storeAlert} />
+    <FormActions
+      sending={p.sending}
+      formError={p.formError}
+      onCancel={p.onCancel}
+      saving={p.saving}
+      storeAlert={p.storeAlert}
+      notes={[...p.notes, ...(p.extraNotes ?? [])]}
+      blocked={p.blocked || !!p.extraBlock}
+    />
   )
 }
 
@@ -156,20 +176,25 @@ export function LoginForm(p: FormProps) {
   const form = useForm<LoginInput, unknown, LoginOutput>({ resolver: zodResolver(loginSchema), defaultValues: blank })
   const profile = form.watch('target_profile')
   const idType = form.watch('identifier_type')
+  const identifier = form.watch('identifier')
   useEffect(() => p.onProfileChange(profile), [profile]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const errors = form.formState.errors
-  const [otpOpen, setOtpOpen] = useState(false)
-  const otpRegionId = useId()
-  const otpLossId = useId()
   const idTypeHelpId = useId()
-  // An error inside the folded section must be visible so focus can land on it.
-  useEffect(() => {
-    if (errors.otp_secret) setOtpOpen(true)
-  }, [errors.otp_secret])
+  const otpInfo = useInfoToggle({ label: FORM.otpSecretInfoButton, lines: FORM.otpSecretInfo, id: `${useId()}-otp-info` })
+
+  // An id already saved for this site (protocol 3.1 existing_identifiers): overwrite it when the request allows, else refuse.
+  const idState = loginIdState(p.open, identifier ?? '', profile)
+  const idNotes: SendNote[] =
+    idState === 'overwrite'
+      ? [{ testId: 'login-overwrite', text: LOGIN_EXISTS.overwrite }]
+      : idState === 'blocked'
+        ? [{ testId: 'login-blocked', text: LOGIN_EXISTS.blocked(p.open.requester), block: true }]
+        : []
 
   const submit = form.handleSubmit(async (v) => {
     if (!p.stores.length) return p.onNoStores()
+    if (loginIdState(p.open, v.identifier, v.target_profile) === 'blocked') return
     const ok = await p.onSend({
       kind: 'login',
       target_profile: v.target_profile,
@@ -234,49 +259,18 @@ export function LoginForm(p: FormProps) {
         inputProps={{ ...SECRET_ATTRS, 'aria-required': true, readOnly: p.saving }}
       />
 
-      <div className="flex flex-col gap-3">
-        <button
-          type="button"
-          aria-expanded={otpOpen}
-          aria-controls={otpRegionId}
-          aria-describedby={otpLossId}
-          onClick={() => setOtpOpen((v) => !v)}
-          className="flex min-h-11 items-center gap-2 self-start rounded-md text-left text-base font-semibold text-route underline-offset-4 hover:underline focus-visible:outline-3 focus-visible:outline-ring"
-        >
-          <ChevronDown aria-hidden="true" className={cn('size-5 shrink-0 transition-transform', otpOpen && 'rotate-180')} />
-          {FORM.otpSecretToggle}
-        </button>
-        {/* Outside the folded section on purpose: the older key goes even if this section is never opened. */}
-        <p id={otpLossId} className="flex items-start gap-1.5 text-sm text-ink" data-testid="otp-secret-loss">
-          <AlertTriangle aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-seal" />
-          <span>
-            {FORM.otpSecretLoss.map((l) => (
-              <span key={l} className="block">
-                {l}
-              </span>
-            ))}
-          </span>
-        </p>
-        <div id={otpRegionId} hidden={!otpOpen} className="flex flex-col gap-3 border-l-2 border-line pl-4">
-          <p className="text-sm text-ink">
-            {FORM.otpSecretUse.map((l) => (
-              <span key={l} className="block">
-                {l}
-              </span>
-            ))}
-          </p>
-          <TextField
-            label={FORM.otpSecretLabel}
-            help={FORM.otpSecretWhat}
-            error={errors.otp_secret?.message}
-            reg={form.register('otp_secret')}
-            secret
-            inputProps={{ ...SECRET_ATTRS, readOnly: p.saving }}
-          />
-        </div>
-      </div>
+      {/* Always shown (copy review 2026-11-28); the button next to the label says what goes in. */}
+      <TextField
+        label={FORM.otpSecretLabel}
+        labelEnd={otpInfo.button}
+        aboveInput={otpInfo.panel}
+        error={errors.otp_secret?.message}
+        reg={form.register('otp_secret')}
+        secret
+        inputProps={{ ...SECRET_ATTRS, readOnly: p.saving }}
+      />
 
-      <Actions {...p} />
+      <Actions {...p} extraNotes={idNotes} extraBlock={idState === 'blocked'} />
     </FormFrame>
   )
 }
@@ -313,6 +307,102 @@ export function OtpForm(p: FormProps) {
         }}
       />
       <FormActions sending={p.sending} formError={p.formError} onCancel={p.onCancel} />
+    </FormFrame>
+  )
+}
+
+/** After a 422 wrong_password: empty the password field and say why next to it (protocol 화면이 보여 줄 것). */
+function useWrongPassword(n: number, clear: () => void) {
+  useEffect(() => {
+    if (n > 0) clear()
+  }, [n]) // eslint-disable-line react-hooks/exhaustive-deps
+}
+
+const KEYCHAIN_ATTRS = { ...SECRET_ATTRS, 'aria-required': true, maxLength: 1024 } as const
+
+/** keychain_password (protocol 8.6): the new password twice, and the current one when the keychain needs it. */
+export function KeychainPasswordForm(p: FormProps) {
+  const needsCurrent = p.open.target.keychain_file?.needs_current === true
+  const blank: KeychainPasswordInput = { needs_current: needsCurrent, current: '', next: '', confirm: '' }
+  const form = useForm<KeychainPasswordInput, unknown, KeychainPasswordOutput>({
+    resolver: zodResolver(keychainPasswordSchema),
+    defaultValues: blank,
+  })
+  const errors = form.formState.errors
+  useWrongPassword(p.wrongPassword, () => {
+    form.setValue('current', '')
+    form.setError('current', { type: 'server', message: REASON_TEXT.wrong_password }, { shouldFocus: true })
+  })
+
+  const submit = form.handleSubmit(async (v) => {
+    const ok = await p.onSend({
+      kind: 'keychain_password',
+      target_profile: p.open.target.profile,
+      new_password: v.next,
+      ...(needsCurrent ? { current_password: v.current } : {}),
+    })
+    if (ok) form.reset(blank)
+  })
+
+  return (
+    <FormFrame onSubmit={submit}>
+      {needsCurrent && (
+        <TextField
+          label={KEYCHAIN_FILE.currentLabel}
+          error={errors.current?.message}
+          reg={form.register('current')}
+          secret
+          inputProps={{ ...KEYCHAIN_ATTRS, readOnly: p.saving }}
+        />
+      )}
+      <TextField
+        label={KEYCHAIN_FILE.newLabel}
+        help={KEYCHAIN_FILE.newHelp.map((l) => (
+          <span key={l} className="block">
+            {l}
+          </span>
+        ))}
+        error={errors.next?.message}
+        reg={form.register('next')}
+        secret
+        inputProps={{ ...KEYCHAIN_ATTRS, readOnly: p.saving }}
+      />
+      <TextField
+        label={KEYCHAIN_FILE.confirmLabel}
+        error={errors.confirm?.message}
+        reg={form.register('confirm')}
+        secret
+        inputProps={{ ...KEYCHAIN_ATTRS, readOnly: p.saving }}
+      />
+      <Actions {...p} />
+    </FormFrame>
+  )
+}
+
+/** keychain_unlock (protocol 8.6): the keychain password, once. */
+export function KeychainUnlockForm(p: FormProps) {
+  const blank: KeychainUnlockInput = { password: '' }
+  const form = useForm<KeychainUnlockInput, unknown, KeychainUnlockOutput>({ resolver: zodResolver(keychainUnlockSchema), defaultValues: blank })
+  useWrongPassword(p.wrongPassword, () => {
+    form.setValue('password', '')
+    form.setError('password', { type: 'server', message: REASON_TEXT.wrong_password }, { shouldFocus: true })
+  })
+
+  const submit = form.handleSubmit(async (v) => {
+    const ok = await p.onSend({ kind: 'keychain_unlock', target_profile: p.open.target.profile, password: v.password })
+    if (ok) form.reset(blank)
+  })
+
+  return (
+    <FormFrame onSubmit={submit}>
+      <TextField
+        label={KEYCHAIN_FILE.passwordLabel}
+        error={form.formState.errors.password?.message}
+        reg={form.register('password')}
+        secret
+        inputProps={{ ...KEYCHAIN_ATTRS, readOnly: p.saving }}
+      />
+      <Actions {...p} />
     </FormFrame>
   )
 }

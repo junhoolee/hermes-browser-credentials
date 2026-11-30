@@ -26,6 +26,8 @@ export function savedLine(s, store, profile) {
     account: t.keychain?.account ?? null,
     listed: t.keychain?.listed ?? false,
     new_item: t.keychain?.new_item ?? false,
+    // docs/protocol.md 3.1: a plugin-owned item always names the profile's keychain file
+    keychain_file: t.keychain?.listed ? null : `hermes-${profile}`,
     tmp_left: false,
     main_touched: true,
   }
@@ -47,6 +49,12 @@ export function storageFor(s, lines) {
 export function successFor(s, stores, profile, lines = {}) {
   if (s.kind === 'otp_code') {
     return { ok: true, result: { status: 'delivered', storage: { type: 'browser_page', origin: 'https://accounts.example.com' }, label: s.label } }
+  }
+  if (s.kind === 'keychain_password' || s.kind === 'keychain_unlock') {
+    // docs/protocol.md 3.2: no store lines; storage names the keychain file and what was done.
+    const action = s.kind === 'keychain_password' ? 'password_changed' : 'unlocked'
+    const storage = { type: 'keychain_file', keychain_file: s.target.keychain_file.name, action, profile: s.target.profile }
+    return { ok: true, result: { status: 'saved', partial: false, stores: [], storage, label: s.label } }
   }
   const out = ORDER.filter((n) => stores.includes(n)).map((n) => ({ ...savedLine(s, n, profile), ...(lines[n] ?? {}) }))
   const saved = out.filter((l) => l.saved === true).length

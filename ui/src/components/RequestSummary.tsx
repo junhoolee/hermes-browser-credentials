@@ -1,8 +1,9 @@
 import { useId } from 'react'
 
+import { Ident } from '@/components/Ident'
 import { StoreList, type StoreSelection } from '@/components/StoreList'
-import { destination, NOT_STORED, pageNotes, requesterText, ROUTE, STORES } from '@/lib/copy'
-import type { OpenResponse, StoreName } from '@/lib/types'
+import { destination, KEYCHAIN_FILE, NOT_STORED, requesterText, ROUTE, STORES } from '@/lib/copy'
+import { isKeychainFileKind, type OpenResponse, type StoreName } from '@/lib/types'
 
 export type StoreControls = {
   selection: StoreSelection
@@ -10,11 +11,13 @@ export type StoreControls = {
   disabled: boolean
   noneError: boolean
   failed: Partial<Record<StoreName, string>>
+  blocked: StoreName[]
 }
 
 /** What is being asked for, why, and the path the value takes (contract 5 a-e). */
 export function RequestSummary({ open, profile, stores }: { open: OpenResponse; profile: string; stores: StoreControls }) {
   const storesHeadingId = useId()
+  if (isKeychainFileKind(open.kind)) return <KeychainFileSummary open={open} kind={open.kind} />
 
   return (
     <div className="flex flex-col gap-7">
@@ -30,17 +33,40 @@ export function RequestSummary({ open, profile, stores }: { open: OpenResponse; 
         </figure>
       </div>
 
-      <section aria-labelledby="route-heading" className="flex flex-col gap-4">
-        <h2 id="route-heading" className="text-sm font-semibold text-ink">
-          {ROUTE.heading}
-        </h2>
+      {/* The three steps of the route say where the value goes; they need no heading of their own. */}
+      <div className="flex flex-col gap-4">
         <ol className="route flex flex-col" data-testid="route">
           <RouteStep n={1} title={ROUTE.encrypt.title} body={ROUTE.encrypt.body} />
           <RouteStep n={2} title={ROUTE.transfer.title} body={ROUTE.transfer.body} />
           {open.kind === 'otp_code' ? <OtpStop open={open} /> : <StoresStop open={open} profile={profile} stores={stores} headingId={storesHeadingId} />}
         </ol>
         <p className="text-sm text-ink-muted">{ROUTE.slackNote(open.kind)}</p>
-      </section>
+      </div>
+    </div>
+  )
+}
+
+/**
+ * keychain_password and keychain_unlock (protocol 8.6): the title, the keychain it acts on and why it was asked.
+ * There is no store to choose and no profile to pick, so the route and the store list are not shown.
+ */
+function KeychainFileSummary({ open, kind }: { open: OpenResponse; kind: 'keychain_password' | 'keychain_unlock' }) {
+  const file = open.target.keychain_file
+  return (
+    <div className="flex flex-col gap-4">
+      <h1 className="text-3xl font-bold tracking-tight text-balance text-ink">{KEYCHAIN_FILE.title[kind]}</h1>
+      <dl className="flex flex-col gap-0.5">
+        <dt className="text-sm text-ink-muted">{KEYCHAIN_FILE.nameTerm}</dt>
+        <dd translate="no" className="ident text-lg font-semibold text-route" data-testid="keychain-file-name">
+          {file?.name && <Ident text={file.name} />}
+        </dd>
+      </dl>
+      <blockquote className="border-l-[3px] border-route pl-4 text-xl font-medium text-ink">{open.purpose}</blockquote>
+      {kind === 'keychain_password' && file && !file.exists && (
+        <p className="text-sm text-ink" data-testid="keychain-file-missing">
+          {KEYCHAIN_FILE.missing}
+        </p>
+      )}
     </div>
   )
 }
@@ -51,13 +77,6 @@ function OtpStop({ open }: { open: OpenResponse }) {
   return (
     <RouteStep n={3} title={dest.title} last>
       <p className="mt-2 text-sm text-ink">{dest.use}</p>
-      {dest.notes.length > 0 && (
-        <ul className="mt-1 flex flex-col gap-0.5 text-sm text-ink" data-testid="destination-notes">
-          {dest.notes.map((n) => (
-            <li key={n}>{n}</li>
-          ))}
-        </ul>
-      )}
       <p className="mt-1 text-sm text-ink">{NOT_STORED}</p>
     </RouteStep>
   )
@@ -76,17 +95,9 @@ function StoresStop({
   headingId: string
 }) {
   const single = open.target.stores.every((r) => r.fixed)
-  const notes = pageNotes(open)
   return (
     <RouteStep n={3} title={STORES.heading} titleId={headingId} last branch>
       {!single && <p className="mt-0.5 text-sm text-ink-muted">{STORES.choose}</p>}
-      {notes.length > 0 && (
-        <ul className="mt-1 flex flex-col gap-0.5 text-sm text-ink" data-testid="destination-notes">
-          {notes.map((n) => (
-            <li key={n}>{n}</li>
-          ))}
-        </ul>
-      )}
       <StoreList
         open={open}
         profile={profile}
@@ -95,6 +106,7 @@ function StoresStop({
         disabled={stores.disabled}
         noneError={stores.noneError}
         failed={stores.failed}
+        blocked={stores.blocked}
         labelledBy={headingId}
       />
     </RouteStep>

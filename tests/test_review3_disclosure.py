@@ -13,7 +13,6 @@ import json
 import pytest
 
 from helpers.browser_client import BrowserClient
-from helpers.fake_tailscale import FAKE_OWNER_LOGIN
 from secure_input import notify as notify_mod
 from secure_input import plugin as plugin_mod
 from secure_input import config as config_mod
@@ -93,9 +92,9 @@ def test_listed_item_saved_note_names_service_and_allow_list_id(svc_factory):
 def test_listed_item_account_reaches_the_page_but_not_the_tool_result(svc_factory, canary):
     svc = svc_factory(items=[LISTED], keychain={"preflight": {"available": True, "reason": None, "exists": True},
                                                 "save": {"new_item": False, "replaced": True}})
-    t, box = run_bg(svc.tool_request, dict(SECRET, keychain_item="canary-cred"))
+    t, box = run_bg(svc.tool_request, dict(SECRET, keychain_item="canary-cred", overwrite=True))  # the item is there
     h = live_handle(svc)
-    c = BrowserClient(h.local_url, identity=FAKE_OWNER_LOGIN, timeout=60.0)
+    c = BrowserClient(h.local_url, timeout=60.0)
     opened = c.open()
     assert opened.status_code == 200 and CANARY_ACCOUNT in opened.text
     assert opened.json()["target"]["keychain"]["listed"] is True
@@ -137,7 +136,9 @@ def test_slack_row_failure_glosses_keychain_acl_denied():
                               "listed": True, "label": "l", "used_by": "u"})
     row = kc_row(saved=False, replaced=None, error="keychain_acl_denied")
     assert f"(사유 keychain_acl_denied: {ACL_GLOSS})" in notify_mod._row_failure(row, card, "default")
-    assert notify_mod.ERROR_WORD_GLOSS == {"keychain_acl_denied": ACL_GLOSS}
+    assert notify_mod.ERROR_WORD_GLOSS["keychain_acl_denied"] == ACL_GLOSS
+    assert set(notify_mod.ERROR_WORD_GLOSS) == {"keychain_acl_denied", "would_overwrite", "otp_keep_failed",
+                                                "keychain_locked"}
     other = notify_mod._row_failure(kc_row(saved=False, error="keychain_write_failed"), card, "default")
     assert other.endswith("(사유 keychain_write_failed)")
 

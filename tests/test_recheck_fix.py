@@ -23,7 +23,7 @@ from test_lifecycle import FakeClock
 from test_notify import card
 from test_plugin import FakeCtx
 from test_server_stores import FakeStorage, audit, harness, plain
-from test_store_keychain import ACCT, SVC, canary as kc_canary, fake, req, run_save  # noqa: F401 - fixture
+from test_store_keychain import ACCT, SVC, canary as kc_canary, fake, kc_kw, req, run_save  # noqa: F401 - fixture
 
 SID = os.urandom(32)
 KC = "hermes-secure-input.exa-api-key"
@@ -117,7 +117,7 @@ def test_rc1_saved_row_has_no_made_sentence():
 
 def test_rc1_tool_note_says_the_item_was_made():
     note = _tool_note("cancelled", {"reason": "user_cancelled", "stores": [kc_row()]})
-    assert note == "요청이 취소되었습니다. 같은 턴에 다시 요청하지 마세요. " + CREATED_SLACK
+    assert note == "사용자가 입력 페이지에서 요청을 거절했습니다. 같은 턴에 다시 요청하지 마세요. " + CREATED_SLACK
 
 
 def test_rc1_tool_note_of_an_existing_item_has_no_made_sentence():
@@ -358,7 +358,7 @@ def test_r1_new_item_whose_write_failed_is_not_main_created(fake):
 def test_r1_new_item_whose_write_timed_out_is_main_created(fake, monkeypatch):
     from secure_input.stores import keychain
     v = kc_canary()
-    keychain.preflight(req(v), security_path=str(fake.path))
+    keychain.preflight(req(v), **kc_kw(fake))
     original = keychain._run
 
     def main_write_times_out(security_path, argv, **kw):
@@ -367,7 +367,7 @@ def test_r1_new_item_whose_write_timed_out_is_main_created(fake, monkeypatch):
         return original(security_path, argv, **kw)
 
     monkeypatch.setattr(keychain, "_run", main_write_times_out)
-    res = keychain.save(req(v), security_path=str(fake.path))
+    res = keychain.save(req(v), **kc_kw(fake))
     assert res["error"] == "keychain_timeout" and res["saved"] is None
     assert res["main_created"] is True and res["main_touched"] is False
 

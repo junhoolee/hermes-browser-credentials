@@ -15,7 +15,8 @@ def test_hermes_loader_registers_tools_command_and_hook():
     assert proc.returncode == 0, proc.stdout + proc.stderr[-2000:]
     on, off = (json.loads(line) for line in proc.stdout.splitlines()[:2])
     assert on["plugins"] == {"secure-input": True} and on["errors"] == {}
-    assert on["tools"] == {"secure_input_request": "secure_input", "secure_input_enter_code": "secure_input"}
+    assert on["tools"] == {"secure_input_check": "secure_input", "secure_input_request": "secure_input",
+                           "secure_input_enter_code": "secure_input"}
     assert on["command_secure_input"] is True and on["hooks"] == ["pre_tool_call"]
     assert on["slack_actions"] == ["'secure_input_open'"]
     d = on["directives"]

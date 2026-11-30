@@ -16,7 +16,6 @@ import pytest
 
 from conftest import FAKE_DNS
 from helpers.browser_client import BrowserClient
-from helpers.fake_tailscale import FAKE_OWNER_LOGIN
 from secure_input import plugin as plugin_mod
 from secure_input.notify import SlackNotifier, SlackTarget, TextNotifier
 from secure_input.plugin import (BLOCK_CODE_MESSAGE, BLOCK_SAVE_LOGIN_MESSAGE, ENTER_CODE_SCHEMA, REQUEST_SCHEMA,
@@ -109,9 +108,20 @@ def run_bg(fn, *a, **kw):
     return t, box
 
 
+def make_plugin(hermes_root, static_dir, ts, settings=None, start=None):
+    """A plugin with fixed ``settings`` (key -> value), a fake Slack thread and the fake ``tailscale`` ``ts``."""
+    values = dict(settings or {})
+    kw = {"start": start} if start else {}
+    return SecureInput(
+        FakeCtx(), notifier_factory=lambda c: SlackNotifier(SlackTarget("C1", "1795.1", FakeSlack()),
+                                                            TextNotifier(c.post_message)),
+        hermes_root=lambda: str(hermes_root), settings=lambda key, default: values.get(key, default),
+        start_kwargs={"static_dir": static_dir, "serve": ServeManager(bin=str(ts.bin))}, **kw)
+
+
 def browser_side(svc, action, plaintext=None, bad_submits=0):
     h = live_handle(svc)
-    c = BrowserClient(h.local_url, identity=FAKE_OWNER_LOGIN)
+    c = BrowserClient(h.local_url)
     if action == "none":
         return h
     assert c.open().status_code == 200
@@ -283,7 +293,7 @@ def test_expired_cancelled_failed_endings_leak_nothing(env, canary):
     browser_side(svc2, "cancel")
     t.join(30)
     results.append(box["r"])
-    assert json.loads(box["r"])["status"] == "cancelled" and "취소" in svc2.fake_slack.calls[-1][1]["text"]
+    assert json.loads(box["r"])["status"] == "cancelled" and "거절" in svc2.fake_slack.calls[-1][1]["text"]
     # failed: five bad submits
     svc3 = env()
     t, box = run_bg(svc3.tool_request, {"kind": "api_key", "purpose": "p", "label": "l", "env_var": "K"})
@@ -376,7 +386,7 @@ def test_command_returns_at_once_and_updates_message_later(env, hermes_root, can
     h = live_handle(svc)
     assert h.spec.requester["type"] == "user" and h.spec.target_profile == "default"
     assert h.spec.purpose == "EXA_API_KEY 값을 직접 등록합니다"
-    c = BrowserClient(h.local_url, identity=FAKE_OWNER_LOGIN)
+    c = BrowserClient(h.local_url)
     assert c.open().status_code == 200
     assert c.submit({"kind": "api_key", "target_profile": "default", "value": canary}).status_code == 200
     end = time.monotonic() + 20

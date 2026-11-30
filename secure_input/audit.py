@@ -14,10 +14,12 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Optional
 
+from .config import KEYCHAIN_FILE_KINDS
 from .profiles import ProfileError, resolve_profile_home
 from .spec import RequestSpec
+from .stores.keychain_file import name_for as keychain_file_name
 
-EVENTS = ("created", "opened", "open_denied", "submitted", "saving", "saved", "delivered", "expired", "cancelled",
+EVENTS = ("created", "opened", "submitted", "saving", "saved", "delivered", "expired", "cancelled",
           "failed", "cleanup")
 AUDIT_FIELDS = ("ts", "event", "request_id", "path_fp", "requester", "purpose", "kind", "label",
                 "target_profile", "storage", "stores", "detail")
@@ -35,6 +37,8 @@ def storage_descriptor(spec: RequestSpec) -> dict:
     if spec.kind == "secret":
         kc = spec.keychain or {}
         return {"type": "keychain", "service": kc.get("service"), "account": kc.get("account")}
+    if spec.kind in KEYCHAIN_FILE_KINDS:  # docs/protocol.md 12: the profile's keychain file, never a password
+        return {"type": "keychain_file", "keychain_file": keychain_file_name(spec.target_profile)}
     return {"type": "browser_page", "site": spec.site}
 
 

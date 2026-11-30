@@ -8,8 +8,8 @@ from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import urlsplit
 
-from .config import (KEYCHAIN_ID_RE, KEYCHAIN_NAME_RE, KIND_DEFAULT_STORES, KIND_STORES, KINDS, MAX_KEYCHAIN_ITEMS,
-                     STORE_NAMES)
+from .config import (KEYCHAIN_FILE_KINDS, KEYCHAIN_ID_RE, KEYCHAIN_NAME_RE, KIND_DEFAULT_STORES, KIND_STORES, KINDS,
+                     MAX_KEYCHAIN_ITEMS, STORE_NAMES)
 from .profiles import PROFILE_NAME_RE
 from .validation import ENV_VAR_RE, check_env_var_name, has_format_char, is_clean_single_line, is_reason_text
 HOSTNAME_RE = re.compile(r"^(?=.{1,253}$)([A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)(\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$")
@@ -288,6 +288,8 @@ class RequestSpec:
     # for api_key, the default keychain name with an empty allow list (secret must pass ``keychain``).
     stores: Optional[list] = field(default=None, hash=False)
     keychain: Optional[dict] = field(default=None, hash=False)
+    # The requester agreed to overwrite a value that is already there (docs/protocol.md 2). otp_code: always false.
+    overwrite: bool = False
 
     def __post_init__(self):
         if self.kind in KIND_STORES:
@@ -303,14 +305,14 @@ class RequestSpec:
         if not isinstance(data, dict):
             raise SpecError("spec", "must be an object")
         known = {"kind", "purpose", "label", "requester", "target_profile", "profile_editable",
-                 "hermes_root", "env_var", "origin", "site", "stores", "keychain"}
+                 "hermes_root", "env_var", "origin", "site", "stores", "keychain", "overwrite"}
         unknown = set(data) - known
         if unknown:
             raise SpecError(sorted(unknown)[0], "unknown field")
         for req in ("kind", "purpose", "label", "requester", "target_profile", "profile_editable", "hermes_root"):
             if req not in data:
                 raise SpecError(req, "required")
-        return cls(**{k: data.get(k) for k in known})
+        return cls(**{k: data.get(k) for k in known if k != "overwrite" or k in data})
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -341,6 +343,10 @@ class RequestSpec:
             raise SpecError("target_profile", "invalid profile name")
         if not isinstance(self.profile_editable, bool):
             raise SpecError("profile_editable", "must be a boolean")
+        if not isinstance(self.overwrite, bool):
+            raise SpecError("overwrite", "must be true or false")
+        if self.kind == "otp_code" and self.overwrite:
+            raise SpecError("overwrite", "must be false for otp_code")
         if not isinstance(self.hermes_root, str) or not Path(self.hermes_root).is_absolute():
             raise SpecError("hermes_root", "must be an absolute path")
 
@@ -369,6 +375,14 @@ class RequestSpec:
                 raise SpecError("site", "must be a host name")
         elif self.site is not None:
             raise SpecError("site", "only allowed for otp_code")
+
+        if self.kind in KEYCHAIN_FILE_KINDS:  # docs/protocol.md 2: only the requesting profile's keychain file
+            if self.profile_editable:
+                raise SpecError("profile_editable", "must be false for keychain_password and keychain_unlock")
+            if self.target_profile != r["profile"]:
+                raise SpecError("target_profile", "must be the requesting profile")
+            if self.overwrite:
+                raise SpecError("overwrite", "must be false for keychain_password and keychain_unlock")
 
         _check_store_rows(self.kind, self.stores)
         if "keychain" in KIND_STORES[self.kind]:

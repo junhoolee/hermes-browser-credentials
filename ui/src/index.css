@@ -163,11 +163,12 @@
       repeating-linear-gradient(-45deg, var(--tint) 0 1px, transparent 1px 7px);
 }
 
-/* Literal names the user must recognise: env var, site address, profile. */
+/* Literal names the user must recognise: env var, site address, profile. A long name breaks at the <wbr> the Ident
+   component puts after its separators; a part too long for the line still wraps (anywhere) instead of overflowing. */
 @utility ident {
     font-family: var(--font-mono);
     overflow-wrap: anywhere;
-    word-break: break-all;
+    word-break: normal;
 }
 
 @media (prefers-reduced-motion: reduce) {

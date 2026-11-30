@@ -19,7 +19,6 @@ import pytest
 
 from helpers import fake_keychain
 from helpers.browser_client import BrowserClient
-from helpers.fake_tailscale import FAKE_OWNER_LOGIN
 from secure_input import storage
 from secure_input.audit import AUDIT_FIELDS, EVENTS
 from secure_input.spec import RequestSpec, resolve_keychain
@@ -139,13 +138,15 @@ def test_open_answer_lists_every_store_of_the_kind(spec_dict, static_dir):
     assert body["v"] == 2
     assert body["target"]["stores"] == [
         {"store": "env", "selected": True, "fixed": False, "by": "default", "reason": None, "needed": False,
-         "scope": "profile", "ident": "EXA_API_KEY", "available": True, "unavailable_reason": None, "exists": True},
+         "scope": "profile", "ident": "EXA_API_KEY", "available": True, "unavailable_reason": None, "exists": True,
+         "overwrite_allowed": False},
         {"store": "keychain", "selected": True, "fixed": False, "by": "agent",
          "reason": "이 Mac의 배포 스크립트가 키체인에서 읽습니다", "needed": True, "scope": "mac", "ident": KC_SERVICE,
-         "available": True, "unavailable_reason": None, "exists": False}]
+         "available": True, "unavailable_reason": None, "exists": False, "overwrite_allowed": False}]
+    assert body["target"]["overwrite"] is False
     assert body["target"]["keychain"] == {"id": "exa-api-key", "service": KC_SERVICE,
                                           "account": "hermes-secure-input", "listed": False, "new_item": True,
-                                          "label": None, "used_by": None}
+                                          "label": None, "used_by": None, "keychain_file": "hermes-default"}
 
 
 def test_open_answer_for_a_listed_secret(spec_dict, static_dir):
@@ -154,10 +155,11 @@ def test_open_answer_for_a_listed_secret(spec_dict, static_dir):
     t = h.client.open().json()["target"]
     assert t["stores"] == [{"store": "keychain", "selected": True, "fixed": True, "by": "default", "reason": None,
                             "needed": False, "scope": "mac", "ident": "example-unlock-item", "available": True,
-                            "unavailable_reason": None, "exists": True}]
+                            "unavailable_reason": None, "exists": True, "overwrite_allowed": False}]
     assert t["keychain"] == {"id": "example-vault-password", "service": "example-unlock-item",
                              "account": "example-unlock-item", "listed": True, "new_item": False,
-                             "label": "Example Vault 비밀번호", "used_by": "Example Vault 자동 잠금 해제 스크립트"}
+                             "label": "Example Vault 비밀번호", "used_by": "Example Vault 자동 잠금 해제 스크립트",
+                             "keychain_file": None}
 
 
 def test_open_answer_login_and_otp(spec_dict, static_dir):
@@ -165,7 +167,7 @@ def test_open_answer_login_and_otp(spec_dict, static_dir):
     h.ctx.run_create_preflight()
     t = h.client.open().json()["target"]
     assert [(r["store"], r["fixed"], r["scope"], r["ident"], r["exists"]) for r in t["stores"]] == [
-        ("hermes_vault", True, "profile", "https://example.com", None)]
+        ("hermes_vault", True, "profile", "https://example.com", False)]  # overwrite check card: no logins
     assert "keychain" not in t
     h2 = harness(spec_dict, static_dir, kind="otp_code", store=FakeStorage())
     h2.ctx.run_create_preflight()
@@ -183,7 +185,7 @@ def test_unusable_default_keychain_name(spec_dict, static_dir):
     assert kc_row["ident"] is None and kc_row["exists"] is None and kc_row["available"] is False
     assert kc_row["unavailable_reason"] == "keychain_name_invalid"
     assert t["keychain"] == {"id": None, "service": None, "account": None, "listed": False, "new_item": False,
-                             "label": None, "used_by": None}
+                             "label": None, "used_by": None, "keychain_file": None}
     assert h.ctx.store.calls[0]["keychain"] is None
 
 
@@ -199,7 +201,8 @@ def test_create_time_check_failure_and_time_out_show_on_the_page(spec_dict, stat
     req = h.ctx.store.calls[0]
     assert req == {"phase": "preflight", "kind": "api_key", "stores": ["env", "keychain"],
                    "request_id": h.ctx.request_id, "env_var": "EXA_API_KEY",
-                   "keychain": {"service": KC_SERVICE, "account": "hermes-secure-input", "listed": False}}
+                   "keychain": {"service": KC_SERVICE, "account": "hermes-secure-input", "listed": False},
+                   "profile": "default", "keychain_lock_after_seconds": 300}
 
 
 @pytest.mark.parametrize("late", [59, 61])
@@ -288,7 +291,7 @@ def test_all_saved_answer_result_and_log(spec_dict, static_dir, hermes_root, can
                "profile": "default"}
     kc_row = {"store": "keychain", "saved": True, "replaced": False, "error": None, "service": KC_SERVICE,
               "account": "hermes-secure-input", "listed": False, "new_item": True, "tmp_left": False,
-              "main_touched": True, "main_created": False}
+              "main_touched": True, "main_created": False, "keychain_file": "hermes-default", "keychain_created": False}
     storage_ = {"profile": "default", "origin": None, "env_var": "EXA_API_KEY", "item_id": None, "type": "env"}
     assert r.json() == {"ok": True, "result": {"status": "saved", "partial": False, "stores": [env_row, kc_row],
                                                "storage": storage_, "label": "Exa API key"}}
@@ -298,7 +301,9 @@ def test_all_saved_answer_result_and_log(spec_dict, static_dir, hermes_root, can
     save_req = fake.calls[-1]
     assert save_req == {"phase": "save", "kind": "api_key", "stores": ["env", "keychain"],
                         "request_id": h.ctx.request_id, "env_var": "EXA_API_KEY", "masked_check": True,
-                        "keychain": {"service": KC_SERVICE, "account": "hermes-secure-input", "listed": False}}
+                        "keychain": {"service": KC_SERVICE, "account": "hermes-secure-input", "listed": False},
+                        "profile": "default", "keychain_lock_after_seconds": 300,
+                        "overwrite": {"env": False, "keychain": False, "login_identifiers": []}}
     lines = audit(hermes_root)
     events = [x["event"] for x in lines]
     assert events[-3:] == ["submitted", "saving", "saved"]
@@ -334,7 +339,8 @@ def test_partial_save_answer_result_and_log(spec_dict, static_dir, hermes_root, 
     assert meta["stores"][1] == {"store": "keychain", "saved": False, "replaced": None,
                                  "error": "keychain_write_failed", "service": KC_SERVICE,
                                  "account": "hermes-secure-input", "listed": False, "new_item": True,
-                                 "tmp_left": False, "main_touched": True, "main_created": False}
+                                 "tmp_left": False, "main_touched": True, "main_created": False,
+                                 "keychain_file": "hermes-default", "keychain_created": False}
     assert audit(hermes_root)[-1]["detail"]["partial"] is True
 
 
@@ -591,7 +597,8 @@ def test_secret_round_trip_with_the_fake_keychain(spec_dict, static_dir, hermes_
     assert r.json()["result"]["stores"][0]["service"] == "example-unlock-item"
     assert json.loads(db.read_text()) == {"example-unlock-item|example-unlock-item": canary}
     keys = [json.loads(x)["keys"] for x in (tmp_path / "kc.jsonl").read_text().splitlines()]
-    assert keys[-1] == ["account", "listed", "request_id", "service", "value"]
+    assert keys[-1] == ["account", "exists_only", "home", "listed", "lock_after_seconds", "overwrite", "profile",
+                        "request_id", "service", "value"]
     log_text = (hermes_root / "logs" / "secure-input.jsonl").read_text()
     assert canary not in log_text and canary not in r.text and canary not in json.dumps(h.terminal[0][1])
 
@@ -650,7 +657,7 @@ def real(spec_dict, static_dir, fake_tailscale, hermes_root, tmp_path, monkeypat
         h = start_request(spec, static_dir=static_dir, serve=ServeManager(bin=str(fake_tailscale.bin)),
                           python=str(python))
         handles.append(h)
-        return h, BrowserClient(h.local_url, identity=FAKE_OWNER_LOGIN, timeout=60.0)
+        return h, BrowserClient(h.local_url, timeout=60.0)
 
     yield _start
     for h in handles:
@@ -805,7 +812,7 @@ def run_driver(kind, tmp_path, monkeypatch, submit, extra_args=()):
                             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
     ready = json.loads(proc.stdout.readline())
     assert ready["event"] == "ready", proc.stderr.read()
-    client = BrowserClient(ready["local_url"], identity=FAKE_OWNER_LOGIN)
+    client = BrowserClient(ready["local_url"])
     opened = client.open().json()
     expect = submit(client, opened)
     proc.stdin.write(json.dumps({"expect": expect}) + "\n")
@@ -898,8 +905,7 @@ def _http_inside_record_placements(h, monkeypatch, call):
     answers = []
 
     def wedged(rows):
-        other = BrowserClient(h.base, client=TestClient(h.app, base_url=str(h.http.base_url)),
-                              identity=FAKE_OWNER_LOGIN)
+        other = BrowserClient(h.base, client=TestClient(h.app, base_url=str(h.http.base_url)))
         other.opened = h.client.opened
         t = threading.Thread(target=lambda: answers.append(call(other).status_code))
         t.start()

@@ -8,7 +8,7 @@ import { expect, test, type Page, type TestInfo } from '@playwright/test'
 import { canary, clientSideState, mockServer, PAGE_PATH, SCENARIOS, type Mock } from './harness.ts'
 
 const MAIN_TOUCHED = '이 항목에 새 값을 쓰기 시작했으므로, 있던 예전 값이 바뀌었을 수 있습니다.'
-const TMP_LEFT = "임시 키체인 항목에 이번에 넣은 값이 남아 있을 수 있습니다. Hermes가 도는 컴퓨터에서 README의 '남은 임시 키체인 항목' 절의 명령으로 확인해 지우세요."
+const TMP_LEFT = "임시 키체인 항목에 이번에 넣은 값이 남아 있을 수 있습니다. Hermes 구동중인 장비에서 README의 '남은 임시 키체인 항목' 절의 명령으로 확인해 지우세요."
 const LISTED_MISSING =
   '허용 목록에 적힌 이름의 항목이 키체인에 아직 없습니다. 보내면 이 이름으로 새 항목을 만듭니다. 보내기 전에, 허용 목록에 적은 키체인 항목 이름과 키체인 계정 이름이 맞는지 확인하세요.'
 const SCOPE = '프로필과 상관없이, Hermes를 돌리는 사용자 계정의 로그인 키체인에 저장합니다.'
@@ -41,8 +41,8 @@ async function fillSecret(page: Page, v: string) {
 }
 
 async function cancel(page: Page) {
-  await page.getByRole('button', { name: '요청 취소', exact: true }).click()
-  await page.getByRole('button', { name: '요청 취소하기' }).click()
+  await page.getByRole('button', { name: '요청 거절', exact: true }).click()
+  await page.getByRole('button', { name: '요청 거절하기' }).click()
   await expect(page.getByTestId('end-screen')).toHaveAttribute('data-reason', 'cancelled')
 }
 
@@ -86,9 +86,9 @@ test.describe('R3-2: a written keychain item, then cancel', () => {
     await cancel(page)
     await expect(page.getByTestId('end-screen').locator('li')).toHaveText([
       '보낸 값은 저장하지 못했습니다.',
-      '보낸 값을 키체인 항목에 쓰기 시작했으므로, 그 항목에 있던 예전 값이 바뀌었을 수 있습니다. Slack 대화의 취소 결과 메시지를 확인하세요.',
-      'Slack 대화에도 취소 결과가 표시됩니다.',
-      '요청한 AI 모델에도 취소했다고 전달됩니다.',
+      '보낸 값을 키체인 항목에 쓰기 시작했으므로, 그 항목에 있던 예전 값이 바뀌었을 수 있습니다. Slack 대화의 거절 결과 메시지를 확인하세요.',
+      'Slack 대화에도 거절 결과가 표시됩니다.',
+      '요청한 AI 모델에도 거절했다고 전달됩니다.',
       '나중에 다시 넣으려면 링크를 받은 Slack 대화에서 Hermes에게 다시 요청하세요.',
       '이 창을 닫아도 됩니다.',
     ])
@@ -136,7 +136,7 @@ test.describe('R3-4: a listed item the keychain does not have', () => {
     await expect(kc.getByTestId('keychain-listed-label')).toHaveText('허용 목록 항목: 배포 서명 키 비밀번호')
     await expect(kc).not.toContainText('기존 항목입니다')
     await expect(kc.getByTestId('keychain-listed-missing')).toHaveText(LISTED_MISSING)
-    await expect(kc.getByTestId('keychain-overwrite')).toHaveCount(0)
+    await expect(page.getByTestId('keychain-overwrite')).toHaveCount(0)
     await expect(kc.getByTestId('keychain-new')).toHaveCount(0)
     await record(page, info, 'R3-4', '허용 목록 항목이 키체인에 없음(시나리오 D3)')
 
@@ -153,7 +153,7 @@ test.describe('R3-4: a listed item the keychain does not have', () => {
     const kc = page.getByTestId('store-keychain')
     await expect(kc.getByTestId('keychain-listed-label')).toHaveText('기존 항목입니다: Example Vault 비밀번호')
     await expect(kc.getByTestId('keychain-listed-missing')).toHaveCount(0)
-    await expect(kc.getByTestId('keychain-overwrite')).toBeVisible()
+    await expect(page.getByTestId('keychain-overwrite')).toBeVisible()
   })
 
   test('exists unknown (null): neither "existing item" nor the missing-item note', async ({ page }) => {
@@ -166,12 +166,13 @@ test.describe('R3-4: a listed item the keychain does not have', () => {
   })
 })
 
-test.describe('N-5: the keychain scope line', () => {
-  test('names the login keychain of the account that runs Hermes', async ({ page }, info) => {
+// N-5 (the keychain scope line) went with the 2026-11-28 copy review, which removed every scope line.
+test.describe('N-5: no scope line is left', () => {
+  test('the keychain row says no scope and never "the whole computer"', async ({ page }, info) => {
     await mockServer(page, 'D3')
     await page.goto(PAGE_PATH)
     const kc = page.getByTestId('store-keychain')
-    await expect(kc).toContainText(SCOPE)
+    await expect(kc).not.toContainText(SCOPE)
     await expect(page.locator('body')).not.toContainText('컴퓨터 전체')
     await record(page, info, 'N-5', '키체인 줄(시나리오 D3)')
   })

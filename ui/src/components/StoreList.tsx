@@ -2,8 +2,9 @@ import { useId } from 'react'
 import { AlertCircle, AlertTriangle, Info, Lock } from 'lucide-react'
 
 import { Literal } from '@/components/form-parts'
+import { Ident } from '@/components/Ident'
 import { Checkbox } from '@/components/ui/checkbox'
-import { A12, scopeText, STORE_NAME, STORES, storeReaders, storeUse, whyOn, reasonText } from '@/lib/copy'
+import { A12, STORE_NAME, STORES, reasonText } from '@/lib/copy'
 import type { OpenResponse, StoreName, StoreRow } from '@/lib/types'
 import { cn } from '@/lib/utils'
 
@@ -31,8 +32,9 @@ export function profileMatters(open: OpenResponse, sel: StoreSelection): boolean
  * the agent left it off or the user turned it off; any other store the agent marked `needed` gets the
  * needed-store sentence.
  */
-export function offWarning(open: OpenResponse, row: StoreRow, on: boolean): string | null {
-  if (on || row.fixed) return null
+export function offWarning(open: OpenResponse, row: StoreRow, on: boolean, blocked = false): string | null {
+  // A blocked row (a value it may not overwrite) cannot be turned on: no warning about leaving it off.
+  if (on || row.fixed || blocked) return null
   if (open.kind === 'api_key' && row.store === 'env') return A12.envOff
   if (row.needed) return STORES.neededOff(row.store)
   return null
@@ -41,6 +43,7 @@ export function offWarning(open: OpenResponse, row: StoreRow, on: boolean): stri
 /**
  * The storage list (plan 4.1). It hangs off the last stop of the route: the route line runs down past
  * every row, and each row joins it with a short branch, solid when the row is on and dashed when off.
+ * A row names the store, its state and its target; overwrite warnings sit by the send button (FormActions).
  */
 export function StoreList({
   open,
@@ -50,6 +53,7 @@ export function StoreList({
   disabled,
   noneError,
   failed,
+  blocked,
   labelledBy,
 }: {
   open: OpenResponse
@@ -62,13 +66,13 @@ export function StoreList({
   noneError: boolean
   /** Stores the last submit found unusable (422 store_unavailable), with the A.4 word. */
   failed: Partial<Record<StoreName, string>>
+  /** Stores whose target has a value this request may not overwrite (overwrite.ts blockedStores). */
+  blocked: StoreName[]
   labelledBy: string
 }) {
   const errId = useId()
   const rows = open.target.stores
   const anyOn = rows.some((r) => r.fixed || selection[r.store])
-  // The profile select is hidden when no turned-on store is per profile (App.tsx, profileMatters).
-  const profileShown = profileMatters(open, selection)
   return (
     <div
       role="group"
@@ -94,7 +98,7 @@ export function StoreList({
             on={row.fixed || selection[row.store]}
             last={i === rows.length - 1}
             disabled={disabled}
-            profileShown={profileShown}
+            blocked={blocked.includes(row.store)}
             failedReason={failed[row.store]}
             onToggle={onToggle}
           />
@@ -111,7 +115,7 @@ function StoreRowItem({
   on,
   last,
   disabled,
-  profileShown,
+  blocked,
   failedReason,
   onToggle,
 }: {
@@ -121,24 +125,22 @@ function StoreRowItem({
   on: boolean
   last: boolean
   disabled: boolean
-  profileShown: boolean
+  blocked: boolean
   failedReason?: string
   onToggle: (store: StoreName, on: boolean) => void
 }) {
   const id = useId()
   const warnId = `${id}-warn`
   const stateId = `${id}-state`
-  const byId = `${id}-by`
-  const warning = offWarning(open, row, on)
-  // A row the server left off and nobody marked: "처음에는 꺼져 있었습니다" only repeats the empty box and "꺼짐".
-  const showBy = row.fixed || row.by !== null
-  // An off .env row's profile scope says nothing about this send while the profile select is hidden.
-  const showScope = !(row.store === 'env' && !on && !profileShown)
-  // A fixed box is a disabled checkbox; its state line and the sentence saying why it cannot be turned off
-  // are its description, so a screen reader hears why it is dimmed, not just that it is.
-  const describedBy = [row.fixed ? stateId : null, row.fixed ? byId : null, warning ? warnId : null].filter(Boolean).join(' ') || undefined
+  const blockedId = `${id}-blocked`
+  const warning = offWarning(open, row, on, blocked)
+  // A fixed box is a disabled checkbox; its state line is its description, so a screen reader hears why it is
+  // dimmed. A blocked box (a value it may not overwrite) cannot be turned on, and says why.
+  const describedBy = [row.fixed ? stateId : null, blocked ? blockedId : null, warning ? warnId : null].filter(Boolean).join(' ') || undefined
   const kc = row.store === 'keychain' ? open.target.keychain : undefined
   const ident = row.store === 'keychain' ? (kc?.service ?? row.ident) : row.ident
+  // A plugin-owned keychain item goes to the chosen profile's keychain file (protocol 3.1, 8.4).
+  const keychainFile = kc && kc.listed !== true && kc.keychain_file ? `hermes-${profile}` : null
   const unavailable = failedReason ?? (row.available ? null : row.unavailable_reason)
 
   return (
@@ -166,7 +168,7 @@ function StoreRowItem({
             <Checkbox
               id={id}
               checked={on}
-              disabled={row.fixed || disabled}
+              disabled={row.fixed || disabled || (blocked && !on)}
               aria-describedby={describedBy}
               onCheckedChange={(v) => onToggle(row.store, v === true)}
               className={cn(
@@ -186,24 +188,29 @@ function StoreRowItem({
           </div>
         </div>
 
-        <p className="text-sm text-ink">
-          <Literal text={storeUse(row.store, open)} />
-        </p>
-
         <div className="flex flex-col gap-0.5">
+          {keychainFile && (
+            <>
+              <span className="text-sm text-ink-muted">{STORES.keychainFileCaption}</span>
+              <span translate="no" className="ident text-base font-semibold text-ink" data-testid="store-keychain-file">
+                <Ident text={keychainFile} />
+              </span>
+            </>
+          )}
           <span className="text-sm text-ink-muted">{STORES.identCaption[row.store]}</span>
           {ident ? (
             <span translate="no" className="ident text-lg font-semibold text-route" data-testid="store-ident">
-              {ident}
+              <Ident text={ident} />
             </span>
           ) : (
             <span className="text-sm font-medium text-ink">{STORES.keychainNameMissing}</span>
           )}
+          {/* The account is half of the item's name: the new-item note asks the user to check both (A.12). */}
           {kc?.account && ident && (
-            <span className="text-sm text-ink">
-              {STORES.accountTerm}{' '}
-              <span translate="no" className="ident">
-                {kc.account}
+            <span className="text-sm text-ink-muted" data-testid="keychain-account">
+              {STORES.accountCaption}{' '}
+              <span translate="no" className="ident font-medium text-ink">
+                <Ident text={kc.account} />
               </span>
             </span>
           )}
@@ -213,20 +220,9 @@ function StoreRowItem({
             </span>
           )}
           {kc?.listed && kc.used_by && <span className="text-sm text-ink">{STORES.usedBy(kc.used_by)}</span>}
-          {row.store === 'hermes_vault' &&
-            STORES.vaultReplace.map((s) => (
-              <span key={s} className="text-sm text-ink-muted">
-                {s}
-              </span>
-            ))}
         </div>
 
-        {/* Overwrite and new-item notes: plugin facts, shown only while the store is on (plan 4.1). */}
-        {on && row.store === 'keychain' && ident && row.exists === true && (
-          <Note tone="seal" testId="keychain-overwrite">
-            {A12.overwrite}
-          </Note>
-        )}
+        {/* New-item notes: plugin facts, shown only while the store is on (plan 4.1). */}
         {on && row.store === 'keychain' && ident && kc?.new_item && row.exists !== true && (
           <Note tone="route" testId="keychain-new">
             {A12.newItem}
@@ -238,36 +234,11 @@ function StoreRowItem({
             {STORES.listedMissing}
           </Note>
         )}
-        {on && row.store === 'env' && row.exists === true && (
-          <Note tone="seal" testId="env-exists">
-            {STORES.envExists}
+        {blocked && (
+          <Note id={blockedId} tone="seal" testId="store-overwrite-blocked">
+            {STORES.overwriteBlocked}
           </Note>
         )}
-
-        <dl className="grid grid-cols-1 gap-x-3 gap-y-0.5 text-sm sm:grid-cols-[auto_minmax(0,1fr)] sm:gap-y-1.5">
-          {showScope && (
-            <>
-              <dt className="text-ink-muted">{STORES.scopeTerm}</dt>
-              <dd className="mb-1 text-ink sm:mb-0">{scopeText(row, profile)}</dd>
-            </>
-          )}
-          {showBy && (
-            <>
-              <dt className="text-ink-muted">{STORES.whyOnTerm}</dt>
-              <dd id={byId} className="mb-1 text-ink sm:mb-0" data-testid="store-by">
-                {/* A fixed row says only why it cannot be turned off: why it started on adds nothing (reader round 4, U1). */}
-                {row.fixed ? STORES.fixed : `${whyOn(row, open.kind)} ${STORES.switchable}`}
-              </dd>
-            </>
-          )}
-          {/* A row that cannot be written now says only why (its unavailable line), not who could read a value there (reader round 5, V1). */}
-          {!unavailable && (
-            <>
-              <dt className="text-ink-muted">{STORES.readTerm}</dt>
-              <dd className="text-ink">{storeReaders(row.store).join(' ')}</dd>
-            </>
-          )}
-        </dl>
 
         {row.reason && (
           // The agent's own words: only ever in this quote shape, captioned, never mixed with plugin sentences (plan 3.3).
@@ -307,10 +278,12 @@ function StoreRowItem({
   )
 }
 
-function Note({ tone, testId, children }: { tone: 'seal' | 'route'; testId: string; children: React.ReactNode }) {
+/** A boxed plugin fact. `children` is one copy sentence; backticked names in it are drawn as literals. */
+export function Note({ tone, testId, children, id }: { tone: 'seal' | 'route'; testId: string; children: string; id?: string }) {
   const Icon = tone === 'seal' ? AlertTriangle : Info
   return (
     <p
+      id={id}
       className={cn(
         'flex items-start gap-2 rounded-md border px-3 py-2 text-sm font-medium text-ink',
         tone === 'seal' ? 'border-seal bg-seal-soft' : 'border-route bg-route-soft',
@@ -318,7 +291,9 @@ function Note({ tone, testId, children }: { tone: 'seal' | 'route'; testId: stri
       data-testid={testId}
     >
       <Icon aria-hidden="true" className={cn('mt-0.5 size-4 shrink-0', tone === 'seal' ? 'text-seal' : 'text-route')} />
-      <span>{children}</span>
+      <span>
+        <Literal text={children} />
+      </span>
     </p>
   )
 }

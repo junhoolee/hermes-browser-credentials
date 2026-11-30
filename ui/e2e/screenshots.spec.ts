@@ -102,8 +102,8 @@ const kcFail = (o: Record<string, boolean>) => ({
 })
 
 async function cancelRequest(page: Page) {
-  await page.getByRole('button', { name: '요청 취소', exact: true }).click()
-  await page.getByRole('button', { name: '요청 취소하기' }).click()
+  await page.getByRole('button', { name: '요청 거절', exact: true }).click()
+  await page.getByRole('button', { name: '요청 거절하기' }).click()
   await expect(page.getByTestId('end-screen')).toHaveAttribute('data-reason', 'cancelled')
 }
 
@@ -324,10 +324,60 @@ for (const scheme of ['light', 'dark'] as const) {
         await capture(page, scheme, 'too-many-created')
       })
 
-      test('end: Tailscale account not allowed (reader-test fixes 1 and 4)', async ({ page }) => {
-        await open(page, 'A', { openReply: { status: 403, body: { ok: false, error_code: 'identity_not_allowed' } } })
-        await expect(page.getByTestId('end-screen')).toHaveAttribute('data-reason', 'identity_denied')
-        await capture(page, scheme, 'denied')
+      // Copy review 2026-11-28: the new screens and the warnings by the send button.
+      test('login form: 2FA key explanation open', async ({ page }) => {
+        await open(page, 'B')
+        await page.getByTestId('info-toggle').click()
+        await expect(page.getByTestId('info-panel')).toBeVisible()
+        await capture(page, scheme, 'login-otp-info')
+      })
+
+      test('login form: an id already saved, overwrite allowed', async ({ page }) => {
+        await open(page, 'B2')
+        await page.getByLabel('이메일 주소').fill('tester@example.com')
+        await page.getByLabel('비밀번호', { exact: true }).fill('SECRET-CANARY-password')
+        await expect(page.getByTestId('login-overwrite')).toBeVisible()
+        await capture(page, scheme, 'login-overwrite')
+      })
+
+      test('login form: an id already saved, overwrite not allowed', async ({ page }) => {
+        await open(page, 'B3')
+        await page.getByLabel('이메일 주소').fill('tester@example.com')
+        await expect(page.getByTestId('login-blocked')).toBeVisible()
+        await capture(page, scheme, 'login-blocked')
+      })
+
+      test('api key form: .env value the request may not overwrite', async ({ page }) => {
+        await open(page, 'A3')
+        await capture(page, scheme, 'apikey-env-blocked')
+      })
+
+      test('keychain password: first password', async ({ page }) => {
+        await open(page, 'E')
+        await capture(page, scheme, 'keychain-password')
+      })
+
+      test('keychain password: current password asked', async ({ page }) => {
+        await open(page, 'E2')
+        await capture(page, scheme, 'keychain-password-current')
+      })
+
+      test('keychain password: done', async ({ page }) => {
+        await open(page, 'E')
+        await page.getByLabel('새 비밀번호', { exact: true }).fill('SECRET-CANARY-kc-1')
+        await page.getByLabel('새 비밀번호 확인', { exact: true }).fill('SECRET-CANARY-kc-1')
+        await page.getByTestId('submit').click()
+        await expect(page.getByTestId('done-screen')).toBeVisible()
+        await capture(page, scheme, 'keychain-password-done')
+      })
+
+      test('keychain unlock: form and wrong password', async ({ page }) => {
+        await open(page, 'F', { submitReplies: [{ status: 422, body: { ok: false, error_code: 'wrong_password', message: 'x' } }] })
+        await capture(page, scheme, 'keychain-unlock')
+        await page.getByLabel('비밀번호', { exact: true }).fill('SECRET-CANARY-kc-wrong')
+        await page.getByTestId('submit').click()
+        await expect(page.getByTestId('credential-form').getByText('비밀번호가 맞지 않습니다. 다시 입력해 주세요.')).toBeVisible()
+        await capture(page, scheme, 'keychain-unlock-wrong')
       })
     })
 
@@ -361,8 +411,8 @@ for (const scheme of ['light', 'dark'] as const) {
 
       test('end: cancelled', async ({ page }) => {
         await open(page, 'C')
-        await page.getByRole('button', { name: '요청 취소', exact: true }).click()
-        await page.getByRole('button', { name: '요청 취소하기' }).click()
+        await page.getByRole('button', { name: '요청 거절', exact: true }).click()
+        await page.getByRole('button', { name: '요청 거절하기' }).click()
         await expect(page.getByTestId('end-screen')).toHaveAttribute('data-reason', 'cancelled')
         await capture(page, scheme, 'cancelled')
       })

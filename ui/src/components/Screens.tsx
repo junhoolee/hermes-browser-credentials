@@ -1,6 +1,8 @@
 import { useEffect, useRef } from 'react'
 import { CircleAlert, CircleCheck, CircleHelp, CircleSlash, CircleX } from 'lucide-react'
 
+import { Literal } from '@/components/form-parts'
+import { Ident } from '@/components/Ident'
 import { endText, type DoneText, type EndFacts, type Requester } from '@/lib/copy'
 import type { EndReason } from '@/lib/types'
 import { cn } from '@/lib/utils'
@@ -33,7 +35,7 @@ export function DoneScreen({ text }: { text: DoneText }) {
           <div key={r.term} className="contents">
             <dt className={cn('text-sm text-ink-muted', i > 0 && 'mt-2 sm:mt-0')}>{r.term}</dt>
             <dd translate={r.ident ? 'no' : undefined} className={cn('font-semibold text-ink', r.ident && 'ident')}>
-              {r.value}
+              {r.ident ? <Ident text={r.value} /> : r.value}
             </dd>
           </div>
         ))}
@@ -68,14 +70,14 @@ export function DoneScreen({ text }: { text: DoneText }) {
                   <div key={d.term} className="contents">
                     <dt className="text-ink-muted">{d.term}</dt>
                     <dd translate="no" className="ident font-semibold text-ink">
-                      {d.value}
+                      <Ident text={d.value} />
                     </dd>
                   </div>
                 ))}
               </dl>
               {s.notes.map((n) => (
                 <p key={n} className="pl-7 text-sm text-ink">
-                  {n}
+                  <Literal text={n} />
                 </p>
               ))}
             </li>
@@ -118,7 +120,7 @@ export function EndScreen({
           <li key={l}>{l}</li>
         ))}
       </ul>
-      {message && <p className="text-sm text-ink-muted">Hermes 컴퓨터의 안내: {message}</p>}
+      {message && <p className="text-sm text-ink-muted">Hermes 구동중인 장비의 안내: {message}</p>}
     </section>
   )
 }

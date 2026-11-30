@@ -7,7 +7,6 @@ import pytest
 from starlette.testclient import TestClient
 
 from helpers.browser_client import BrowserClient, encrypt_submission
-from helpers.fake_tailscale import FAKE_OWNER_LOGIN
 from secure_input import config
 from secure_input.spec import RequestSpec
 from secure_input.server import ServerContext, create_app
@@ -24,13 +23,11 @@ class Harness:
         self.token = "T" + os.urandom(24).hex()
         self.ctx = ServerContext(spec, token=self.token, request_id=os.urandom(16).hex(), static_dir=static_dir,
                                  public_host=HOST, port=PORT, clock=self.clock, store=store,
-                                 allowed_logins=[FAKE_OWNER_LOGIN],
                                  on_terminal=lambda status, meta, code: self.terminal.append((status, meta, code)))
         self.app = create_app(self.ctx)
         self.http = TestClient(self.app, base_url=f"http://127.0.0.1:{PORT}", raise_server_exceptions=True)
         self.base = f"http://127.0.0.1:{PORT}/{self.token}/"
-        # As if Tailscale Serve forwarded the call for the allowed account (tests/test_identity.py covers the rest).
-        self.client = BrowserClient(self.base, client=self.http, identity=FAKE_OWNER_LOGIN)
+        self.client = BrowserClient(self.base, client=self.http)
 
 
 @pytest.fixture
@@ -90,7 +87,7 @@ def test_open_response_matches_contract(make, hermes_root):
     stores = body["target"].pop("stores")
     keychain = body["target"].pop("keychain")
     assert body["target"] == {"profile": "default", "profiles": ["default", "worker"], "profile_editable": True,
-                              "env_var": "EXA_API_KEY", "origin": None, "site": None}
+                              "env_var": "EXA_API_KEY", "origin": None, "site": None, "overwrite": False}
     assert [r["store"] for r in stores] == ["env", "keychain"] and keychain["id"] == "exa-api-key"
     assert len(body["sid"]) == 43 and "=" not in body["sid"]
     assert len(body["server_public_key"]) == 87
@@ -320,11 +317,11 @@ def test_open_after_supervisor_tick_is_expired(make):
     assert r.status_code == 410 and r.json()["error_code"] == "expired"
 
 
-def test_ttls_cannot_extend_contract_windows(spec_dict, static_dir, canary):
+def test_ttls_cannot_extend_windows_past_the_maximum(spec_dict, static_dir, canary):
     clock = FakeClock()
     ctx = ServerContext(RequestSpec.from_dict(spec_dict()), token="T" + os.urandom(24).hex(),
                         request_id=os.urandom(16).hex(), static_dir=static_dir, public_host=HOST, port=PORT,
-                        clock=clock, ttls={"open": 1000, "submit": 1000})
-    assert ctx.lc.open_ttl == config.OPEN_TTL_S and ctx.lc.submit_ttl == config.SUBMIT_TTL_S
-    clock.advance(61)
+                        clock=clock, ttls={"open": 1000, "submit": 5000})
+    assert ctx.lc.open_ttl == config.OPEN_TTL_MAX_S and ctx.lc.submit_ttl == config.SUBMIT_TTL_MAX_S
+    clock.advance(config.OPEN_TTL_MAX_S + 1)
     assert ctx.lc.page_allowed() is False and ctx.lc.state == "expired"

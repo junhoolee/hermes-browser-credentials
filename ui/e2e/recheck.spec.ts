@@ -9,10 +9,10 @@ import { canary, clientSideState, mockServer, PAGE_PATH, type Mock } from './har
 
 const MAIN_TOUCHED = '이 항목에 새 값을 쓰기 시작했으므로, 있던 예전 값이 바뀌었을 수 있습니다.'
 const MAIN_CREATED = '이 이름의 키체인 항목이 새로 만들어졌고, 이번에 넣은 값이 들어 있을 수 있습니다.'
-const TMP_LEFT = "임시 키체인 항목에 이번에 넣은 값이 남아 있을 수 있습니다. Hermes가 도는 컴퓨터에서 README의 '남은 임시 키체인 항목' 절의 명령으로 확인해 지우세요."
+const TMP_LEFT = "임시 키체인 항목에 이번에 넣은 값이 남아 있을 수 있습니다. Hermes 구동중인 장비에서 README의 '남은 임시 키체인 항목' 절의 명령으로 확인해 지우세요."
 const VERIFY = 'Mac 키체인: Mac 키체인에 쓴 값을 다시 읽어 보니 넣은 값과 달랐습니다.'
 const CREATED_CANCEL =
-  '보낸 값을 쓰려던 키체인 항목이 새로 만들어졌고, 이번에 넣은 값이 들어 있을 수 있습니다. Slack 대화의 취소 결과 메시지를 확인하세요.'
+  '보낸 값을 쓰려던 키체인 항목이 새로 만들어졌고, 이번에 넣은 값이 들어 있을 수 있습니다. Slack 대화의 거절 결과 메시지를 확인하세요.'
 const TOUCHED_DEADLINE =
   '보낸 값을 키체인 항목에 쓰기 시작했으므로, 그 항목에 있던 예전 값이 바뀌었을 수 있습니다. Slack 대화의 결과 메시지를 확인하세요.'
 
@@ -43,8 +43,8 @@ async function fillSecret(page: Page, v: string) {
 }
 
 async function cancel(page: Page) {
-  await page.getByRole('button', { name: '요청 취소', exact: true }).click()
-  await page.getByRole('button', { name: '요청 취소하기' }).click()
+  await page.getByRole('button', { name: '요청 거절', exact: true }).click()
+  await page.getByRole('button', { name: '요청 거절하기' }).click()
   await expect(page.getByTestId('end-screen')).toHaveAttribute('data-reason', 'cancelled')
 }
 
@@ -90,8 +90,8 @@ test.describe('RC-1: the failed save made the keychain item', () => {
     await expect(page.getByTestId('end-screen').locator('li')).toHaveText([
       '보낸 값은 저장하지 못했습니다.',
       CREATED_CANCEL,
-      'Slack 대화에도 취소 결과가 표시됩니다.',
-      '요청한 AI 모델에도 취소했다고 전달됩니다.',
+      'Slack 대화에도 거절 결과가 표시됩니다.',
+      '요청한 AI 모델에도 거절했다고 전달됩니다.',
       '나중에 다시 넣으려면 링크를 받은 Slack 대화에서 Hermes에게 다시 요청하세요.',
       '이 창을 닫아도 됩니다.',
     ])
@@ -144,7 +144,7 @@ test.describe('RC-2: the submit window passes after a retryable failure', () => 
     await page.goto(PAGE_PATH)
     const end = page.getByTestId('end-screen')
     await expect(end).toHaveAttribute('data-reason', 'deadline_passed', { timeout: 10_000 })
-    await expect(end.locator('li').nth(0)).toHaveText('값은 링크를 연 뒤 5분 안에 보내야 합니다.')
+    await expect(end.locator('li').nth(0)).toHaveText('값은 링크를 연 뒤 2초 안에 보내야 합니다.')
     await expect(end.locator('li').nth(1)).toHaveText('입력한 값은 지웠고 보내지 않았습니다.')
     await expect(end).not.toContainText('앞서 보낸 값')
     await record(page, info, 'RC-2', '한 번도 보내지 않고 시간이 지난 끝 화면(바뀌지 않음)')
@@ -160,7 +160,7 @@ test.describe('RC-2: the submit window passes after a retryable failure', () => 
     await page.getByTestId('submit').click()
     const end = page.getByTestId('end-screen')
     await expect(end).toHaveAttribute('data-reason', 'deadline_passed', { timeout: 10_000 })
-    await expect(end.locator('li').nth(0)).toHaveText('값은 링크를 연 뒤 5분 안에 보내야 합니다.')
+    await expect(end.locator('li').nth(0)).toHaveText('값은 링크를 연 뒤 4초 안에 보내야 합니다.')
   })
 
   // Review round 1, item 3: the server marks the failed save on these answers too (secure_input/server.py

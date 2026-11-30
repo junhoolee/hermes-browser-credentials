@@ -26,7 +26,7 @@ const kcLine = (o: Partial<StoreResult>): StoreResult => ({
 })
 
 const CREATED_END =
-  '보낸 값을 쓰려던 키체인 항목이 새로 만들어졌고, 이번에 넣은 값이 들어 있을 수 있습니다. Slack 대화의 취소 결과 메시지를 확인하세요.'
+  '보낸 값을 쓰려던 키체인 항목이 새로 만들어졌고, 이번에 넣은 값이 들어 있을 수 있습니다. Slack 대화의 거절 결과 메시지를 확인하세요.'
 const TOUCHED_DEADLINE =
   '보낸 값을 키체인 항목에 쓰기 시작했으므로, 그 항목에 있던 예전 값이 바뀌었을 수 있습니다. Slack 대화의 결과 메시지를 확인하세요.'
 const CREATED_DEADLINE =
@@ -54,14 +54,14 @@ describe('RC-1: a keychain item the failed save made', () => {
     expect(endText('cancelled', AGENT, { sent: true, created: true }).lines.slice(0, 3)).toEqual([
       '보낸 값은 저장하지 못했습니다.',
       CREATED_END,
-      'Slack 대화에도 취소 결과가 표시됩니다.',
+      'Slack 대화에도 거절 결과가 표시됩니다.',
     ])
   })
 
   it('the cancelled screen without it is unchanged', () => {
     expect(endText('cancelled', AGENT, { sent: true }).lines.slice(0, 2)).toEqual([
       '보낸 값은 저장하지 못했습니다.',
-      'Slack 대화에도 취소 결과가 표시됩니다.',
+      'Slack 대화에도 거절 결과가 표시됩니다.',
     ])
   })
 
@@ -83,11 +83,11 @@ describe('RC-1: a keychain item the failed save made', () => {
 
 describe('RC-2: the submit window passes after a retryable failure', () => {
   it('nothing was sent: the two first lines are unchanged', () => {
-    expect(endText('deadline_passed', AGENT).lines.slice(0, 2)).toEqual([
+    expect(endText('deadline_passed', AGENT, { submitDeadlineS: 300 }).lines.slice(0, 2)).toEqual([
       '값은 링크를 연 뒤 5분 안에 보내야 합니다.',
       '입력한 값은 지웠고 보내지 않았습니다.',
     ])
-    expect(endText('deadline_passed', AGENT, { sent: false }).lines).toEqual(endText('deadline_passed', AGENT).lines)
+    expect(endText('deadline_passed', AGENT, { sent: false, submitDeadlineS: 300 }).lines).toEqual(endText('deadline_passed', AGENT, { submitDeadlineS: 300 }).lines)
   })
 
   it('a save failed and was not retried: what was sent, then what was cleared', () => {
@@ -114,9 +114,9 @@ describe('RC-2: the submit window passes after a retryable failure', () => {
   })
 
   it('"5분 안에" stays on the screen where nothing was sent only', () => {
-    expect(endText('deadline_passed', AGENT).lines.join(' ')).toContain('5분 안에')
-    expect(endText('deadline_passed', AGENT, { sent: true }).lines.join(' ')).not.toContain('5분 안에')
-    expect(endText('deadline_passed', AGENT, { sent: true }).lines.join(' ')).not.toContain('보내지 않았습니다.')
+    expect(endText('deadline_passed', AGENT, { submitDeadlineS: 300 }).lines.join(' ')).toContain('5분 안에')
+    expect(endText('deadline_passed', AGENT, { sent: true, submitDeadlineS: 300 }).lines.join(' ')).not.toContain('5분 안에')
+    expect(endText('deadline_passed', AGENT, { sent: true, submitDeadlineS: 300 }).lines.join(' ')).not.toContain('보내지 않았습니다.')
   })
 })
 
@@ -145,7 +145,7 @@ describe('RC-3: the temporary keychain item sentence', () => {
 
   it('the cancelled screen says it after the failed save', () => {
     const t = endText('cancelled', AGENT, { sent: true, tmpLeft: true })
-    expect(t.lines.slice(0, 3)).toEqual(['보낸 값은 저장하지 못했습니다.', TMP_LEFT, 'Slack 대화에도 취소 결과가 표시됩니다.'])
+    expect(t.lines.slice(0, 3)).toEqual(['보낸 값은 저장하지 못했습니다.', TMP_LEFT, 'Slack 대화에도 거절 결과가 표시됩니다.'])
     expect(endText('cancelled', AGENT, { sent: true }).lines).not.toContain(TMP_LEFT)
   })
 

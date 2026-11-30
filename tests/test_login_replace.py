@@ -38,9 +38,14 @@ def pw() -> str:
     return "SECRET-CANARY-" + os.urandom(12).hex()
 
 
-def login(identifier="me@example.com", password=None, origin=ORIGIN, otp="", identifier_type="email"):
+def login(identifier="me@example.com", password=None, origin=ORIGIN, otp="", identifier_type="email",
+          allow=("me@example.com",)):
+    """``allow``: the server's permission to overwrite these ids (docs/protocol.md 6); these tests are about what an
+    overwrite removes, ``tests/test_overwrite_stores.py`` checks the refusal."""
     return {"kind": "login", "label": "Example", "origin": origin, "identifier_type": identifier_type,
-            "identifier": identifier, "password": password or pw(), "otp_secret": otp}
+            "identifier": identifier, "password": password or pw(), "otp_secret": otp,
+            "overwrite": {"env": False, "keychain": False, "login_identifiers": list(allow)},
+            "overwrite_identifiers": list(allow)}
 
 
 # --- test 11 ------------------------------------------------------------------------------------
@@ -113,7 +118,14 @@ def test_failure_while_removing_keeps_both_and_reports_replace_error(vault_home,
         def __init__(self, base_dir=None):
             super().__init__(base_dir=base_dir or vault_home / "vault")
 
+    calls = {"n": 0}
+    first_listing = real.list_items
+
     def boom(self, *a, **kw):
+        # add_login lists once before the write (the overwrite check, docs/protocol.md 9.2); break what follows
+        calls["n"] += 1
+        if broken == "list_items" and calls["n"] == 1:
+            return first_listing(self)
         raise OSError("disk went away")
 
     monkeypatch.setattr(Broken, broken, boom)
@@ -129,15 +141,15 @@ def _save_through_server(spec_dict, static_dir, plain):
     from starlette.testclient import TestClient
 
     from helpers.browser_client import BrowserClient
-    from helpers.fake_tailscale import FAKE_OWNER_LOGIN
     from secure_input.server import ServerContext, create_app
     from secure_input.spec import RequestSpec
 
-    ctx = ServerContext(RequestSpec.from_dict(spec_dict(kind="login", target_profile="worker")),
+    ctx = ServerContext(RequestSpec.from_dict(spec_dict(kind="login", target_profile="worker", overwrite=True)),
                         token="T" + os.urandom(24).hex(), request_id=os.urandom(16).hex(), static_dir=static_dir,
-                        public_host="h.example.ts.net", port=1, allowed_logins=[FAKE_OWNER_LOGIN])
+                        public_host="h.example.ts.net", port=1)
+    ctx.run_create_preflight()  # the page is told which ids are there (docs/protocol.md 8.3)
     http = TestClient(create_app(ctx), base_url="http://127.0.0.1:1")
-    c = BrowserClient(f"http://127.0.0.1:1/{ctx.token}/", client=http, identity=FAKE_OWNER_LOGIN)
+    c = BrowserClient(f"http://127.0.0.1:1/{ctx.token}/", client=http)
     assert c.open().status_code == 200
     r = c.submit(plain)
     assert r.status_code == 200, r.text
@@ -163,17 +175,15 @@ def test_saved_audit_line_has_replaced_and_no_id_or_value(spec_dict, static_dir,
 
 def test_tool_result_carries_replaced(hermes_root, static_dir, fake_tailscale):
     from helpers.browser_client import BrowserClient
-    from helpers.fake_tailscale import FAKE_OWNER_LOGIN
-    from test_identity import make_plugin, run_tool_in_background
-    from test_plugin import live_handle
+    from test_plugin import live_handle, make_plugin, run_bg
 
     svc = make_plugin(hermes_root, static_dir, fake_tailscale)
-    args = {"kind": "login", "purpose": "관리자 로그인", "label": "admin", "origin": ORIGIN}
+    args = {"kind": "login", "purpose": "관리자 로그인", "label": "admin", "origin": ORIGIN, "overwrite": True}
     results = []
     for _ in range(2):
-        t, box = run_tool_in_background(svc, dict(args))
+        t, box = run_bg(svc.tool_request, dict(args))
         h = live_handle(svc)
-        c = BrowserClient(h.local_url, identity=FAKE_OWNER_LOGIN)
+        c = BrowserClient(h.local_url)
         assert c.open().status_code == 200
         assert c.submit({"kind": "login", "target_profile": "default", "identifier_type": "email",
                          "identifier": "me@example.com", "password": pw(), "otp_secret": ""}).status_code == 200
@@ -187,13 +197,13 @@ def test_tool_result_carries_replaced(hermes_root, static_dir, fake_tailscale):
     assert "me@example.com" not in json.dumps(results)
 
 
-# --- test 16 -------------------------------------------------------------------------------------------
+# --- test 16 (card "overwrite check" 6.4: the old key is now kept) ---------------------------------------------
 
-def test_authenticator_key_of_old_item_is_not_carried_over(vault_home, vault):
+def test_authenticator_key_of_old_item_is_carried_over_when_the_field_is_empty(vault_home, vault):
     a = run_storage(sys.executable, vault_home, login(otp="JBSWY3DPEHPK3PXP"))
     assert a["has_otp"] is True
     b = run_storage(sys.executable, vault_home, login(otp=""))
-    assert b["replaced"] is True and b["has_otp"] is False
+    assert b["replaced"] is True and b["has_otp"] is True and b["otp_kept"] is True
     (only,) = vault.list_items()
-    assert only.id == b["item_id"] and only.has_otp is False
-    assert not vault.resolve_secret(only.id).get("otp_secret")
+    assert only.id == b["item_id"] and only.has_otp is True
+    assert vault.resolve_secret(only.id).get("otp_secret") == "JBSWY3DPEHPK3PXP"

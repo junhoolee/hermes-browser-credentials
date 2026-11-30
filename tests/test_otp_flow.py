@@ -13,7 +13,6 @@ import threading
 import pytest
 
 from helpers.browser_client import BrowserClient
-from helpers.fake_tailscale import FAKE_OWNER_LOGIN
 from test_plugin import FakeCtx, env, everything_sent, live_handle, run_bg  # noqa: F401  (fixture reuse)
 
 SITE = "https://accounts.example.com"
@@ -80,7 +79,7 @@ def test_code_goes_through_our_page_into_the_page_write(env, page, canary):  # n
     t, box = run_enter_code(svc, adapter)
     h = live_handle(svc)
     assert h.spec.kind == "otp_code" and h.spec.site == "accounts.example.com" and h.spec.profile_editable is False
-    c = BrowserClient(h.local_url, identity=FAKE_OWNER_LOGIN)
+    c = BrowserClient(h.local_url)
     assert c.open().status_code == 200
     assert c.submit({"kind": "otp_code", "code": canary}).status_code == 200
     t.join(30)
@@ -165,7 +164,7 @@ def test_handle_without_authenticator_key_goes_through_our_page(env, page, canar
     t, box = run_enter_code(svc, adapter, {"handle": handle})
     h = live_handle(svc)
     assert h.spec.kind == "otp_code" and h.spec.site == "accounts.example.com"
-    c = BrowserClient(h.local_url, identity=FAKE_OWNER_LOGIN)
+    c = BrowserClient(h.local_url)
     assert c.open().status_code == 200
     assert c.submit({"kind": "otp_code", "code": canary}).status_code == 200
     t.join(30)

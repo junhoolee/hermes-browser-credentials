@@ -18,10 +18,11 @@ export function useSecondsLeft(deadline: number | null, totalSeconds: number): n
   return Math.min(totalSeconds, Math.max(0, Math.ceil((deadline - now) / 1000)))
 }
 
-export function Countdown({ seconds }: { seconds: number }) {
+/** `warnAt`: the seconds left at which the clock turns urgent (duration.ts warnAt, the same point App warns at). */
+export function Countdown({ seconds, warnAt }: { seconds: number; warnAt: number }) {
   const m = Math.floor(seconds / 60)
   const s = seconds % 60
-  const urgent = seconds <= 60
+  const urgent = seconds <= warnAt
   return (
     <p
       className={cn(
@@ -29,6 +30,7 @@ export function Countdown({ seconds }: { seconds: number }) {
         urgent ? 'bg-seal text-sheet' : 'bg-sheet text-ink',
       )}
       data-testid="countdown"
+      data-urgent={urgent}
     >
       <Clock aria-hidden="true" className="size-4" />
       {/* The ticking digits are hidden from screen readers; a spoken form is given instead. */}

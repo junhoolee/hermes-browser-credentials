@@ -2,7 +2,16 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { ShieldCheck } from 'lucide-react'
 
 import { Countdown, useSecondsLeft } from '@/components/Countdown'
-import { ApiKeyForm, LoginForm, OtpForm, SecretForm, type FormProps } from '@/components/CredentialForms'
+import {
+  ApiKeyForm,
+  KeychainPasswordForm,
+  KeychainUnlockForm,
+  LoginForm,
+  OtpForm,
+  SecretForm,
+  type FormProps,
+} from '@/components/CredentialForms'
+import type { SendNote } from '@/components/form-parts'
 import { RequestSummary } from '@/components/RequestSummary'
 import { DoneScreen, EndScreen } from '@/components/Screens'
 import { chosenStores, initialSelection, profileMatters, type StoreSelection } from '@/components/StoreList'
@@ -13,9 +22,14 @@ import {
   endReasonFor,
   FORM,
   formErrorText,
+  keychainFileAlert,
   mainCreated,
+  newLink,
   OPENING,
+  REASON_TEXT,
   requestBand,
+  STORE_NAME,
+  STORES,
   storageFailedAlert,
   storeUnavailableAlert,
   TIMER,
@@ -25,7 +39,9 @@ import {
   type StoreAlert,
 } from '@/lib/copy'
 import { encryptSubmission } from '@/lib/crypto'
-import type { EndReason, OpenResponse, Plaintext, StoreName, StoreResult, UnavailableStore } from '@/lib/types'
+import { warnAt } from '@/lib/duration'
+import { blockedStores, overwriteWarnings } from '@/lib/overwrite'
+import { isKeychainFileKind, type EndReason, type OpenResponse, type Plaintext, type StoreName, type StoreResult, type UnavailableStore } from '@/lib/types'
 
 type Phase =
   | { t: 'opening' }
@@ -38,12 +54,40 @@ const FORMS: Record<OpenResponse['kind'], (p: FormProps) => React.JSX.Element> =
   login: LoginForm,
   secret: SecretForm,
   otp_code: OtpForm,
+  keychain_password: KeychainPasswordForm,
+  keychain_unlock: KeychainUnlockForm,
 }
 
 /** Server error codes that close the page (everything except the retryable ones, types.ts RETRYABLE). */
 const TERMINAL = new Set(['bad_sid', 'replayed', 'deadline_passed', 'too_many_attempts', 'already_submitted', 'saving_in_progress'])
 
 const NO_SELECTION: StoreSelection = { env: false, hermes_vault: false, keychain: false }
+
+/** Overwrite warnings and the reason the page cannot send, for right above the send button (protocol 화면이 보여 줄 것). */
+function sendNotes(
+  open: OpenResponse,
+  sel: StoreSelection,
+  profile: string,
+  failed: Partial<Record<StoreName, string>>,
+): { notes: SendNote[]; blocked: boolean } {
+  // The warning sits far from its store's row, so it starts with the store's name (UI review M1).
+  const notes: SendNote[] = overwriteWarnings(open, sel, profile, failed).map((w) => ({
+    testId: w.store === 'env' ? 'env-exists' : 'keychain-overwrite',
+    text: `${STORE_NAME[w.store]}: ${w.text}`,
+  }))
+  const on = chosenStores(open, sel)
+  const stuck = blockedStores(open, profile).filter((s) => on.includes(s))
+  if (stuck.length) {
+    const fixed = stuck.every((s) => open.target.stores.find((r) => r.store === s)?.fixed)
+    const names = stuck.map((s) => STORE_NAME[s]).join(', ')
+    notes.push({
+      testId: 'overwrite-blocked',
+      text: `${names}: ${STORES.overwriteBlocked} ${fixed ? newLink(open.requester) : '그 저장 위치를 끄면 보낼 수 있습니다.'}`,
+      block: true,
+    })
+  }
+  return { notes, blocked: stuck.length > 0 }
+}
 
 export default function App() {
   const [phase, setPhase] = useState<Phase>({ t: 'opening' })
@@ -55,8 +99,12 @@ export default function App() {
   const [failed, setFailed] = useState<Partial<Record<StoreName, string>>>({})
   const [profile, setProfile] = useState('')
   const [announce, setAnnounce] = useState('')
+  const [wrongPassword, setWrongPassword] = useState(0)
+  // keychain_password, keychain_unlock: the keychain changed since the link opened or is gone (422 store_unavailable,
+  // protocol 3.2). Sending again cannot help, so the page stops offering it.
+  const [stale, setStale] = useState(false)
   const warned = useRef(false)
-  // For the cancelled and submit time passed screens (R3-2, RC-1 to RC-3): whether the server answered a submit of
+  // For the rejected and submit time passed screens (R3-2, RC-1 to RC-3): whether the server answered a submit of
   // this page (sent), whether a value sent was refused or not saved and could be sent again (failedSave:
   // store_unavailable, masked_value or a storage_failed that is not result unknown, the answers on which the server
   // ends window_passed_after_failed_save, secure_input/lifecycle.py), and what those answers' keychain lines said: the
@@ -74,7 +122,7 @@ export default function App() {
     setSending(false)
     setFormError(null)
     setStoreAlert(null)
-    setPhase({ t: 'end', reason, message, open, facts })
+    setPhase({ t: 'end', reason, message, open, facts: { ...facts, submitDeadlineS: open?.submit_deadline_s ?? facts?.submitDeadlineS } })
     setAnnounce(END_HEADING[reason])
   }, [])
 
@@ -89,7 +137,9 @@ export default function App() {
       },
       (e: unknown) => {
         if (!live) return
-        end(e instanceof ApiError ? endReasonFor(e.code) : 'unreachable')
+        // A 410 expired names the request's open window (protocol 3.1); an older server may leave it out.
+        if (e instanceof ApiError) end(endReasonFor(e.code), undefined, undefined, { openDeadlineS: e.openDeadlineS })
+        else end('unreachable')
       },
     )
     return () => {
@@ -110,10 +160,10 @@ export default function App() {
     return () => window.removeEventListener('beforeunload', guard)
   }, [formOpen])
 
-  const seconds = useSecondsLeft(
-    phase.t === 'form' ? phase.deadline : null,
-    phase.t === 'form' ? phase.open.submit_deadline_s : 0,
-  )
+  const total = phase.t === 'form' ? phase.open.submit_deadline_s : 0
+  const seconds = useSecondsLeft(phase.t === 'form' ? phase.deadline : null, total)
+  // The one warning and the urgent clock come at the same point (duration.ts warnAt).
+  const warnPoint = warnAt(total)
 
   // Kinds that are stored go through "saving" on the server (plan 5.7); a one-time code does not.
   const saving = sending && phase.t === 'form' && phase.open.kind !== 'otp_code'
@@ -123,15 +173,15 @@ export default function App() {
   // that passed while saving closes the page right away (plan 4.1).
   useEffect(() => {
     if (phase.t !== 'form' || seconds === null) return
-    if (seconds <= 60 && seconds > 0 && !warned.current) {
+    if (seconds <= warnPoint && seconds > 0 && !warned.current) {
       warned.current = true
-      setAnnounce(TIMER.oneMinute)
+      setAnnounce(TIMER.warn(seconds))  // the time left now: a clock that jumped past warnPoint says so
     }
     if (seconds === 0 && !sending) {
       const { failedSave, touched, created, tmpLeft } = answered.current
       end('deadline_passed', undefined, phase.open, { sent: failedSave, touched, created, tmpLeft })
     }
-  }, [seconds, phase, sending, end])
+  }, [seconds, phase, sending, end, warnPoint])
 
   const onSend = useCallback(
     async (pt: Plaintext): Promise<boolean> => {
@@ -148,7 +198,8 @@ export default function App() {
         const result = await submitRequest(body)
         // Only whether a setup key was sent is passed on, never the key itself.
         const withOtpSecret = pt.kind === 'login' && !!pt.otp_secret
-        const text = doneText(open, result, pt.kind === 'otp_code' ? '' : pt.target_profile, withOtpSecret, keychainFacts())
+        const chosen = 'target_profile' in pt ? pt.target_profile : ''
+        const text = doneText(open, result, chosen, withOtpSecret, keychainFacts())
         setSending(false)
         setPhase({ t: 'done', open, text })
         setAnnounce(text.heading)
@@ -182,6 +233,15 @@ export default function App() {
           // This answer carries the store lines, so the page can say a temporary keychain item may be left (R3-3);
           // they are already in keychainFacts, with those of the earlier answers (RC2-1).
           end('result_unknown', undefined, open, keychainFacts())
+        } else if (e instanceof ApiError && e.code === 'wrong_password') {
+          // keychain_password, keychain_unlock: the password field says it and is emptied (CredentialForms).
+          setWrongPassword((n) => n + 1)
+          setAnnounce(REASON_TEXT.wrong_password)
+        } else if (e instanceof ApiError && e.code === 'store_unavailable' && isKeychainFileKind(open.kind)) {
+          const alert = keychainFileAlert(typeof e.data?.reason === 'string' ? e.data.reason : '')
+          setStale(true)
+          setStoreAlert(alert)
+          setAnnounce(alert.title)
         } else if (e instanceof ApiError && e.code === 'store_unavailable') {
           const list = (Array.isArray(e.data?.stores) ? e.data.stores : []) as UnavailableStore[]
           setFailed(Object.fromEntries(list.map((s) => [s.store, s.reason])))
@@ -227,6 +287,8 @@ export default function App() {
 
   const open = phase.t === 'opening' ? undefined : phase.open
   const Form = phase.t === 'form' ? FORMS[phase.open.kind] : null
+  const chosenProfile = phase.t === 'form' ? profile || phase.open.target.profile : ''
+  const send = phase.t === 'form' ? sendNotes(phase.open, selection, chosenProfile, failed) : { notes: [], blocked: false }
 
   return (
     // viewport-fit=cover lets the page run under the notch in landscape; the safe-area padding keeps text clear of it.
@@ -238,8 +300,8 @@ export default function App() {
               <ShieldCheck aria-hidden="true" className="size-5 text-route" />
               {open ? requestBand(open.kind) : 'Hermes 일회용 입력 페이지'}
             </p>
-            {/* The time left stays in view while saving too, so the saving line's "남은 시간은 저장 중에도 줄지만" points at it (plan 4.1, reader round 5, V3). */}
-            {phase.t === 'form' && seconds !== null && <Countdown seconds={seconds} />}
+            {/* The time left stays in view while saving too: the server finishes a save that runs past it (plan 4.1). */}
+            {phase.t === 'form' && seconds !== null && <Countdown seconds={seconds} warnAt={warnPoint} />}
           </div>
           <div aria-hidden="true" className="envelope-tint h-3 border-b border-line" />
         </header>
@@ -255,8 +317,8 @@ export default function App() {
             <div className="grid gap-9 lg:grid-cols-[minmax(0,1.1fr)_minmax(0,1fr)] lg:gap-12">
               <RequestSummary
                 open={phase.open}
-                profile={profile || phase.open.target.profile}
-                stores={{ selection, onToggle, disabled: sending, noneError, failed }}
+                profile={chosenProfile}
+                stores={{ selection, onToggle, disabled: sending, noneError, failed, blocked: blockedStores(phase.open, chosenProfile) }}
               />
               <div className="border-t border-line pt-7 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-12">
                 <Form
@@ -271,6 +333,9 @@ export default function App() {
                   onNoStores={onNoStores}
                   saving={saving}
                   storeAlert={storeAlert}
+                  notes={send.notes}
+                  blocked={send.blocked || stale}
+                  wrongPassword={wrongPassword}
                 />
               </div>
             </div>

@@ -52,13 +52,10 @@ class BrowserClient:
     """Talks to ``<base_url>`` (which ends with ``/<token>/``) like the UI would."""
 
     def __init__(self, base_url: str, origin: Optional[str] = "auto", client: Optional[httpx.Client] = None,
-                 timeout: float = 30.0, identity: Optional[str] = None):
-        """``identity``: send ``Tailscale-User-Login: <identity>`` on every API call, as Tailscale Serve
-        does for the account that opened the link (only needed when talking to 127.0.0.1 directly)."""
+                 timeout: float = 30.0):
         if not base_url.endswith("/"):
             raise ValueError("base_url must end with /")
         self.base_url = base_url
-        self.identity = identity
         if origin == "auto":
             u = httpx.URL(base_url)
             default_port = {"http": 80, "https": 443}[u.scheme]
@@ -79,8 +76,6 @@ class BrowserClient:
     def post(self, rel: str, body: Any, headers: Optional[dict] = None) -> httpx.Response:
         content = body if isinstance(body, (bytes, str)) else json.dumps(body)
         hdrs = dict(headers or self._headers())
-        if self.identity is not None and not any(k.lower() == "tailscale-user-login" for k in hdrs):
-            hdrs["Tailscale-User-Login"] = self.identity
         return self.http.post(self.base_url + rel, content=content, headers=hdrs)
 
     def open(self) -> httpx.Response:
@@ -95,7 +90,7 @@ class BrowserClient:
         dict as given."""
         assert self.opened is not None, "open() first"
         if (auto_stores and isinstance(plaintext, dict) and "stores" not in plaintext
-                and plaintext.get("kind") != "otp_code"):
+                and plaintext.get("kind") not in ("otp_code", "keychain_password", "keychain_unlock")):
             plaintext = dict(plaintext, stores=selected_stores(self.opened))
         return encrypt_submission(self.opened, plaintext)
 

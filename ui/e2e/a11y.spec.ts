@@ -4,11 +4,13 @@
 //   input A2 (both stores on) and with both switched off / input D2 (new keychain item) /
 //   input D3 (listed item the keychain does not have) / storage-failed alert (keychain item touched) /
 //   storage-failed alert (temporary item may be left) / saving / store-unavailable error / done partly saved /
-//   end screens "link already opened", "Tailscale account not allowed", "request cancelled", "submit time passed",
-//   "submit time passed after a failed save", "cancelled after a failed save that made the item", "too many attempts
+//   end screens "link already opened", "request rejected", "submit time passed",
+//   "submit time passed after a failed save", "rejected after a failed save that made the item", "too many attempts
 //   after failed saves that made the item" and "result unknown" / done saved to .env after a keychain-only send that
-//   made the item.
-// 28 screens x 2 sizes (chromium-mobile 390x844, chromium-desktop 1280x800) x 2 schemes = 112 scans.
+//   made the item / keychain password (first password) input and done, keychain password (current asked) input,
+//   keychain unlock input and done / login id already saved (overwrite allowed, blocked) / api key with a .env
+//   value the request may not overwrite.
+// 35 screens x 2 sizes (chromium-mobile 390x844, chromium-desktop 1280x800) x 2 schemes = 140 scans.
 // serious + critical must be 0. Each worker writes test-results/axe/<project>-<worker>.json;
 // e2e/merge-axe.ts combines them into ui/captures/axe-results.json and axe-summary.md.
 // The axe record is taken on Chromium only, so it holds exactly one scan per screen, size and scheme;
@@ -94,8 +96,11 @@ for (const scheme of ['light', 'dark'] as const) {
         await mockServer(page, s)
         await page.goto(PAGE_PATH)
         await expect(page.getByTestId('credential-form')).toBeVisible()
-        // The folded authenticator-key section is scanned open, so its field is measured too.
-        if (s === 'B') await page.getByRole('button', { name: '인증 앱 설정 키 추가(선택)' }).click()
+        // The 2FA key explanation is scanned open, so the panel is measured too.
+        if (s === 'B') {
+          await page.getByTestId('info-toggle').click()
+          await expect(page.getByTestId('info-panel')).toBeVisible()
+        }
         await scan(page, info.project.name, `${s}-input`, scheme)
         await fillAndSubmit(page, s)
         await scan(page, info.project.name, `${s}-done`, scheme)
@@ -211,8 +216,8 @@ for (const scheme of ['light', 'dark'] as const) {
       await mockServer(page, 'D', { submitReplies: [kcFail({ main_created: true })] })
       await page.goto(PAGE_PATH)
       await sendSecret(page)
-      await page.getByRole('button', { name: '요청 취소', exact: true }).click()
-      await page.getByRole('button', { name: '요청 취소하기' }).click()
+      await page.getByRole('button', { name: '요청 거절', exact: true }).click()
+      await page.getByRole('button', { name: '요청 거절하기' }).click()
       await expect(page.getByTestId('end-screen')).toContainText('새로 만들어졌고')
       await scan(page, info.project.name, 'end-cancelled-created', scheme)
     })
@@ -291,18 +296,66 @@ for (const scheme of ['light', 'dark'] as const) {
       await scan(page, info.project.name, 'end-opened', scheme)
     })
 
-    test('end screen: opened on a device whose Tailscale account is not allowed', async ({ page }, info) => {
-      await mockServer(page, 'A', { openReply: { status: 403, body: { ok: false, error_code: 'identity_not_allowed' } } })
+    // Copy review 2026-11-28: the keychain password screens and the overwrite warnings by the send button.
+    test('keychain password: first password, then done', async ({ page }, info) => {
+      await mockServer(page, 'E')
       await page.goto(PAGE_PATH)
-      await expect(page.getByTestId('end-screen')).toHaveAttribute('data-reason', 'identity_denied')
-      await scan(page, info.project.name, 'end-denied', scheme)
+      await expect(page.getByTestId('credential-form')).toBeVisible()
+      await scan(page, info.project.name, 'E-input', scheme)
+      await page.getByLabel('새 비밀번호', { exact: true }).fill('SECRET-CANARY-axe-kc')
+      await page.getByLabel('새 비밀번호 확인', { exact: true }).fill('SECRET-CANARY-axe-kc')
+      await page.getByTestId('submit').click()
+      await expect(page.getByTestId('done-screen')).toBeVisible()
+      await scan(page, info.project.name, 'E-done', scheme)
+    })
+
+    test('keychain password: changed before, so the current password is asked', async ({ page }, info) => {
+      await mockServer(page, 'E2')
+      await page.goto(PAGE_PATH)
+      await expect(page.getByLabel('지금 비밀번호', { exact: true })).toBeVisible()
+      await scan(page, info.project.name, 'E2-input', scheme)
+    })
+
+    test('keychain unlock: input, then done', async ({ page }, info) => {
+      await mockServer(page, 'F')
+      await page.goto(PAGE_PATH)
+      await expect(page.getByTestId('credential-form')).toBeVisible()
+      await scan(page, info.project.name, 'F-input', scheme)
+      await page.getByLabel('비밀번호', { exact: true }).fill('SECRET-CANARY-axe-kc')
+      await page.getByTestId('submit').click()
+      await expect(page.getByTestId('done-screen')).toBeVisible()
+      await scan(page, info.project.name, 'F-done', scheme)
+    })
+
+    test('login: an id already saved, overwrite allowed (warning by the send button)', async ({ page }, info) => {
+      await mockServer(page, 'B2')
+      await page.goto(PAGE_PATH)
+      await page.getByLabel('이메일 주소').fill('tester@example.com')
+      await expect(page.getByTestId('login-overwrite')).toBeVisible()
+      await scan(page, info.project.name, 'B2-input-overwrite', scheme)
+    })
+
+    test('login: an id already saved, overwrite not allowed (send blocked)', async ({ page }, info) => {
+      await mockServer(page, 'B3')
+      await page.goto(PAGE_PATH)
+      await page.getByLabel('이메일 주소').fill('tester@example.com')
+      await expect(page.getByTestId('login-blocked')).toBeVisible()
+      await expect(page.getByTestId('submit')).toBeDisabled()
+      await scan(page, info.project.name, 'B3-input-blocked', scheme)
+    })
+
+    test('api key: .env has a value the request may not overwrite', async ({ page }, info) => {
+      await mockServer(page, 'A3')
+      await page.goto(PAGE_PATH)
+      await expect(page.getByTestId('store-overwrite-blocked')).toBeVisible()
+      await scan(page, info.project.name, 'A3-input', scheme)
     })
 
     test('end screen: request cancelled', async ({ page }, info) => {
       await mockServer(page, 'A')
       await page.goto(PAGE_PATH)
-      await page.getByRole('button', { name: '요청 취소', exact: true }).click()
-      await page.getByRole('button', { name: '요청 취소하기' }).click()
+      await page.getByRole('button', { name: '요청 거절', exact: true }).click()
+      await page.getByRole('button', { name: '요청 거절하기' }).click()
       await expect(page.getByTestId('end-screen')).toHaveAttribute('data-reason', 'cancelled')
       await scan(page, info.project.name, 'end-cancelled', scheme)
     })

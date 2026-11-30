@@ -2,7 +2,9 @@
 // (https://<host>/<token>/), so './api/open' resolves under the token path.
 
 import type { SubmitBody } from './crypto'
-import type { OpenResponse, SubmitResult } from './types'
+import { isKeychainFileKind, type Kind, type OpenResponse, type SubmitResult } from './types'
+
+const KINDS: Kind[] = ['api_key', 'login', 'otp_code', 'secret', 'keychain_password', 'keychain_unlock']
 
 export class ApiError extends Error {
   readonly status: number
@@ -10,6 +12,8 @@ export class ApiError extends Error {
   readonly serverMessage?: string
   /** The whole error reply, for the fields a code carries (A.8: `stores`, `result_unknown`). */
   readonly data: Record<string, unknown> | null
+  /** 410 expired of api/open: the request's open window in seconds (protocol 3.1). Only a positive whole number. */
+  readonly openDeadlineS?: number
 
   constructor(status: number, code: string, serverMessage?: string, data: Record<string, unknown> | null = null) {
     super(code)
@@ -17,6 +21,8 @@ export class ApiError extends Error {
     this.code = code
     this.serverMessage = serverMessage
     this.data = data
+    const o = data?.open_deadline_s
+    if (typeof o === 'number' && Number.isInteger(o) && o > 0) this.openDeadlineS = o
   }
 }
 
@@ -52,7 +58,10 @@ function isOpenResponse(d: unknown): d is OpenResponse {
   return (
     o.v === 2 &&
     typeof o.request_id === 'string' &&
-    (o.kind === 'api_key' || o.kind === 'login' || o.kind === 'otp_code' || o.kind === 'secret') &&
+    typeof o.kind === 'string' &&
+    KINDS.includes(o.kind as Kind) &&
+    // The keychain file kinds name their keychain in target.keychain_file (protocol 3.1).
+    (!isKeychainFileKind(o.kind as Kind) || typeof (t?.keychain_file as Record<string, unknown> | undefined)?.name === 'string') &&
     typeof o.purpose === 'string' &&
     typeof o.label === 'string' &&
     !!r &&

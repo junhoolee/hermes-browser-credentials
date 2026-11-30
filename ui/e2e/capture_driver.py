@@ -4,8 +4,8 @@
 Starts ONE real secure-input request (``start_request``: real server process, real storage grandchild,
 built page from ``secure_input/static``) in a throwaway hermes_root with profiles default, worker and sage,
 and a fake ``tailscale`` binary, so the page is reached on ``http://127.0.0.1:<port>/<token>/``.
-Only the fake owner account may use the link: the browser sends ``Tailscale-User-Login`` itself
-(``extraHTTPHeaders`` in the specs), as Tailscale Serve would.
+The server does not check the Tailscale account (parent card of the timeout settings), so any browser that
+reaches the address may open the link once.
 The request uses the fixed scenarios A, B, C of the UI review card.
 
     --scenario A|B|C        which request to make
@@ -40,7 +40,7 @@ sys.dont_write_bytecode = True
 # Like the gateway: RequestSpec checks env names with hermes_cli.config (appended: never shadows the repo).
 sys.path.append(os.environ.get("SECURE_INPUT_HERMES_AGENT_DIR") or str(Path.home() / ".hermes" / "hermes-agent"))
 
-from helpers.fake_tailscale import OWNER_HEADER, FakeTailscale  # noqa: E402
+from helpers.fake_tailscale import FakeTailscale  # noqa: E402
 from secure_input.launcher import start_request  # noqa: E402
 from secure_input.serve import ServeManager  # noqa: E402
 from secure_input.spec import RequestSpec  # noqa: E402
@@ -87,7 +87,7 @@ def main() -> int:
         if args.mode == "opened":
             # Someone (here: the driver) already opened the link once.
             req = urllib.request.Request(handle.local_url + "api/open", data=b"{}", method="POST",
-                                         headers={"Content-Type": "application/json", **OWNER_HEADER})
+                                         headers={"Content-Type": "application/json"})
             with urllib.request.urlopen(req, timeout=10) as r:
                 deadline = json.loads(r.read().decode("utf-8")).get("submit_deadline_s")
         emit({"event": "ready", "local_url": handle.local_url, "mode": args.mode, "opened_by_driver": deadline is not None})

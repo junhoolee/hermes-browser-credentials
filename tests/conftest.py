@@ -159,6 +159,11 @@ def _isolated_home(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("HERMES_HOME", str(home / ".hermes-not-used"))
     monkeypatch.setenv("PYTHONDONTWRITEBYTECODE", "1")
     monkeypatch.delenv("SECURE_INPUT_TAILSCALE_BIN", raising=False)
+    # The check tool's keychain_file looks at a keychain folder: never the real ~/Library/Keychains in a test.
+    from secure_input import plugin as _plugin
+    monkeypatch.setattr(_plugin, "KEYCHAIN_DIR", str(home / "no-keychains"))
+    monkeypatch.setattr(_plugin, "LOCK_PROBE", lambda path: "missing")
+    monkeypatch.setattr(_plugin, "KEYCHAIN_SECURITY", str(home / "no-security"))
     yield home
 
 

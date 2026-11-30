@@ -2,8 +2,16 @@
 
 import re
 
+# Link time limits: these two are the defaults; the settings open_timeout_seconds and submit_timeout_seconds
+# (secure_input/timeouts.py) choose a value from the MIN..MAX range per request.
 OPEN_TTL_S = 60
 SUBMIT_TTL_S = 300
+OPEN_TTL_MIN_S = 15
+OPEN_TTL_MAX_S = 600
+SUBMIT_TTL_MIN_S = 60
+SUBMIT_TTL_MAX_S = 3600
+# An active-request record older than open + submit + this margin is swept even if its server still runs.
+STALE_MARGIN_S = 120
 MAX_SUBMIT_ATTEMPTS = 5
 MAX_ACTIVE_REQUESTS = 3
 PROTOCOL_VERSION = 2
@@ -14,14 +22,26 @@ MAX_BODY_BYTES = 64 * 1024
 SHUTDOWN_GRACE_S = 2.0
 READY_TIMEOUT_S = 20.0
 
-KINDS = ("api_key", "login", "otp_code", "secret")
+KINDS = ("api_key", "login", "otp_code", "secret", "keychain_password", "keychain_unlock")
+# The requesting profile's keychain file (docs/protocol.md 8.4, 8.6): change its password, or open it with one.
+KEYCHAIN_FILE_KINDS = ("keychain_password", "keychain_unlock")
 LOGIN_IDENTIFIER_TYPES = ("email", "phone", "username")
 
 # Storage targets (plan appendix A.1). STORE_NAMES is the order of the page's rows and of the writes.
 STORE_NAMES = ("env", "hermes_vault", "keychain")
-KIND_STORES = {"api_key": ("env", "keychain"), "login": ("hermes_vault",), "secret": ("keychain",), "otp_code": ()}
-KIND_DEFAULT_STORES = {"api_key": ("env",), "login": ("hermes_vault",), "secret": ("keychain",), "otp_code": ()}
+KIND_STORES = {"api_key": ("env", "keychain"), "login": ("hermes_vault",), "secret": ("keychain",), "otp_code": (),
+               "keychain_password": (), "keychain_unlock": ()}
+KIND_DEFAULT_STORES = {"api_key": ("env",), "login": ("hermes_vault",), "secret": ("keychain",), "otp_code": (),
+                       "keychain_password": (), "keychain_unlock": ()}
 STORE_TIMEOUT_S = {"env": 10.0, "hermes_vault": 30.0, "keychain": 20.0}
+
+
+def kind_store_timeout_s(kind: str) -> float:
+    """The store time of ``kind``: the sum of its stores' ``STORE_TIMEOUT_S``; the keychain-file kinds have no store
+    and use the keychain store's limit (their work is ``security`` calls on the profile's keychain file)."""
+    if kind in KEYCHAIN_FILE_KINDS:
+        return float(STORE_TIMEOUT_S["keychain"])
+    return float(sum(STORE_TIMEOUT_S[s] for s in KIND_STORES[kind]))
 PREFLIGHT_AT_CREATE_TIMEOUT_S = 10.0
 WAIT_MARGIN_S = 10.0
 CANCEL_MARGIN_S = 5.0

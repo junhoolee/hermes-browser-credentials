@@ -30,7 +30,7 @@ discover_plugins(force=True)
 mgr = get_plugin_manager()
 from tools.registry import registry
 tools = {}
-for name in ("secure_input_request", "secure_input_enter_code"):
+for name in ("secure_input_check", "secure_input_request", "secure_input_enter_code"):
     entry = registry.get_entry(name, scope=mgr.scope_key)
     tools[name] = None if entry is None else entry.toolset
 loaded = {k: bool(v.enabled) for k, v in mgr._plugins.items() if k == "secure-input"}
@@ -84,7 +84,8 @@ def main() -> int:
         return 1
     dir_on, dir_off = on["directives"], off["directives"]
     ok = (on["plugins"].get("secure-input") is True
-          and on["tools"] == {"secure_input_request": "secure_input", "secure_input_enter_code": "secure_input"}
+          and on["tools"] == {"secure_input_check": "secure_input", "secure_input_request": "secure_input",
+                              "secure_input_enter_code": "secure_input"}
           and on["command_secure_input"] and "pre_tool_call" in on["hooks"]
           and dir_on["enter_code"] and dir_on["enter_code"][0] == "block"
           and dir_on["save_login"] and dir_on["save_login"][0] == "block"

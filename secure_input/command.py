@@ -3,7 +3,12 @@
     /secure-input key <ENV_VAR> [--profile <프로필>] [--purpose "<문구>"] [--label "<이름표>"]
     /secure-input login <https://사이트> [--label "<이름표>"] [--profile <프로필>] [--purpose "<문구>"]
     /secure-input secret <keychain_item> [--label "<이름표>"] [--profile <프로필>] [--purpose "<문구>"]
+    /secure-input keychain-password [--purpose "<문구>"]
+    /secure-input keychain-unlock [--purpose "<문구>"]
     /secure-input help
+
+``keychain-password`` and ``keychain-unlock`` act on this conversation's profile keychain only (docs/protocol.md
+11.6); they take no ``--profile``, ``--label`` or ``--overwrite``.
 
 Only names travel through here (variable names, a site address, a keychain item name, a profile name). No value
 is ever typed on the command line: the value goes into the one-time page. There is no option that picks stores:
@@ -22,17 +27,22 @@ from .profiles import PROFILE_NAME_RE
 from .spec import ENV_VAR_RE, SpecError, normalize_origin
 
 USAGE = """사용법:
-  /secure-input key <ENV_VAR> [--profile <프로필>] [--purpose "<문구>"] [--label "<이름표>"]
-  /secure-input login <https://사이트> [--label "<이름표>"] [--profile <프로필>] [--purpose "<문구>"]
-  /secure-input secret <keychain_item> [--label "<이름표>"] [--profile <프로필>] [--purpose "<문구>"]
+  /secure-input key <ENV_VAR> [--profile <프로필>] [--purpose "<문구>"] [--label "<이름표>"] [--overwrite]
+  /secure-input login <https://사이트> [--label "<이름표>"] [--profile <프로필>] [--purpose "<문구>"] [--overwrite]
+  /secure-input secret <keychain_item> [--label "<이름표>"] [--profile <프로필>] [--purpose "<문구>"] [--overwrite]
+  /secure-input keychain-password [--purpose "<문구>"]
+  /secure-input keychain-unlock [--purpose "<문구>"]
   /secure-input help
 Slack에서는 / 대신 ! 를 씁니다(!secure-input key EXA_API_KEY).
 값은 명령에 적지 않습니다. 명령은 일회용 입력 페이지 링크를 보내고, 값은 그 페이지에만 입력합니다.
 --profile 을 생략하면 이 대화의 프로필에 저장합니다.
 secret 은 Mac 키체인에 저장할 비밀번호입니다. <keychain_item> 에는 허용 목록의 id 나 새 이름(영문 소문자, 숫자, -)을 적습니다.
-저장 위치는 입력 페이지에서 고릅니다."""
+저장 위치는 입력 페이지에서 고릅니다.
+이미 값이 있으면 요청을 만들지 않습니다. 덮어쓰려면 --overwrite 를 붙입니다(login 은 같은 아이디의 로그인을 덮어씁니다).
+keychain-password 는 이 대화 프로필의 키체인 비밀번호를 바꾸고, keychain-unlock 은 잠긴 그 키체인을 엽니다."""
 
 _OPTIONS = ("--profile", "--purpose", "--label")
+_FLAGS = ("--overwrite",)
 
 
 class CommandError(ValueError):
@@ -48,7 +58,7 @@ class CommandError(ValueError):
 
 @dataclass(frozen=True)
 class ParsedCommand:
-    action: str  # "key" | "login" | "secret" | "help"
+    action: str  # "key" | "login" | "secret" | "keychain-password" | "keychain-unlock" | "help"
     kind: Optional[str] = None
     env_var: Optional[str] = None
     origin: Optional[str] = None
@@ -56,6 +66,7 @@ class ParsedCommand:
     profile: Optional[str] = None  # None: the session's profile
     purpose: str = ""
     label: str = ""
+    overwrite: bool = False  # --overwrite: the user agrees to overwrite a value that is already there
 
 
 def https_origin(value: str) -> Optional[str]:
@@ -79,6 +90,22 @@ def https_origin(value: str) -> Optional[str]:
         return None
 
 
+KEYCHAIN_FILE_ACTIONS = {"keychain-password": "keychain_password", "keychain-unlock": "keychain_unlock"}
+
+
+def _parse_keychain_file(action: str, rest: list) -> ParsedCommand:
+    """``keychain-password`` / ``keychain-unlock`` [``--purpose``]: nothing else (docs/protocol.md 11.6). An empty
+    ``purpose`` means the plugin's default sentence."""
+    purpose = ""
+    if rest:
+        if rest[0] != "--purpose" or len(rest) != 2:
+            raise CommandError(f"{action} 에는 --purpose 만 쓸 수 있습니다.")
+        purpose = rest[1]
+        if not purpose.strip() or len(purpose) > 200 or "\n" in purpose:
+            raise CommandError("--purpose 는 한 줄 1-200자로 적습니다.")
+    return ParsedCommand(action=action, kind=KEYCHAIN_FILE_ACTIONS[action], purpose=purpose)
+
+
 def parse_command(raw: str) -> ParsedCommand:
     try:
         words = shlex.split(raw or "")
@@ -89,16 +116,24 @@ def parse_command(raw: str) -> ParsedCommand:
             raise CommandError("help 뒤에는 인자를 붙이지 않습니다.")
         return ParsedCommand(action="help")
     action, rest = words[0], words[1:]
+    if action in KEYCHAIN_FILE_ACTIONS:
+        return _parse_keychain_file(action, rest)
     if action not in ("key", "login", "secret"):
-        raise CommandError("알 수 없는 하위 명령입니다. key, login, secret, help 중 하나를 쓰세요.")
+        raise CommandError("알 수 없는 하위 명령입니다. key, login, secret, keychain-password, keychain-unlock, help 중 하나를 "
+                           "쓰세요.")
     positional: list[str] = []
     opts: dict[str, str] = {}
+    overwrite = False
     i = 0
     while i < len(rest):
         w = rest[i]
+        if w in _FLAGS:
+            overwrite = True
+            i += 1
+            continue
         if w.startswith("--"):
             if w not in _OPTIONS:
-                raise CommandError("알 수 없는 옵션이 있습니다. --profile, --purpose, --label 만 쓸 수 있습니다.")
+                raise CommandError("알 수 없는 옵션이 있습니다. --profile, --purpose, --label, --overwrite 만 쓸 수 있습니다.")
             if i + 1 >= len(rest):
                 raise CommandError(f"{w} 뒤에 값이 없습니다.")
             opts[w[2:]] = rest[i + 1]
@@ -138,4 +173,4 @@ def parse_command(raw: str) -> ParsedCommand:
     if not label.strip() or len(label) > 80:
         raise CommandError("--label 은 1-80자로 적습니다.")
     return ParsedCommand(action=action, kind=kind, env_var=env_var, origin=origin, keychain_item=keychain_item,
-                         profile=profile, purpose=purpose, label=label)
+                         profile=profile, purpose=purpose, label=label, overwrite=overwrite)

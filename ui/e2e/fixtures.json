@@ -18,7 +18,7 @@
           "scope": "mac", "ident": "hermes-secure-input.exa-api-key", "available": true, "unavailable_reason": null, "exists": false }
       ],
       "keychain": { "id": "exa-api-key", "service": "hermes-secure-input.exa-api-key", "account": "hermes-secure-input",
-                    "listed": false, "new_item": true, "label": null, "used_by": null }
+                    "listed": false, "new_item": true, "label": null, "used_by": null, "keychain_file": "hermes-default" }
     }
   },
   "A2": {
@@ -41,7 +41,7 @@
           "scope": "mac", "ident": "hermes-secure-input.exa-api-key", "available": true, "unavailable_reason": null, "exists": true }
       ],
       "keychain": { "id": "exa-api-key", "service": "hermes-secure-input.exa-api-key", "account": "hermes-secure-input",
-                    "listed": false, "new_item": false, "label": null, "used_by": null }
+                    "listed": false, "new_item": false, "label": null, "used_by": null, "keychain_file": "hermes-default" }
     }
   },
   "B": {
@@ -115,7 +115,7 @@
           "scope": "mac", "ident": "hermes-secure-input.backup-archive", "available": true, "unavailable_reason": null, "exists": false }
       ],
       "keychain": { "id": "backup-archive", "service": "hermes-secure-input.backup-archive", "account": "hermes-secure-input",
-                    "listed": false, "new_item": true, "label": null, "used_by": null }
+                    "listed": false, "new_item": true, "label": null, "used_by": null, "keychain_file": "hermes-default" }
     }
   },
   "D3": {
@@ -137,6 +137,121 @@
       ],
       "keychain": { "id": "deploy-signing", "service": "deploy-signing", "account": "deploy",
                     "listed": true, "new_item": false, "label": "배포 서명 키 비밀번호", "used_by": "배포 스크립트" }
+    }
+  },
+  "A3": {
+    "kind": "api_key",
+    "purpose": "Exa 웹 검색 도구를 쓰려면 API 키가 필요합니다",
+    "label": "Exa API 키",
+    "requester": { "type": "agent", "profile": "default" },
+    "target": {
+      "profile": "default",
+      "profiles": ["default", "worker", "sage"],
+      "profile_editable": true,
+      "env_var": "EXA_API_KEY",
+      "origin": null,
+      "site": null,
+      "overwrite": false,
+      "stores": [
+        { "store": "env", "selected": false, "fixed": false, "by": null, "reason": null, "needed": false,
+          "scope": "profile", "ident": "EXA_API_KEY", "available": true, "unavailable_reason": null, "exists": true,
+          "overwrite_allowed": false },
+        { "store": "keychain", "selected": true, "fixed": false, "by": "agent", "reason": "검색 스크립트는 이 키를 Mac 키체인에서 읽습니다",
+          "needed": true, "scope": "mac", "ident": "hermes-secure-input.exa-api-key", "available": true, "unavailable_reason": null,
+          "exists": false, "overwrite_allowed": false }
+      ],
+      "keychain": { "id": "exa-api-key", "service": "hermes-secure-input.exa-api-key", "account": "hermes-secure-input",
+                    "listed": false, "new_item": true, "label": null, "used_by": null, "keychain_file": "hermes-default" }
+    }
+  },
+  "B2": {
+    "kind": "login",
+    "purpose": "쇼핑몰 관리자 페이지의 비밀번호가 바뀌어 새로 저장해야 합니다",
+    "label": "예시 쇼핑몰 관리자",
+    "requester": { "type": "agent", "profile": "worker" },
+    "target": {
+      "profile": "worker",
+      "profiles": ["default", "worker", "sage"],
+      "profile_editable": true,
+      "env_var": null,
+      "origin": "https://admin.example.com",
+      "site": null,
+      "overwrite": true,
+      "existing_identifiers": ["tester@example.com"],
+      "stores": [
+        { "store": "hermes_vault", "selected": true, "fixed": true, "by": "default", "reason": null, "needed": false,
+          "scope": "profile", "ident": "https://admin.example.com", "available": true, "unavailable_reason": null, "exists": true,
+          "overwrite_allowed": false }
+      ]
+    }
+  },
+  "B3": {
+    "kind": "login",
+    "purpose": "쇼핑몰 관리자 페이지를 점검하려면 로그인 정보가 필요합니다",
+    "label": "예시 쇼핑몰 관리자",
+    "requester": { "type": "agent", "profile": "worker" },
+    "target": {
+      "profile": "worker",
+      "profiles": ["default", "worker", "sage"],
+      "profile_editable": true,
+      "env_var": null,
+      "origin": "https://admin.example.com",
+      "site": null,
+      "overwrite": false,
+      "existing_identifiers": ["tester@example.com"],
+      "stores": [
+        { "store": "hermes_vault", "selected": true, "fixed": true, "by": "default", "reason": null, "needed": false,
+          "scope": "profile", "ident": "https://admin.example.com", "available": true, "unavailable_reason": null, "exists": true,
+          "overwrite_allowed": false }
+      ]
+    }
+  },
+  "E": {
+    "kind": "keychain_password",
+    "purpose": "키체인의 처음 비밀번호는 프로필 이름이라 바꿔야 합니다",
+    "label": "default 프로필 키체인 비밀번호",
+    "requester": { "type": "agent", "profile": "default" },
+    "target": {
+      "profile": "default",
+      "profiles": ["default"],
+      "profile_editable": false,
+      "env_var": null,
+      "origin": null,
+      "site": null,
+      "stores": [],
+      "keychain_file": { "name": "hermes-default", "exists": true, "needs_current": false }
+    }
+  },
+  "E2": {
+    "kind": "keychain_password",
+    "purpose": "키체인 비밀번호를 정기적으로 바꿉니다",
+    "label": "default 프로필 키체인 비밀번호",
+    "requester": { "type": "user", "profile": "default" },
+    "target": {
+      "profile": "default",
+      "profiles": ["default"],
+      "profile_editable": false,
+      "env_var": null,
+      "origin": null,
+      "site": null,
+      "stores": [],
+      "keychain_file": { "name": "hermes-default", "exists": true, "needs_current": true }
+    }
+  },
+  "F": {
+    "kind": "keychain_unlock",
+    "purpose": "키체인이 잠겨 Exa API 키를 저장하지 못했습니다",
+    "label": "default 프로필 키체인 잠금 해제",
+    "requester": { "type": "agent", "profile": "default" },
+    "target": {
+      "profile": "default",
+      "profiles": ["default"],
+      "profile_editable": false,
+      "env_var": null,
+      "origin": null,
+      "site": null,
+      "stores": [],
+      "keychain_file": { "name": "hermes-default", "exists": true, "needs_current": true }
     }
   }
 }

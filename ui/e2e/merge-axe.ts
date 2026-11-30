@@ -2,7 +2,7 @@
 //   ui/captures/axe-results.json  (every scan, every violation with its nodes)
 //   ui/captures/axe-summary.md    (violations per screen by impact)
 // and the same two files into docs/ui-review/, which the screen review record (web-design-guidelines.md) cites.
-// Skips writing when the run did not cover all 112 scans (e.g. a filtered run), so a partial run never
+// Skips writing when the run did not cover all 140 scans (e.g. a filtered run), so a partial run never
 // overwrites the full record. The output holds no timestamps, so an unchanged page gives unchanged files.
 
 import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
@@ -11,7 +11,7 @@ import path from 'node:path'
 const PROJECTS: Record<string, string> = { 'chromium-mobile': '390x844', 'chromium-desktop': '1280x800' }
 const SCREENS: Record<string, string> = {
   'A-input': '입력 화면, 시나리오 A(API 키)',
-  'B-input': '입력 화면, 시나리오 B(로그인, 인증 앱 설정 키 칸 펼침)',
+  'B-input': '입력 화면, 시나리오 B(로그인, 2차 인증 키 설명 펼침)',
   'C-input': '입력 화면, 시나리오 C(일회용 코드)',
   'D-input': '입력 화면, 시나리오 D(비밀번호, 허용 목록의 기존 키체인 항목, 덮어쓰기 안내)',
   'B-input-changed': '입력 화면, 시나리오 B에서 요청한 쪽과 다른 프로필과 아이디 종류를 고름(프로필 경고 줄 표시)',
@@ -31,8 +31,15 @@ const SCREENS: Record<string, string> = {
   'A2-done-partial': '완료 화면, 일부만 저장(시나리오 A2)',
   'A2-done-after-created': '완료 화면, 키체인에만 보낸 값이 새 항목을 만들고 실패한 뒤 .env에 저장(시나리오 A2, 2차 재확인 RC2-1)',
   'end-opened': '끝 화면: 이미 열린 링크',
-  'end-denied': '끝 화면: 허용되지 않은 Tailscale 계정',
-  'end-cancelled': '끝 화면: 요청 취소',
+  'end-cancelled': '끝 화면: 요청 거절',
+  'E-input': '입력 화면, 시나리오 E(키체인 비밀번호 바꾸기, 처음 비밀번호인 상태)',
+  'E-done': '완료 화면, 시나리오 E',
+  'E2-input': '입력 화면, 시나리오 E2(키체인 비밀번호 바꾸기, 지금 비밀번호 칸 있음)',
+  'F-input': '입력 화면, 시나리오 F(키체인 잠금 해제)',
+  'F-done': '완료 화면, 시나리오 F',
+  'B2-input-overwrite': '입력 화면, 시나리오 B2(저장된 아이디를 넣음, 덮어쓰기 허용: 보내기 버튼 위 경고)',
+  'B3-input-blocked': '입력 화면, 시나리오 B3(저장된 아이디를 넣음, 덮어쓰기 허용 안 됨: 보내기 막힘)',
+  'A3-input': '입력 화면, 시나리오 A3(.env에 값이 있고 덮어쓰기 허용 안 됨)',
   'end-timeout': '끝 화면: 제출 시간 지남',
   'end-timeout-after-failed': '끝 화면: 저장 실패 뒤 다시 보내지 않고 제출 시간 지남(재확인 RC-2)',
   'end-cancelled-created': '끝 화면: 키체인 항목을 새로 만든 저장 실패 뒤 취소(재확인 RC-1)',

@@ -31,16 +31,20 @@ from typing import Any, Callable, Optional
 from urllib.parse import unquote
 
 from .audit import AuditLog
-from .config import (KIND_STORES, LOGIN_IDENTIFIER_TYPES, MAX_BODY_BYTES, OPEN_TTL_S, PROTOCOL_VERSION,
-                     SECURITY_HEADERS, STORE_NAMES, SUBMIT_TTL_S)
+from .config import (KEYCHAIN_FILE_KINDS, KIND_STORES, LOGIN_IDENTIFIER_TYPES, MAX_BODY_BYTES, PROTOCOL_VERSION,
+                     SECURITY_HEADERS, STORE_NAMES)
 from .crypto import CryptoFormatError, DecryptError, ServerKey, b64u_decode, b64u_encode
 from .lifecycle import HTTP_STATUS, Lifecycle, LifecycleError
 from .profiles import ProfileError, list_profiles, resolve_profile_home
 from .spec import RequestSpec
-from .storage import _masked_value_check, run_storage, save_outcome
+from .storage import _masked_value_check, keychain_ident, run_storage, save_outcome, store_fields
 from .stores import placements
 from .stores.base import PARENT_ONLY_FIELDS
+from .stores.keychain_file import lock_after as keychain_lock_after
+from .stores.keychain_file import name_for as keychain_file_name
+from .stores.keychain_file import password_ok as keychain_password_ok
 from .notify import tmp_may_be_left
+from .timeouts import server_ttl
 from .validation import is_clean_single_line, is_keychain_value
 
 MESSAGES = {
@@ -57,6 +61,7 @@ MESSAGES = {
     "already_submitted": "이미 제출이 끝난 요청입니다.",
     "saving_in_progress": "저장 중입니다. 저장이 끝날 때까지 기다려 주세요.",
     "store_unavailable": "지금 쓸 수 없는 저장 위치가 있어 아무 데도 저장하지 않았습니다.",
+    "wrong_password": "비밀번호가 맞지 않습니다. 다시 입력해 주세요.",
     "not_found": "찾을 수 없습니다.",
     "gone": "이 링크는 더 이상 쓸 수 없습니다.",
     "bad_origin": "허용되지 않은 출처의 요청입니다.",
@@ -64,25 +69,15 @@ MESSAGES = {
     "payload_too_large": "요청이 너무 큽니다.",
     "method_not_allowed": "허용되지 않은 요청 방식입니다.",
     "internal_error": "서버 오류가 났습니다. 다시 시도해 주세요.",
-    "identity_required": "Tailscale 계정을 확인할 수 없는 접속입니다. Tailscale에 로그인한 기기에서 링크를 여세요.",
-    "identity_not_allowed": "이 Tailscale 계정으로는 이 링크를 쓸 수 없습니다. 요청한 사람의 계정으로 로그인한 기기에서 여세요.",
 }
 EXTRA_STATUS = {"not_found": 404, "gone": 410, "bad_origin": 403, "unsupported_media_type": 415,
-                "payload_too_large": 413, "method_not_allowed": 405, "internal_error": 500,
-                "identity_required": 403, "identity_not_allowed": 403}
-IDENTITY_HEADER = "tailscale-user-login"
-MAX_DENIAL_AUDIT_LINES = 5  # per request: later identity denials are answered but not logged
+                "payload_too_large": 413, "method_not_allowed": 405, "internal_error": 500}
 
 MAX_VALUE_CHARS = 8192
 
 
 class PayloadError(ValueError):
     pass
-
-
-def normalize_login(value) -> str:
-    """Tailscale login names compare without surrounding spaces and case (``Alice@Example.com`` == ``alice@example.com``)."""
-    return value.strip().lower() if isinstance(value, str) else ""
 
 
 def _iso(dt: datetime) -> str:
@@ -126,12 +121,14 @@ class ServerContext:
                  clock: Callable[[], float] = time.monotonic, wall: Callable[[], datetime] = _wall_now,
                  store: Optional[StoreFn] = None, on_terminal: Optional[TerminalCallback] = None,
                  python: str = sys.executable, profiles: Optional[list[str]] = None,
-                 ttls: Optional[dict] = None, allowed_logins: Optional[list[str]] = None,
-                 allow_no_identity_header: bool = False, masked_check: Optional[Callable] = None):
+                 ttls: Optional[dict] = None, masked_check: Optional[Callable] = None,
+                 keychain_lock_after_s: Any = None):
         self.spec = spec
-        self.allow_no_identity_header = allow_no_identity_header is True
-        self.allowed_logins = frozenset(n for n in (normalize_login(x) for x in (allowed_logins or ())) if n)
-        self.denials_logged = 0
+        # docs/protocol.md 1.4: the plugin read and checked the setting; checked again here (silently: 300).
+        self.keychain_lock_after_s = keychain_lock_after(keychain_lock_after_s)
+        # Reasons a store was not usable at the create-time check or a submit (e.g. keychain_locked): the end report
+        # carries them so the agent's note can say why (docs/protocol.md 11).
+        self.unavailable_reasons: set = set()
         self.token = token
         self.request_id = request_id
         self.static_dir = Path(static_dir).resolve()
@@ -139,10 +136,10 @@ class ServerContext:
         self.port = port
         self.prefix = f"/{token}/"
         self.allowed_origins = {f"https://{public_host}", f"http://127.0.0.1:{port}"}
-        ttls = ttls or {}
-        # Test-only overrides may shorten the windows, never lengthen them past the contract.
-        self.lc = Lifecycle(clock, open_ttl=min(float(ttls.get("open", OPEN_TTL_S)), OPEN_TTL_S),
-                            submit_ttl=min(float(ttls.get("submit", SUBMIT_TTL_S)), SUBMIT_TTL_S))
+        ttls = ttls if isinstance(ttls, dict) else {}
+        # The request's limits (launcher: settings, or test overrides); timeouts.server_ttl cuts them to the maximum.
+        self.lc = Lifecycle(clock, open_ttl=server_ttl("open", ttls.get("open")),
+                            submit_ttl=server_ttl("submit", ttls.get("submit")))
         self.key = ServerKey()
         self.wall = wall
         self.profiles = profiles if profiles is not None else list_profiles(spec.hermes_root)
@@ -157,11 +154,18 @@ class ServerContext:
         self.terminal_reported = False
         # Create-time check (A.6): until it ran, a store counts as available with an unknown ``exists``.
         self.store_status = {s: {"available": True, "reason": None, "exists": None} for s in KIND_STORES[spec.kind]}
+        # Login ids of the requested profile and origin the create-time check found (docs/protocol.md 8.3): sent to
+        # the page as ``existing_identifiers`` and the ids a permitted overwrite may replace. Never logged.
+        self.existing_identifiers: list = []
         self.save_thread: Optional[threading.Thread] = None
         self.written_rows: Optional[list] = None  # rows of the last save that reached the write phase (A.13)
         self.made_items: set = set()  # keychain services a failed save of this request made (RC-1)
         # RC2-1: what any save of this request left in its keychain item, for the end report (memory only).
         self.kc_left = {"main_touched": False, "main_created": False, "tmp_left": False}
+        # keychain_password, keychain_unlock (docs/protocol.md 3.1): what the open answer tells the page about the
+        # profile's keychain file; a keychain_password save is refused when the file no longer matches it.
+        unlock = spec.kind == "keychain_unlock"
+        self.keychain_file = {"exists": unlock, "needs_current": unlock}
 
     def __repr__(self) -> str:
         return f"ServerContext(request_id={self.request_id})"
@@ -189,6 +193,8 @@ class ServerContext:
             full.setdefault("stores", self.written_rows)
         if left is not None:
             full["keychain_left"] = dict(left)
+        if self.unavailable_reasons:
+            full["unavailable_reasons"] = sorted(self.unavailable_reasons)
         if state not in ("saved", "delivered"):
             full.setdefault("reason", self.lc.detail)
         if self.on_terminal:
@@ -216,26 +222,24 @@ class ServerContext:
     # -- stores ------------------------------------------------------------------------
     def _store_fields(self, chosen) -> dict:
         """The naming fields of the chosen stores for the storage process (A.9). Never a value."""
-        s = self.spec
-        out: dict = {}
-        if "env" in chosen:
-            out["env_var"] = s.env_var
-        if "hermes_vault" in chosen:
-            out.update(label=s.label, origin=s.origin)
-        if "keychain" in chosen:
-            kc = s.keychain or {}
-            out["keychain"] = (None if kc.get("id") is None
-                               else {"service": kc["service"], "account": kc["account"], "listed": kc["listed"]})
-        return out
+        return store_fields(self.spec, chosen)
+
+    def _keychain_fields(self, profile: str) -> dict:
+        """The profile whose keychain file the plugin's own item goes to, and the lock setting (docs/protocol.md
+        8.4): every storage request carries them."""
+        return {"profile": profile, "keychain_lock_after_seconds": self.keychain_lock_after_s}
 
     def run_create_preflight(self) -> None:
         """The create-time check (A.6): one storage process with ``phase: "preflight"`` over every store of the
         kind, in the requested profile, limited to ``PREFLIGHT_AT_CREATE_TIMEOUT_S``. A store without a check line
-        is ``available: false``, ``store_timeout``. The 60 s open window starts when this returns."""
+        is ``available: false``, ``store_timeout``. The open window starts when this returns. ``keychain_password``
+        instead reads the profile's keychain file once (``phase: "inspect"``, docs/protocol.md 8.6)."""
+        if self.spec.kind == "keychain_password":
+            self.keychain_file = self._inspect_keychain_file()
         chosen = list(KIND_STORES[self.spec.kind])
         if chosen:
             request = {"phase": "preflight", "kind": self.spec.kind, "stores": chosen, "request_id": self.request_id,
-                       **self._store_fields(chosen)}
+                       **self._store_fields(chosen), **self._keychain_fields(self.spec.target_profile)}
             missing = "store_timeout"
             try:
                 raw = self.store(resolve_profile_home(self.spec.target_profile, self.spec.hermes_root), request)
@@ -249,39 +253,92 @@ class ServerContext:
                     self.store_status[s] = {"available": False, "reason": missing, "exists": None}
                 else:
                     ok = line.get("available") is True
+                    if not ok and isinstance(line.get("reason"), str):
+                        self.unavailable_reasons.add(line["reason"])
                     self.store_status[s] = {"available": ok, "reason": None if ok else line.get("reason"),
                                             "exists": line.get("exists") if line.get("exists") in (True, False)
                                             else None}
+                    ids = line.get("identifiers")
+                    if s == "hermes_vault" and isinstance(ids, list):
+                        self.existing_identifiers = [i for i in ids if isinstance(i, str)]
         self.lc.restart_open_clock()
 
+    def _inspect_keychain_file(self) -> dict:
+        """``{"exists", "needs_current"}`` of the requested profile's keychain file: ``needs_current`` when its state
+        is ``changed``. A check that does not answer counts as no file; the save compares again (8.6)."""
+        request = {"phase": "inspect", "kind": self.spec.kind, "stores": [], "request_id": self.request_id,
+                   **self._keychain_fields(self.spec.target_profile)}
+        try:
+            raw = self.store(resolve_profile_home(self.spec.target_profile, self.spec.hermes_root), request)
+        except Exception:  # health: allow BLE001 - ProfileError or a storage failure: not known
+            raw = {}
+        line = (raw or {}).get("keychain_file") or {}
+        return {"exists": line.get("exists") is True, "needs_current": line.get("password_state") == "changed"}
+
+    def open_keychain_file(self) -> dict:
+        """``target.keychain_file`` of the open answer for the keychain-file kinds (docs/protocol.md 3.1)."""
+        return {"name": keychain_file_name(self.spec.target_profile), **self.keychain_file}
+
+    def _row_exists(self, name: str):
+        """``exists`` of an open answer row: what the create-time check found (``None``: not known)."""
+        kc = self.spec.keychain or {}
+        if name == "keychain" and kc.get("id") is None:
+            return None
+        return self.store_status[name]["exists"]
+
     def open_stores(self) -> list[dict]:
-        """``target.stores`` of the open answer (A.6)."""
+        """``target.stores`` of the open answer (A.6). ``overwrite_allowed``: an ``env`` or ``keychain`` row that
+        holds a value and a request that may overwrite it (docs/protocol.md 6); a ``hermes_vault`` row never (the
+        page compares the login id with ``target.existing_identifiers``)."""
         kc = self.spec.keychain or {}
         out = []
         for row in self.spec.stores:
             name = row["store"]
             st = self.store_status[name]
             ident = {"env": self.spec.env_var, "hermes_vault": self.spec.origin, "keychain": kc.get("service")}[name]
-            exists = st["exists"] if name == "env" or (name == "keychain" and kc.get("id") is not None) else None
+            exists = self._row_exists(name)
+            allowed = name != "hermes_vault" and exists is True and self.spec.overwrite
             out.append(dict(row, scope="mac" if name == "keychain" else "profile", ident=ident,
                             available=st["available"], unavailable_reason=None if st["available"] else st["reason"],
-                            exists=exists))
+                            exists=exists, overwrite_allowed=allowed))
         return out
+
+    def overwrite_permission(self, profile: str) -> dict:
+        """What a save may overwrite (docs/protocol.md 6): only what the page was told about. A target may be
+        overwritten when the request has ``overwrite``, the save goes to the requested profile and the create-time
+        check found the target (a login: its id). A keychain item an earlier failed save of this request made
+        (``made_items``) held no value before this request and may always be written again."""
+        same = self.spec.overwrite and profile == self.spec.target_profile
+        kc = self.spec.keychain or {}
+        made = kc.get("service") is not None and kc.get("service") in self.made_items
+        return {"env": bool(same and "env" in self.store_status and self._row_exists("env") is True),
+                "keychain": bool(made or (same and "keychain" in self.store_status
+                                          and self._row_exists("keychain") is True)),
+                "login_identifiers": list(self.existing_identifiers) if same else []}
 
     def open_keychain(self) -> dict:
         """``target.keychain`` of the open answer (A.6)."""
         kc = self.spec.keychain
         exists = self.store_status["keychain"]["exists"]
         new_item = kc["id"] is not None and not kc["listed"] and exists is False
+        own_file = None if kc["listed"] or kc["id"] is None else f"hermes-{self.spec.target_profile}"
         return {"id": kc["id"], "service": kc["service"], "account": kc["account"], "listed": kc["listed"],
-                "new_item": new_item, "label": kc["label"], "used_by": kc["used_by"]}
+                "new_item": new_item, "label": kc["label"], "used_by": kc["used_by"], "keychain_file": own_file}
 
     def save_request(self, payload: dict, masked_checked: bool) -> dict:
         """The storage process' stdin for a submit (A.9). Holds the value: pass it on and drop it."""
         kind = self.spec.kind
         chosen = payload["stores"]
+        if kind in KEYCHAIN_FILE_KINDS:  # docs/protocol.md 8.2, 8.6
+            req = {"phase": "save", "kind": kind, "stores": [], "request_id": self.request_id,
+                   **self._keychain_fields(payload["target_profile"])}
+            if kind == "keychain_password":
+                req["expected"] = dict(self.keychain_file)
+            req.update({k: payload[k] for k in ("new_password", "current_password", "password") if k in payload})
+            return req
         req = {"phase": "save", "kind": kind, "stores": chosen, "request_id": self.request_id,
-               **self._store_fields(chosen)}
+               **self._store_fields(chosen), **self._keychain_fields(payload["target_profile"]),
+               "overwrite": self.overwrite_permission(payload["target_profile"])}
         if kind == "api_key":
             req.update(env_var=self.spec.env_var, value=payload["value"], masked_check=masked_checked)
         elif kind == "secret":
@@ -294,8 +351,7 @@ class ServerContext:
         kc = self.spec.keychain or {}
         return {"env": {"env_var": self.spec.env_var, "profile": profile},
                 "hermes_vault": {"origin": self.spec.origin, "profile": profile},
-                "keychain": {"service": kc.get("service"), "account": kc.get("account"),
-                             "listed": kc.get("listed") is True}}
+                "keychain": keychain_ident(kc if kc.get("id") is not None else {}, profile)}
 
     def start_save(self, home: Path, request: dict, chosen: list, profile: str) -> concurrent.futures.Future:
         """Run the save in the storage thread. The future gets ``(http status, answer body)``."""
@@ -315,7 +371,10 @@ class ServerContext:
                 raw = dict(_NO_RESULT)
             request.clear()
             with self._end_lock:
-                result = self._apply_save(save_outcome(chosen, raw, self._row_ident(profile)), profile)
+                if self.spec.kind in KEYCHAIN_FILE_KINDS:
+                    result = self._apply_keychain_file(raw, profile)
+                else:
+                    result = self._apply_save(save_outcome(chosen, raw, self._row_ident(profile)), profile)
         except Exception:  # health: allow BLE001 - never leave the request in saving
             with self._end_lock:
                 if self.lc.state == "saving":
@@ -422,6 +481,7 @@ class ServerContext:
                                  detail={"stores": [_audit_row(r) for r in rows]} if out["wrote"] else None)
             return _error_body("deadline_passed")
         if cat == "unavailable":
+            self.unavailable_reasons.update(u["reason"] for u in out["unavailable"] if isinstance(u.get("reason"), str))
             self.audit.write("failed", detail={"error_code": "store_unavailable", "stores": out["unavailable"],
                                                "attempt": self.lc.failures, "final": False}, profile=profile)
             return 422, {"ok": False, "error_code": "store_unavailable", "message": MESSAGES["store_unavailable"],
@@ -430,6 +490,53 @@ class ServerContext:
             return self.fail("masked_value", profile)
         return self.fail("storage_failed", profile, body_extra={"result_unknown": False, "stores": public},
                          audit_extra={"stores": [_audit_row(r) for r in rows]})
+
+    def _apply_keychain_file(self, raw: dict, profile: str) -> tuple[int, dict]:
+        """docs/protocol.md 6.3 for ``keychain_password`` and ``keychain_unlock``: the storage process' one
+        ``keychain_file`` line. Done: ``saved`` with ``storage.action``. Not known (no line, the time limit, a
+        ``security`` call past its limit): ``failed``. Otherwise nothing changed and the request goes back to
+        ``opened``: ``wrong_password`` (counts), ``keychain_state_changed`` / ``keychain_missing`` (422
+        ``store_unavailable``, does not count), any other word (``storage_failed``, counts)."""
+        line = raw.get("keychain_file") if isinstance(raw.get("keychain_file"), dict) else None
+        deferred = self.lc.deferred
+        detail: dict = {"stores": [], "partial": False}
+        if deferred is not None:
+            detail["deferred"] = deferred[0]
+        name = keychain_file_name(profile)
+        if line is not None and line.get("ok") is True:
+            action = line.get("action")
+            self.lc.end_saving("saved")
+            storage = {"type": "keychain_file", "keychain_file": name, "action": action, "profile": profile}
+            state = line.get("password_state") if line.get("password_state") in ("initial", "changed") else None
+            file_meta: dict = {"name": name, "password_state": state}
+            if self.spec.kind == "keychain_unlock":  # the auto-lock time the file has (docs/protocol.md 11.5)
+                secs = line.get("lock_after_seconds")
+                file_meta["lock_after_seconds"] = (secs if isinstance(secs, int) and not isinstance(secs, bool)
+                                                   and secs >= 0 else None)
+            self.report_terminal(meta={"partial": False, "stores": [], "storage": storage,
+                                       "keychain_file": file_meta},
+                                 profile=profile, detail=dict(detail, action=action))
+            return 200, {"ok": True, "result": {"status": "saved", "partial": False, "stores": [],
+                                                "storage": storage, "label": self.spec.label}}
+        error = line.get("error") if line is not None and isinstance(line.get("error"), str) else None
+        if line is None or error in (None, "keychain_timeout"):
+            unknown = "store_timeout" if raw.get("timed_out") or error == "keychain_timeout" else "no_result"
+            self.lc.end_saving("failed", unknown)
+            self.report_terminal(meta={"partial": False, "stores": []}, profile=profile, detail=detail)
+            return 422, {"ok": False, "error_code": "storage_failed", "message": MESSAGES["storage_failed"],
+                         "result_unknown": True, "stores": []}
+        if self.lc.end_saving("retry") != "opened":  # outside the window: the deferred reason, or expired
+            self.report_terminal(profile=profile)
+            return _error_body("deadline_passed")
+        if error in ("keychain_state_changed", "keychain_missing"):
+            self.audit.write("failed", detail={"error_code": "store_unavailable", "reason": error,
+                                               "attempt": self.lc.failures, "final": False}, profile=profile)
+            return 422, {"ok": False, "error_code": "store_unavailable", "message": MESSAGES["store_unavailable"],
+                         "stores": [], "reason": error}
+        if error == "wrong_password":
+            return self.fail("wrong_password", profile)
+        return self.fail("storage_failed", profile, body_extra={"result_unknown": False, "stores": []},
+                         audit_extra={"reason": error})
 
     def fail(self, code: str, profile: Optional[str], body_extra: Optional[dict] = None,
              audit_extra: Optional[dict] = None) -> tuple[int, dict]:
@@ -482,6 +589,8 @@ class ServerContext:
             if not code or any(ord(c) < 32 or ord(c) == 127 for c in code):
                 raise PayloadError("code")
             return {"kind": kind, "target_profile": self.spec.target_profile, "code": code}
+        if kind in KEYCHAIN_FILE_KINDS:
+            return self._validate_keychain_file(data)
 
         allowed = {"api_key": {"kind", "target_profile", "value", "stores"},
                    "secret": {"kind", "target_profile", "value", "stores"},
@@ -511,6 +620,23 @@ class ServerContext:
                 "identifier": text("identifier", limit=512).strip() or self._raise("identifier"),
                 "password": text("password", limit=4096), "otp_secret": text("otp_secret", required=False, limit=1024),
                 "stores": stores}
+
+    def _validate_keychain_file(self, data: dict) -> dict:
+        """docs/protocol.md 4: ``keychain_password`` sends ``new_password`` and, only when the open answer said
+        ``needs_current``, ``current_password``; ``keychain_unlock`` sends ``password``. Every one keeps the keychain
+        password rule; ``target_profile`` is the requested profile. The confirmation box stays on the page."""
+        if self.spec.kind == "keychain_password":
+            names = ("new_password",) + (("current_password",) if self.keychain_file["needs_current"] else ())
+        else:
+            names = ("password",)
+        if set(data) != {"kind", "target_profile", *names}:
+            raise PayloadError("fields")
+        if data.get("target_profile") != self.spec.target_profile:
+            raise PayloadError("target_profile")
+        if not all(keychain_password_ok(data.get(n)) for n in names):
+            raise PayloadError("password")
+        return {"kind": self.spec.kind, "target_profile": self.spec.target_profile, "stores": [],
+                **{n: data[n] for n in names}}
 
     @staticmethod
     def _raise(name: str):
@@ -614,6 +740,9 @@ def create_app(ctx: ServerContext, on_response_sent: Optional[Callable[[], None]
             opened = ctx.lc.open(sid)
         except LifecycleError as exc:
             ctx.report_end()
+            if exc.code == "expired":  # the page says how long the link could be opened (docs/protocol.md 5)
+                status, body = _error_body(exc.code)
+                return _json_response(status, dict(body, open_deadline_s=int(ctx.lc.open_ttl)), after_terminal())
             return _error(exc.code, after_terminal())
         del opened
         opened_at = ctx.wall()
@@ -621,9 +750,13 @@ def create_app(ctx: ServerContext, on_response_sent: Optional[Callable[[], None]
         s = ctx.spec
         target = {"profile": s.target_profile, "profiles": list(ctx.profiles),
                   "profile_editable": s.profile_editable, "env_var": s.env_var, "origin": s.origin,
-                  "site": s.site, "stores": ctx.open_stores()}
+                  "site": s.site, "stores": ctx.open_stores(), "overwrite": s.overwrite}
         if "keychain" in KIND_STORES[s.kind]:
             target["keychain"] = ctx.open_keychain()
+        if s.kind in KEYCHAIN_FILE_KINDS:
+            target["keychain_file"] = ctx.open_keychain_file()
+        if s.kind == "login":
+            target["existing_identifiers"] = list(ctx.existing_identifiers)
         return _json_response(200, {
             "v": PROTOCOL_VERSION, "request_id": ctx.request_id, "kind": s.kind,
             "purpose": s.purpose, "label": s.label,
@@ -738,15 +871,6 @@ def create_app(ctx: ServerContext, on_response_sent: Optional[Callable[[], None]
         ctx.report_terminal()
         return _json_response(200, {"ok": True, "result": {"status": "cancelled"}}, after_terminal())
 
-    def check_identity(request: Request) -> Optional[str]:
-        """Error code when the Tailscale account that sent this API call may not use the link."""
-        values = request.headers.getlist(IDENTITY_HEADER)
-        if not values:
-            return None if ctx.allow_no_identity_header else "identity_required"
-        if len(values) != 1 or normalize_login(values[0]) not in ctx.allowed_logins:
-            return "identity_not_allowed"
-        return None
-
     async def app(scope, receive, send):
         if scope["type"] != "http":
             return
@@ -761,13 +885,6 @@ def create_app(ctx: ServerContext, on_response_sent: Optional[Callable[[], None]
                 return _error("not_found")
             rel = path[len(ctx.prefix):]
             if rel.startswith("api/") or rel == "api":
-                denied = check_identity(request)
-                if denied is not None:
-                    # Not consumed, not counted as a failed attempt; the account name is never logged.
-                    if ctx.denials_logged < MAX_DENIAL_AUDIT_LINES:
-                        ctx.denials_logged += 1
-                        ctx.audit.write("open_denied", detail={"reason": denied})
-                    return _error(denied)
                 if request.method != "POST":
                     return _error("method_not_allowed")
                 name = rel[len("api/"):]
@@ -821,7 +938,7 @@ def _pid_alive(pid: int) -> bool:
 def main() -> int:
     import uvicorn
 
-    from .serve import ServeError, ServeManager
+    from .serve import FunnelNotAllowed, ServeError, ServeManager
 
     class _Server(uvicorn.Server):
         """uvicorn re-raises SIGTERM after shutdown (0.41.0 ``capture_signals``), so the process would die with
@@ -859,8 +976,7 @@ def main() -> int:
     ctx = ServerContext(spec, token=token, request_id=request_id, static_dir=cfg["static_dir"],
                         public_host=cfg["public_host"], port=port, on_terminal=on_terminal,
                         python=cfg.get("python") or sys.executable, ttls=cfg.get("ttls"),
-                        allowed_logins=[x for x in cfg.get("allowed_logins") or [] if isinstance(x, str)],
-                        allow_no_identity_header=cfg.get("allow_no_identity_header") is True)
+                        keychain_lock_after_s=cfg.get("keychain_lock_after_s"))
 
     config = uvicorn.Config(create_app(ctx, on_response_sent=stop.set), log_level="warning", access_log=False,
                             server_header=False, date_header=False, lifespan="off", ws="none",
@@ -868,9 +984,16 @@ def main() -> int:
     server = _Server(config)
 
     serve_added = False
+    funnel = cfg.get("funnel") is True
     try:
-        serve.add(token, port)
+        if funnel:
+            serve.add(token, port, funnel=True)
+        else:
+            serve.add(token, port)
         serve_added = True
+    except FunnelNotAllowed as exc:  # never falls back to Serve: the link would not open where it was promised
+        ctx.abort("failed", "funnel_not_allowed")
+        sys.stderr.write(f"secure-input: {exc}\n")
     except ServeError as exc:
         ctx.abort("failed", "serve_add_failed")
         sys.stderr.write(f"secure-input: {exc}\n")

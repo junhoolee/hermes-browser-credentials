@@ -11,9 +11,12 @@ Three measurements, written to docs/plans/storage-targets-impl-probes/live_tails
    local port is added before each run; only that path is removed). All 5 must be under 4 s (plan 5.7).
 
 The real server, storage process, keychain module and ``/usr/bin/security`` are used (helpers of
-``scripts/real_roundtrip_v2.py``). The page side is ``tests/helpers/browser_client.py`` on the public URL; the
-``Tailscale-User-Login`` header comes from Serve itself. Refuses to start unless ``tailscale serve status`` is
-``No serve config``, and checks it again at the end. Values are fake and never printed or written.
+``scripts/real_roundtrip_v2.py``), with its test profile ``rt.TP`` (``secure-input-test-<hex>``) and its /tmp keychain
+folder: the plugin item goes to that profile's keychain file, which is read back there and deleted at the end. The
+page side is ``tests/helpers/browser_client.py`` on the public URL.
+Refuses to start while port 443 has any Serve
+listener, path or Funnel flag (other ports may be in use and are never touched), and checks at the end that 443 is
+free again and every other port and its Funnel flag is as it was. Values are fake and never printed or written.
 
 Run:  ~/.hermes/hermes-agent/.venv/bin/python -P scripts/live_tailscale_v2.py [result.json]
 """
@@ -36,9 +39,34 @@ import real_roundtrip_v2 as rt  # noqa: E402
 from secure_input.serve import ServeManager  # noqa: E402
 
 OUT_DEFAULT = rt.REPO / "docs" / "plans" / "storage-targets-impl-probes" / "live_tailscale_v2.json"
-NO_CONFIG = "No serve config"
 OFF_LIMIT_S = 4.0
 DELAY_S = 25.0
+
+
+def port_443_in_use(cfg: dict) -> bool:
+    """``serve status --json`` has a listener, a web path or a Funnel flag on port 443 (the only port this plugin
+    uses)."""
+    cfg = cfg if isinstance(cfg, dict) else {}
+
+    def keys(name: str) -> list:
+        value = cfg.get(name)
+        return [str(k) for k in value] if isinstance(value, dict) else []
+
+    return "443" in keys("TCP") or any(k.endswith(":443") for k in keys("Web") + keys("AllowFunnel"))
+
+
+def other_ports(cfg: dict) -> dict:
+    """``serve status --json`` without anything on port 443: what this script must leave as it was."""
+    cfg = cfg if isinstance(cfg, dict) else {}
+    out = {}
+    for key, value in cfg.items():
+        if key == "TCP" and isinstance(value, dict):
+            value = {k: v for k, v in value.items() if k != "443"}
+        elif key in ("Web", "AllowFunnel") and isinstance(value, dict):
+            value = {k: v for k, v in value.items() if not str(k).endswith(":443")}
+        if value:
+            out[key] = value
+    return out
 
 
 def submit_through_serve(made: list, delay: float) -> dict:
@@ -48,14 +76,14 @@ def submit_through_serve(made: list, delay: float) -> dict:
         service = rt.kcmod.SERVICE_PREFIX + item
         made.append((service, rt.kcmod.FIXED_ACCOUNT))
         handle = case.start(rt.api_spec(item), delay=delay, serve=ServeManager())
-        status_during = ServeManager().status_text()
-        c = case.client(base_url=handle.url, identity=None)  # through Serve: Serve adds the identity header
+        status_during = port_443_in_use(ServeManager().serve_config())
+        c = case.client(base_url=handle.url)  # through Serve
         r = c.open()
         open_status = r.status_code
         v = rt.canary()
         err = None
         try:
-            code, body, secs = rt.submit_once(c, {"kind": "api_key", "target_profile": "default", "value": v,
+            code, body, secs = rt.submit_once(c, {"kind": "api_key", "target_profile": rt.TP, "value": v,
                                                   "stores": ["env", "keychain"]})
         except httpx.HTTPError as exc:  # the answer did not arrive whole
             code, body, secs, err = None, {}, None, type(exc).__name__
@@ -64,10 +92,10 @@ def submit_through_serve(made: list, delay: float) -> dict:
         res.update(delay_s=delay, open_http_status=open_status, submit_http_status=code, submit_error=err,
                    submit_answer_ok=body.get("ok"), submit_status=result.get("status"),
                    submit_partial=result.get("partial"), submit_stores=result.get("stores"),
-                   submit_secs=secs, serve_path_added=status_during != NO_CONFIG,
+                   submit_secs=secs, serve_path_added=status_during,
                    keychain_service=service,
-                   readback={"env_equal": rt.env_value_equal(case.root, "EXA_API_KEY", v),
-                             "keychain_equal": rt.kc_equal(service, rt.kcmod.FIXED_ACCOUNT, v)})
+                   readback={"env_equal": rt.env_value_equal(case.home(), "EXA_API_KEY", v),
+                             "keychain_equal": rt.kc_equal(service, rt.kcmod.FIXED_ACCOUNT, v, profile=rt.TP)})
         v = ""
         time.sleep(1.0)
         try:
@@ -99,8 +127,9 @@ def main() -> int:
     out_path = Path(sys.argv[1]) if len(sys.argv) > 1 else OUT_DEFAULT
     serve = ServeManager()
     start_status = serve.status_text()
-    if start_status != NO_CONFIG:
-        print(json.dumps({"error": "tailscale serve already has config; not touched"}))
+    start_cfg = serve.serve_config()
+    if port_443_in_use(start_cfg):
+        print(json.dumps({"error": "tailscale serve already has config on port 443; not touched"}))
         return 2
     result: dict = {"when": time.strftime("%F %T %Z"), "tailscale_bin": serve.bin,
                     "tailscale_version": serve._run("version").stdout.splitlines()[0],
@@ -119,9 +148,14 @@ def main() -> int:
         result["cleanup_delete_rc"] = {s: rt.kc_delete(s, a) for s, a in made}
         for item in rt.our_items():
             result["cleanup_delete_rc"][item["service"]] = rt.kc_delete(item["service"], item["account"])
+        result["profile_keychain_cleanup"] = rt.delete_profile_keychains()
+        result["profiles"] = [rt.TP]
         result["prefix_counts_after"] = rt.prefix_counts()
         result["securityagent_after"] = rt.security_agents()
         result["serve_status_end"] = ServeManager().status_text()
+        end_cfg = ServeManager().serve_config()
+        result["serve_443_free_end"] = not port_443_in_use(end_cfg)
+        result["serve_other_ports_unchanged"] = other_ports(end_cfg) == other_ports(start_cfg)
     one, slow, off = result["1_two_stores_through_serve"], result["2_slow_save_through_serve"], result[
         "3_serve_off_timing"]
     result["checks"] = {
@@ -138,7 +172,9 @@ def main() -> int:
         "no_canary_in_logs": one.get("no_canary_in_logs_and_files") is True
         and slow.get("no_canary_in_logs_and_files") is True,
         "prefix_items_after_all_0": all(v == 0 for v in result["prefix_counts_after"].values()),
-        "serve_status_end_clean": result["serve_status_end"] == NO_CONFIG,
+        "profile_keychain_files_deleted": all(rc == 0 for rc in result["profile_keychain_cleanup"].get(
+            "delete_rc", {}).values()) and result["profile_keychain_cleanup"].get("left_in_dir") == [],
+        "serve_status_end_clean": result["serve_443_free_end"] and result["serve_other_ports_unchanged"],
         "no_new_securityagent": result["securityagent_after"] <= result["securityagent_before"],
     }
     text = json.dumps(result, ensure_ascii=False, indent=1)

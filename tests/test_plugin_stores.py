@@ -16,7 +16,6 @@ import pytest
 
 from helpers import fake_keychain
 from helpers.browser_client import BrowserClient
-from helpers.fake_tailscale import FAKE_OWNER_LOGIN
 from secure_input import plugin as plugin_mod
 from secure_input.notify import SlackNotifier, SlackTarget, TextNotifier
 from secure_input.plugin import SecureInput
@@ -178,13 +177,13 @@ def test_description_one_line_per_item_in_order():
 def test_schema_has_kind_secret_stores_and_keychain_item_but_no_service_account_or_lock():
     schema = schema_of(ALLOW)
     props = schema["parameters"]["properties"]
-    assert props["kind"]["enum"] == ["api_key", "login", "secret"]
+    assert props["kind"]["enum"] == ["api_key", "login", "secret", "keychain_password"]
     item = props["stores"]["items"]
     assert item["properties"]["store"]["enum"] == ["env", "hermes_vault", "keychain"]
     assert set(item["properties"]) == {"store", "reason", "needed"}
     assert not {"service", "account", "locked", "lock", "required_stores"} & set(props)
     d = schema["description"]
-    assert "waits up to about 400 s" in d and "370 s" not in d
+    assert "until the link's time limits pass (about 400 s with the default settings)" in d and "370 s" not in d
     assert "kind='secret'" in d and "keychain_item" in d
 
 
@@ -225,7 +224,7 @@ def test_register_uses_the_description_built_from_settings(monkeypatch, hermes_r
 
 def submit_via_page(svc, plaintext, auto_stores=True):
     h = live_handle(svc)
-    c = BrowserClient(h.local_url, identity=FAKE_OWNER_LOGIN, timeout=60.0)
+    c = BrowserClient(h.local_url, timeout=60.0)
     assert c.open().status_code == 200
     r = c.submit(plaintext, auto_stores=auto_stores)
     return h, c, r
@@ -265,7 +264,7 @@ def test_secret_new_item_result_has_new_item_note_and_keychain_names(svc_factory
 
 def test_secret_listed_item_has_no_new_item_note(svc_factory, canary):
     svc = svc_factory(keychain={"save": {"new_item": False, "replaced": True}})
-    t, box = run_bg(svc.tool_request, dict(SECRET, keychain_item="example-cred"))
+    t, box = run_bg(svc.tool_request, dict(SECRET, keychain_item="example-cred", overwrite=True))
     h, _c, r = submit_via_page(svc, {"kind": "secret", "target_profile": "default", "value": canary})
     res = finish(t, box)
     assert h.spec.keychain["listed"] is True and h.spec.keychain["service"] == "Example-Service"
@@ -276,7 +275,7 @@ def test_secret_listed_item_has_no_new_item_note(svc_factory, canary):
     assert m1 == "chat_postMessage" and "저장 위치: Mac 키체인" in link["text"]
     assert ("키체인 항목: Example-Service (허용 목록 항목 example-cred: 예시 비밀번호, 쓰는 곳: 예시 잠금 해제 스크립트)"
             in link["text"]) and "example-account" not in json.dumps(link)
-    assert m2 == "chat_update" and done["text"] == "저장 완료: Mac 키체인 Example-Service"
+    assert m2 == "chat_update" and done["text"] == "저장 완료: Mac 키체인 Example-Service (기존 값 덮어씀)"
     assert canary not in everything_sent(svc, [box["r"]])
 
 
@@ -344,7 +343,7 @@ def test_server_dying_without_done_says_result_unknown_in_tool_and_slack(svc_fac
     svc = svc_factory()
     t, box = run_bg(svc.tool_request, kind_args)
     h = live_handle(svc)
-    c = BrowserClient(h.local_url, identity=FAKE_OWNER_LOGIN)
+    c = BrowserClient(h.local_url)
     assert c.open().status_code == 200
     os.kill(h.pid, signal.SIGKILL)
     res = finish(t, box)
@@ -370,7 +369,7 @@ def test_command_secret_opens_a_secret_request_on_the_listed_item(svc_factory, c
     assert h.spec.kind == "secret" and h.spec.requester["type"] == "user"
     assert h.spec.keychain == dict(ALLOW[0], listed=True)
     assert [(r["store"], r["selected"], r["fixed"]) for r in h.spec.stores] == [("keychain", True, True)]
-    c = BrowserClient(h.local_url, identity=FAKE_OWNER_LOGIN, timeout=60.0)
+    c = BrowserClient(h.local_url, timeout=60.0)
     assert c.open().status_code == 200
     assert c.submit({"kind": "secret", "target_profile": "default", "value": canary}).status_code == 200
     end = time.monotonic() + 20
@@ -409,7 +408,7 @@ def test_command_key_opens_with_env_only_preselected(svc_factory):
     assert "입력 링크를 보냈습니다" in out
     h = live_handle(svc)
     assert [(r["store"], r["selected"]) for r in h.spec.stores] == [("env", True), ("keychain", False)]
-    opened = BrowserClient(h.local_url, identity=FAKE_OWNER_LOGIN).open().json()
+    opened = BrowserClient(h.local_url).open().json()
     assert [r["store"] for r in opened["target"]["stores"] if r["selected"]] == ["env"]
 
 

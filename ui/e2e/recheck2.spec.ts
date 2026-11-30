@@ -7,10 +7,10 @@ import { expect, test, type Page } from '@playwright/test'
 import { canary, clientSideState, mockServer, PAGE_PATH, type Mock } from './harness.ts'
 
 const RESULT = 'Slack 대화의 결과 메시지를 확인하세요.'
-const CANCEL = 'Slack 대화의 취소 결과 메시지를 확인하세요.'
+const CANCEL = 'Slack 대화의 거절 결과 메시지를 확인하세요.'
 const TOUCHED = '보낸 값을 키체인 항목에 쓰기 시작했으므로, 그 항목에 있던 예전 값이 바뀌었을 수 있습니다.'
 const CREATED = '보낸 값을 쓰려던 키체인 항목이 새로 만들어졌고, 이번에 넣은 값이 들어 있을 수 있습니다.'
-const TMP_LEFT = "임시 키체인 항목에 이번에 넣은 값이 남아 있을 수 있습니다. Hermes가 도는 컴퓨터에서 README의 '남은 임시 키체인 항목' 절의 명령으로 확인해 지우세요."
+const TMP_LEFT = "임시 키체인 항목에 이번에 넣은 값이 남아 있을 수 있습니다. Hermes 구동중인 장비에서 README의 '남은 임시 키체인 항목' 절의 명령으로 확인해 지우세요."
 
 type Facts = { main_touched?: boolean; main_created?: boolean; tmp_left?: boolean; error?: string }
 
@@ -61,8 +61,8 @@ async function sendFails(page: Page) {
 }
 
 async function cancel(page: Page) {
-  await page.getByRole('button', { name: '요청 취소', exact: true }).click()
-  await page.getByRole('button', { name: '요청 취소하기' }).click()
+  await page.getByRole('button', { name: '요청 거절', exact: true }).click()
+  await page.getByRole('button', { name: '요청 거절하기' }).click()
   await expect(page.getByTestId('end-screen')).toHaveAttribute('data-reason', 'cancelled')
 }
 
@@ -101,10 +101,7 @@ test.describe('RC2-1: the done screen', () => {
     const done = await keychainOnlyThenEnvOnly(page, { main_created: true })
     await expect(done.getByRole('heading')).toHaveText('저장했습니다')
     await expect(done.locator(':scope > ul:not([data-testid="done-stores"]) > li')).toHaveText([
-      '값은 화면에 다시 보여 주지 않습니다.',
       `${CREATED} ${RESULT}`,
-      '입력한 값은 이 브라우저 화면에서 지웠습니다.',
-      '저장 결과는 Hermes 안의 AI 모델과 Slack 대화에도 전달됩니다.',
       '이 창을 닫아도 됩니다.',
     ])
   })

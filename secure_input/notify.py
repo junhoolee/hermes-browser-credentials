@@ -12,7 +12,7 @@ One interface, two implementations:
 What leaves the machine: the link, purpose, kind, label, target profile, the variable name or site
 address, and the result status. Never a value or an identifier (login id).
 
-The Slack route uses the gateway's own adapter client so the bot identity and the thread match the
+The Slack route uses the gateway's own adapter client so the bot account and the thread match the
 conversation. That needs private gateway attributes (``docs/integration-notes.md`` lists them); when
 any of them is missing the notifier falls back to the text message.
 """
@@ -25,9 +25,17 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
+from .config import OPEN_TTL_S, SUBMIT_TTL_S
+from .timeouts import duration_ko
+from .stores.keychain_file import name_for as keychain_file_name
+
 log = logging.getLogger(__name__)
 
-KIND_KO = {"api_key": "API 키", "login": "사이트 로그인", "otp_code": "일회용 코드", "secret": "비밀번호"}
+KIND_KO = {"api_key": "API 키", "login": "사이트 로그인", "otp_code": "일회용 코드", "secret": "비밀번호",
+           "keychain_password": "키체인 비밀번호 바꾸기", "keychain_unlock": "키체인 잠금 해제"}
+KEYCHAIN_FILE_KIND_NAMES = ("keychain_password", "keychain_unlock")  # config.KEYCHAIN_FILE_KINDS
+KEYCHAIN_RESULT_TEXT = {"password_changed": "변경 완료: 키체인 {file}의 비밀번호를 바꿨습니다",  # docs/protocol.md 13
+                        "unlocked": "잠금 해제 완료: 키체인 {file}"}
 STORE_KO = {"env": ".env", "hermes_vault": "Hermes vault", "keychain": "Mac 키체인"}
 # Appendix A.4: the only failure words a store row may carry. Anything else (another program's text) is never
 # shown, only "사유" is dropped.
@@ -35,7 +43,10 @@ STORE_ERROR_WORDS = frozenset((
     "store_timeout", "keychain_unavailable", "keychain_timeout", "keychain_acl_denied", "keychain_name_invalid",
     "keychain_value_unsupported", "keychain_line_too_long", "keychain_write_failed", "keychain_verify_failed",
     "invalid_env_var", "invalid_value", "env_write_failed", "bad_home", "env_not_writable", "masked_value",
-    "verify_failed", "invalid_identifier_type", "vault_rejected", "unsupported_kind", "internal_error", "no_result"))
+    "verify_failed", "invalid_identifier_type", "vault_rejected", "unsupported_kind", "internal_error", "no_result",
+    "would_overwrite", "otp_keep_failed",
+    # the profile's keychain file (docs/protocol.md 8.4, 10)
+    "keychain_locked", "keychain_create_failed", "keychain_password_unsupported"))
 RESULT_UNKNOWN_TEXT = "저장 여부를 확인하지 못했습니다."  # appendix A.12
 MAIN_TOUCHED_TEXT = "키체인 항목 `{service}`의 기존 값이 바뀌었을 수 있습니다."  # appendix A.12
 # RC-1: the main write ran on an item that was not there before (``main_created``) and the save failed.
@@ -61,7 +72,19 @@ def result_unknown(kind: str, status: str, meta: Optional[dict]) -> bool:
 def error_word(row: dict) -> Optional[str]:
     word = row.get("error")
     return word if word in STORE_ERROR_WORDS else None
-LIFETIME_TEXT = "60초 안에 열어야 하고 한 번만 열 수 있습니다. 연 뒤 5분 안에 제출하세요."
+
+
+def lifetime_text(open_s, submit_s) -> str:
+    """The link message's time-limit line, from the request's own limits (docs/protocol.md 9)."""
+    return f"{duration_ko(open_s)} 안에 열어야 하고 한 번만 열 수 있습니다. 연 뒤 {duration_ko(submit_s)} 안에 제출하세요."
+
+
+LIFETIME_TEXT = lifetime_text(OPEN_TTL_S, SUBMIT_TTL_S)  # with the default limits
+FUNNEL_TEXT = "이 링크는 인터넷에서 열립니다(Tailscale Funnel)."
+# docs/protocol.md 13: a request with overwrite=true whose preselected store already holds a value.
+OVERWRITE_LINK_TEXT = "이미 있는 값을 덮어쓰는 요청입니다: {stores}."
+REPLACED_SUFFIX = " (기존 값 덮어씀)"  # after a place whose earlier value was overwritten (``replaced``)
+REJECTED_TEXT = "거절: 사용자가 입력 페이지에서 요청을 거절했습니다"  # reason user_cancelled
 BUTTON_TEXT = "입력 페이지 열기"
 ACTION_ID = "secure_input_open"
 CALL_TIMEOUT_S = 30.0
@@ -86,6 +109,10 @@ class LinkCard:
     title_prefix: str = ""
     stores: tuple = ()  # RequestSpec.stores rows (appendix A.5)
     keychain: Optional[dict] = None  # RequestSpec.keychain (appendix A.5)
+    open_s: int = OPEN_TTL_S  # the request's limits (RequestHandle.open_s, submit_s)
+    submit_s: int = SUBMIT_TTL_S
+    funnel: bool = False  # the link was added with Tailscale Funnel (RequestHandle.funnel)
+    overwrite_stores: tuple = ()  # preselected stores an overwrite=true request will overwrite (store names)
 
 
 def _esc(text: str) -> str:
@@ -118,6 +145,8 @@ def _target_line(card: LinkCard) -> Optional[str]:
         return f"사이트: {card.origin}"
     if card.kind == "secret":
         return None  # the keychain line names what is written
+    if card.kind in KEYCHAIN_FILE_KIND_NAMES:
+        return f"대상: 키체인 hermes-{card.target_profile}"
     return f"사이트: {card.site}"
 
 
@@ -125,7 +154,12 @@ def _profile_line(card: LinkCard) -> str:
     if card.kind == "otp_code":
         return "저장: 하지 않음(코드는 로그인 페이지에 바로 입력됩니다)"
     if card.kind == "secret":
-        return f"로그를 남길 프로필: {card.target_profile} (Mac 키체인은 프로필과 무관합니다)"
+        if (card.keychain or {}).get("listed") is True:
+            return (f"로그를 남길 프로필: {card.target_profile} "
+                    "(허용 목록 항목은 로그인 키체인에 있어 프로필과 무관합니다)")
+        return f"저장될 프로필: {card.target_profile} (키체인 {keychain_file_name(card.target_profile)})"
+    if card.kind in KEYCHAIN_FILE_KIND_NAMES:
+        return f"프로필: {card.target_profile} (이 대화의 프로필, 바꿀 수 없음)"
     suffix = " (페이지에서 바꿀 수 있음)" if card.profile_editable else ""
     return f"저장될 프로필: {card.target_profile}{suffix}"
 
@@ -168,8 +202,11 @@ def _lines(card: LinkCard) -> list[str]:
     """The link message as lines; the first is the title, the rest hold agent-written text unescaped."""
     title = f"{card.title_prefix} {_title(card)}" if card.title_prefix else _title(card)
     target = _target_line(card)
+    over = [s for s in STORE_KO if s in card.overwrite_stores]
     return ([title, f"이름표: {_flat(card.label)}", f"목적: {_flat(card.purpose)}"]
-            + ([_flat(target)] if target else []) + _store_lines(card) + [_profile_line(card), LIFETIME_TEXT])
+            + ([_flat(target)] if target else []) + _store_lines(card)
+            + ([OVERWRITE_LINK_TEXT.format(stores=", ".join(STORE_KO[s] for s in over))] if over else [])
+            + [_profile_line(card), lifetime_text(card.open_s, card.submit_s)] + ([FUNNEL_TEXT] if card.funnel else []))
 
 
 def build_blocks(card: LinkCard) -> list[dict]:
@@ -208,7 +245,10 @@ def _row_place(row: dict, card: LinkCard, profile: str) -> str:
 
 
 # Security review 3 N-3: a short gloss after a failure word, in the Slack result and the tool note. Only this word.
-ERROR_WORD_GLOSS = {"keychain_acl_denied": "접근 허용 목록에 /usr/bin/security 없음"}
+ERROR_WORD_GLOSS = {"keychain_acl_denied": "접근 허용 목록에 /usr/bin/security 없음",
+                    "would_overwrite": "이미 값이 있어 덮어쓰지 않음",
+                    "otp_keep_failed": "예전 2차 인증 키를 옮기지 못해 저장하지 않음",
+                    "keychain_locked": "키체인이 잠겨 있고 비밀번호가 바뀌어 스스로 열 수 없음"}
 
 
 def failure_word_text(word: str) -> str:
@@ -296,7 +336,8 @@ def _result_text(card: LinkCard, status: str, meta: Optional[dict]) -> str:
     # RC2-1: what earlier attempts of this request left in the keychain item, merged with the store lines.
     touched = _touched(rows, keychain_left_of(meta))
     if status == "saved" and rows:
-        done = "; ".join(_row_place(r, card, profile) for r in rows if r.get("saved") is True)
+        done = "; ".join(_row_place(r, card, profile) + (REPLACED_SUFFIX if r.get("replaced") is True else "")
+                         for r in rows if r.get("saved") is True)
         if meta.get("partial") is True:
             failed = "; ".join(_row_failure(r, card, profile) for r in rows if r.get("saved") is not True)
             return f"{head}일부만 저장: {done}; 실패: {failed} ({name}){touched}"
@@ -307,6 +348,12 @@ def _result_text(card: LinkCard, status: str, meta: Optional[dict]) -> str:
     if status in ("expired", "cancelled", "failed", "saved") and touched:
         rest = {k: v for k, v in meta.items() if k not in ("stores", "keychain_left")}
         return _result_text(card, status, rest) + touched
+    if status == "saved" and card.kind in KEYCHAIN_FILE_KIND_NAMES:
+        storage = meta.get("storage") or {}
+        action = storage.get("action") if storage.get("action") in KEYCHAIN_RESULT_TEXT else (
+            "unlocked" if card.kind == "keychain_unlock" else "password_changed")
+        file = storage.get("keychain_file") or f"hermes-{card.target_profile}"
+        return head + KEYCHAIN_RESULT_TEXT[action].format(file=file)
     if status == "saved":
         storage = meta.get("storage") or {}
         profile = meta.get("target_profile") or card.target_profile
@@ -324,11 +371,12 @@ def _result_text(card: LinkCard, status: str, meta: Optional[dict]) -> str:
         if reason == "window_passed_after_failed_save":
             return f"{head}{WINDOW_PASSED_AFTER_FAILED_SAVE_TEXT} ({name})"
         if reason == "submit_window_passed":
-            return f"{head}만료: 연 뒤 5분 안에 제출되지 않았습니다 ({name})"
-        return f"{head}만료: 60초 안에 열리지 않았습니다 ({name})"
+            return f"{head}만료: 연 뒤 {duration_ko(card.submit_s)} 안에 제출되지 않았습니다 ({name})"
+        return f"{head}만료: {duration_ko(card.open_s)} 안에 열리지 않았습니다 ({name})"
     if status == "cancelled":
-        why = {"user_cancelled": "사용자가 입력 페이지에서 취소했습니다",
-               "parent_gone": "Hermes 쪽에서 요청을 거두었습니다",
+        if reason == "user_cancelled":  # the page's "요청 거절" button (docs/protocol.md 13)
+            return f"{head}{REJECTED_TEXT} ({name})"
+        why = {"parent_gone": "Hermes 쪽에서 요청을 거두었습니다",
                "terminated": "Hermes 쪽에서 요청을 거두었습니다"}.get(reason, "요청이 취소되었습니다")
         return f"{head}취소: {why} ({name})"
     code = f", 사유 {reason}" if reason else ""

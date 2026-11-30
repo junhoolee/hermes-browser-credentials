@@ -12,9 +12,9 @@ const AGENT = { type: 'agent', profile: 'default' } as const
 const RESULT = 'Slack 대화의 결과 메시지를 확인하세요.'
 const TOUCHED_RESULT = `보낸 값을 키체인 항목에 쓰기 시작했으므로, 그 항목에 있던 예전 값이 바뀌었을 수 있습니다. ${RESULT}`
 const CREATED_RESULT = `보낸 값을 쓰려던 키체인 항목이 새로 만들어졌고, 이번에 넣은 값이 들어 있을 수 있습니다. ${RESULT}`
-const CANCEL = 'Slack 대화의 취소 결과 메시지를 확인하세요.'
+const CANCEL = 'Slack 대화의 거절 결과 메시지를 확인하세요.'
 const TOUCHED_CANCEL = `보낸 값을 키체인 항목에 쓰기 시작했으므로, 그 항목에 있던 예전 값이 바뀌었을 수 있습니다. ${CANCEL}`
-const COMMON_AGENT = ['입력한 값은 이 브라우저 화면에서 지웠습니다.', '저장 결과는 Hermes 안의 AI 모델과 Slack 대화에도 전달됩니다.', '이 창을 닫아도 됩니다.']
+const COMMON_AGENT = ['이 창을 닫아도 됩니다.']
 const NEW_LINK_AGENT = '링크를 받은 Slack 대화에서 Hermes에게 다시 요청하세요.'
 
 const apiKeyOpen = {
@@ -45,7 +45,6 @@ const saved = (stores: StoreResult[], partial = false) =>
 describe('RC2-1: the done screen says what an earlier attempt left in the keychain', () => {
   it('rc1_g: a keychain-only send made the item, then .env only saved: the made item sentence, pointing at Slack', () => {
     expect(doneText(apiKeyOpen, saved([envSaved]), 'default', false, { created: true }).lines).toEqual([
-      '값은 화면에 다시 보여 주지 않습니다.',
       CREATED_RESULT,
       ...COMMON_AGENT,
     ])
@@ -53,7 +52,6 @@ describe('RC2-1: the done screen says what an earlier attempt left in the keycha
 
   it('rc1_i: the earlier send wrote an existing item, then .env only saved: the old value sentence', () => {
     expect(doneText(apiKeyOpen, saved([envSaved]), 'default', false, { touched: true }).lines).toEqual([
-      '값은 화면에 다시 보여 주지 않습니다.',
       TOUCHED_RESULT,
       ...COMMON_AGENT,
     ])
@@ -61,7 +59,7 @@ describe('RC2-1: the done screen says what an earlier attempt left in the keycha
 
   it('a keychain line that saved: no old value and no made item sentence, the temporary item sentence stays', () => {
     const lines = doneText(secretOpen, saved([kcSaved]), 'default', false, { touched: true, created: true, tmpLeft: true }).lines
-    expect(lines).toEqual(['비밀번호는 화면에 다시 보여 주지 않습니다.', TMP_LEFT, ...COMMON_AGENT])
+    expect(lines).toEqual([TMP_LEFT, ...COMMON_AGENT])
   })
 
   it('a partial save whose keychain line says it already: the store line keeps it, the list does not repeat it', () => {
@@ -75,7 +73,7 @@ describe('RC2-1: the done screen says what an earlier attempt left in the keycha
   })
 
   it('one send that saved, or no facts: the lines are the same as before', () => {
-    const before = ['값은 화면에 다시 보여 주지 않습니다.', ...COMMON_AGENT]
+    const before = [...COMMON_AGENT]
     expect(doneText(apiKeyOpen, saved([envSaved]), 'default').lines).toEqual(before)
     expect(doneText(apiKeyOpen, saved([envSaved]), 'default', false, {}).lines).toEqual(before)
     expect(doneText(apiKeyOpen, saved([envSaved]), 'default', false, { sent: true }).lines).toEqual(before)

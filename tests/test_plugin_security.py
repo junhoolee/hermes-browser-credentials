@@ -7,7 +7,6 @@ import json
 import pytest
 
 from helpers.browser_client import BrowserClient
-from helpers.fake_tailscale import FAKE_OWNER_LOGIN
 from secure_input.launcher import StartError
 from secure_input.notify import LinkCard, build_blocks, fallback_text
 from secure_input.plugin import SecureInput
@@ -129,7 +128,7 @@ def test_idn_origin_shows_as_punycode_on_page_slack_and_tool_result(env):
     t, box = run_bg(svc.tool_request, {"kind": "login", "purpose": "관리자 로그인", "label": "admin",
                                        "origin": CYRILLIC_ORIGIN})
     h = live_handle(svc)
-    c = BrowserClient(h.local_url, identity=FAKE_OWNER_LOGIN)
+    c = BrowserClient(h.local_url)
     opened = c.open()
     assert opened.status_code == 200
     assert CYRILLIC_PUNY in opened.text and "\u0430" not in opened.text

@@ -12,10 +12,6 @@ import { fileURLToPath } from 'node:url'
 import { expect, test } from '@playwright/test'
 import { canary } from './harness.ts'
 
-// The drivers use a fake Tailscale whose owner is this account (tests/helpers/fake_tailscale.py
-// FAKE_OWNER_LOGIN); the browser talks to 127.0.0.1 directly, so it sends the header Serve would add.
-test.use({ extraHTTPHeaders: { 'Tailscale-User-Login': 'owner@example.test' } })
-
 const HERE = dirname(fileURLToPath(import.meta.url))
 const DRIVER = join(HERE, '..', '..', 'scripts', 'e2e_real_driver.py')
 const PYTHON = process.env.HERMES_PYTHON ?? join(homedir(), '.hermes', 'hermes-agent', '.venv', 'bin', 'python')
@@ -165,10 +161,7 @@ for (const withOtp of [true, false]) {
       : ''
     await page.getByLabel('이메일 주소').fill(identifier)
     await page.getByLabel('비밀번호', { exact: true }).fill(password)
-    if (withOtp) {
-      await page.getByRole('button', { name: '인증 앱 설정 키 추가(선택)' }).click()
-      await page.getByLabel('인증 앱 설정 키(선택)').fill(otpSecret)
-    }
+    if (withOtp) await page.getByLabel('2차 인증 키(선택)').fill(otpSecret)
     // Protocol 2: the vault is the login's only store, shown as a checked box that cannot be switched off.
     await expect(page.getByRole('checkbox', { name: 'Hermes 암호화 저장소(vault)' })).toBeChecked()
     await expect(page.getByRole('checkbox', { name: 'Hermes 암호화 저장소(vault)' })).toBeDisabled()
@@ -176,7 +169,7 @@ for (const withOtp of [true, false]) {
     await expect(page.getByTestId('done-screen')).toBeVisible()
     await expect(page.getByTestId('done-store-hermes_vault')).toHaveAttribute('data-status', 'saved')
     await expect(page.getByTestId('done-screen')).toContainText('아이디와 비밀번호를 한 항목으로 저장했습니다.')
-    const keyLine = page.getByTestId('done-screen').getByText('인증 앱 설정 키도 같은 항목에 저장했습니다.')
+    const keyLine = page.getByTestId('done-screen').getByText('2차 인증 키도 같은 항목에 저장했습니다.')
     await expect(keyLine).toHaveCount(withOtp ? 1 : 0)
     const result = await d.finish({ identifier, password, otp_secret: otpSecret })
     expect(result.status).toBe('saved')
@@ -203,28 +196,19 @@ test('reload: the real server opens a link once, so reloading the form lands on 
   expect(result.status).toBe('cancelled')
 })
 
-test.describe('a Tailscale account that is not allowed', () => {
-  // The fake owner is owner@example.test; this account is not on the allowed list.
-  test.use({ extraHTTPHeaders: { 'Tailscale-User-Login': 'someone-else@example.test' } })
+// The real server opens the link whatever extra header the request carries (as tests/test_open_access.py).
+test.describe('extra request headers', () => {
+  test.use({ extraHTTPHeaders: { 'X-Any-Header': 'someone-else@example.test' } })
 
-  test('the real server refuses open with 403, the page shows the identity end screen, the link stays unused', async ({ page }) => {
+  test('an extra header still opens the form', async ({ page }) => {
     const proc = spawnDriver([join(HERE, 'capture_driver.py'), '--scenario', 'A', '--mode', 'form'])
     const d = new Driver(proc)
     const ready = await d.next<Ready>()
-    const refused = page.waitForResponse((r) => r.url().endsWith('/api/open'))
+    const opened = page.waitForResponse((r) => r.url().endsWith('/api/open'))
     await page.goto(ready.local_url)
-    const res = await refused
-    expect(res.status()).toBe(403)
-    expect((await res.json()).error_code).toBe('identity_not_allowed')
-    await expect(page.getByTestId('end-screen')).toHaveAttribute('data-reason', 'identity_denied')
-    await expect(page.getByRole('heading', { level: 1 })).toHaveText('이 기기의 Tailscale 계정으로는 열 수 없습니다')
-    await expect(page.locator('input, select, textarea')).toHaveCount(0)
-    // The refusal did not use the link: the allowed account still opens it.
-    const again = await page.request.post(ready.local_url + 'api/open', {
-      data: {},
-      headers: { 'Content-Type': 'application/json', 'Tailscale-User-Login': 'owner@example.test' },
-    })
-    expect(again.status()).toBe(200)
+    expect((await opened).status()).toBe(200)
+    await expect(page.getByTestId('credential-form')).toBeVisible()
+    await expect(page.locator('body')).not.toContainText('Tailscale 계정')
     proc.stdin.write(JSON.stringify({ finish: true }) + '\n')
     proc.stdin.end()
     const result = await d.next<{ status: string }>(60_000)

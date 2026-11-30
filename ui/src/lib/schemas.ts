@@ -50,14 +50,19 @@ export const loginSchema = z
       .pipe(z.string().min(1, '아이디를 입력하세요.').max(512, '아이디가 너무 깁니다. 512자 이하만 받습니다.')),
     // Passwords are sent exactly as typed: leading or trailing spaces can be real.
     password: z.string().min(1, '비밀번호를 입력하세요.').max(1024, '비밀번호가 너무 깁니다. 1,024자 이하만 받습니다.'),
+    // The 2FA setup key (protocol 1.3): a base32 key (spaces and dashes dropped, upper-cased) or an
+    // otpauth://totp/ address, sent as typed apart from the spaces at either end. Hermes reads the address itself.
     otp_secret: z
       .string()
-      .transform((s) => s.replace(/\s/g, '').toUpperCase())
+      .transform((s) => (/^\s*otpauth:\/\//i.test(s) ? s.trim() : s.replace(/[\s-]/g, '').toUpperCase()))
       .pipe(
         z
           .string()
-          .regex(/^([A-Z2-7]+=*)?$/, '인증 앱 설정 키는 영문 A-Z와 숫자 2-7로만 이루어집니다.')
-          .max(256, '인증 앱 설정 키가 너무 깁니다. 256자 이하만 받습니다.'),
+          .max(1024, '2차 인증 키가 너무 깁니다. 1,024자 이하만 받습니다.')
+          .refine(
+            (s) => /^([A-Z2-7]+=*)?$/.test(s) || /^otpauth:\/\/totp\/[\x21-\x7E]+$/i.test(s),
+            '2차 인증 키는 영문 A-Z와 숫자 2-7로 된 설정 키, 또는 otpauth://totp/로 시작하는 주소입니다.',
+          ),
       ),
   })
   .superRefine((v, ctx) => {
@@ -107,6 +112,45 @@ export const secretSchema = z
     }
   })
 
+/** A keychain password (protocol 1.5): the keychain value rule; the messages say which part of it failed. */
+const keychainPassword = (empty: string) =>
+  z
+    .string()
+    .min(1, empty)
+    .max(KEYCHAIN_MAX_CHARS, '비밀번호가 너무 깁니다. 1,024자 이하만 받습니다.')
+    .refine((s) => /^[\x20-\x7E]*$/.test(s), '비밀번호에는 영문, 숫자, 기호, 공백만 넣을 수 있습니다. 한글이나 이모지는 쓸 수 없습니다.')
+    .refine((s) => !s.startsWith(' ') && !s.endsWith(' '), '비밀번호의 맨 앞이나 맨 뒤에 공백이 있습니다.')
+
+/**
+ * keychain_password (protocol 4, 8.6): the new password twice, compared here only (the server gets it once), and the
+ * current one only when the open reply says `needs_current`.
+ */
+export const keychainPasswordSchema = z
+  .object({
+    needs_current: z.boolean(),
+    current: z.string(),
+    next: keychainPassword('새 비밀번호를 입력하세요.'),
+    confirm: z.string(),
+  })
+  .superRefine((v, ctx) => {
+    if (v.needs_current) {
+      const r = keychainPassword('지금 비밀번호를 입력하세요.').safeParse(v.current)
+      if (!r.success) ctx.addIssue({ code: 'custom', path: ['current'], message: r.error.issues[0]?.message ?? '' })
+    }
+    if (v.confirm === '') {
+      ctx.addIssue({ code: 'custom', path: ['confirm'], message: '새 비밀번호를 한 번 더 입력하세요.' })
+    } else if (v.confirm !== v.next) {
+      ctx.addIssue({ code: 'custom', path: ['confirm'], message: '두 칸의 값이 다릅니다. 같은 비밀번호를 다시 입력하세요.' })
+    }
+  })
+
+/** keychain_unlock (protocol 4): the keychain password, once. */
+export const keychainUnlockSchema = z.object({ password: keychainPassword('비밀번호를 입력하세요.') })
+
+export type KeychainPasswordInput = z.input<typeof keychainPasswordSchema>
+export type KeychainPasswordOutput = z.output<typeof keychainPasswordSchema>
+export type KeychainUnlockInput = z.input<typeof keychainUnlockSchema>
+export type KeychainUnlockOutput = z.output<typeof keychainUnlockSchema>
 export type SecretInput = z.input<typeof secretSchema>
 export type SecretOutput = z.output<typeof secretSchema>
 export type ApiKeyInput = z.input<typeof apiKeySchema>
