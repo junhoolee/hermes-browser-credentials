@@ -337,7 +337,7 @@ def test_unlock_tool_is_registered_and_listed(hermes_root, monkeypatch):
     ctx = Ctx()
     plugin_mod.register(ctx)
     assert set(ctx.tools) == {"secure_input_check", "secure_input_request", "secure_input_enter_code",
-                              "secure_input_keychain_unlock"}
+                              "secure_input_keychain_unlock", "secure_input_vault_unlock"}
     hint = ctx.commands["secure-input"]["args_hint"]
     assert "keychain-password" in hint and "keychain-unlock" in hint
 

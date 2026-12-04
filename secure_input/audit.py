@@ -20,7 +20,7 @@ from .spec import RequestSpec
 from .stores.keychain_file import name_for as keychain_file_name
 
 EVENTS = ("created", "opened", "submitted", "saving", "saved", "delivered", "expired", "cancelled",
-          "failed", "cleanup")
+          "failed", "cleanup", "vault_unlock")
 AUDIT_FIELDS = ("ts", "event", "request_id", "path_fp", "requester", "purpose", "kind", "label",
                 "target_profile", "storage", "stores", "detail")
 
@@ -39,6 +39,10 @@ def storage_descriptor(spec: RequestSpec) -> dict:
         return {"type": "keychain", "service": kc.get("service"), "account": kc.get("account")}
     if spec.kind in KEYCHAIN_FILE_KINDS:  # docs/protocol.md 12: the profile's keychain file, never a password
         return {"type": "keychain_file", "keychain_file": keychain_file_name(spec.target_profile)}
+    if spec.kind == "bitwarden_unlock":  # docs/protocol.md 12: never the password
+        return {"type": "bitwarden"}
+    if spec.kind == "aside_unlock":  # docs/protocol.md 12: never the password or the vault account's e-mail
+        return {"type": "aside"}
     return {"type": "browser_page", "site": spec.site}
 
 
@@ -71,6 +75,34 @@ def append_jsonl(path: Path, record: dict) -> None:
 
 def _now() -> datetime:
     return datetime.now(timezone.utc).astimezone()
+
+
+def write_unbound(hermes_root: str, profile: str, event: str, *, request_id: Optional[str], requester: dict,
+                  purpose: Optional[str], kind: str, label: Optional[str], storage: dict, detail: dict,
+                  now: Optional[Callable[[], datetime]] = None) -> bool:
+    """One line that belongs to no request of this server (docs/protocol.md 12, ``vault_unlock``): the same
+    :data:`AUDIT_FIELDS`, ``path_fp`` null and ``stores`` empty, in ``profile``'s log. ``request_id`` is the link's
+    request when there was one. Returns False on I/O failure; never raises."""
+    assert event in EVENTS, event
+    record = {
+        "ts": (now or _now)().isoformat(),
+        "event": event,
+        "request_id": request_id,
+        "path_fp": None,
+        "requester": dict(requester or {}),
+        "purpose": purpose,
+        "kind": kind,
+        "label": label,
+        "target_profile": profile,
+        "storage": dict(storage),
+        "stores": [],
+        "detail": dict(detail),
+    }
+    try:
+        append_jsonl(resolve_profile_home(profile, hermes_root) / "logs" / "secure-input.jsonl", record)
+    except (OSError, ProfileError):
+        return False
+    return True
 
 
 class AuditLog:

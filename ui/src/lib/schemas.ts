@@ -147,6 +147,27 @@ export const keychainPasswordSchema = z
 /** keychain_unlock (protocol 4): the keychain password, once. */
 export const keychainUnlockSchema = z.object({ password: keychainPassword('비밀번호를 입력하세요.') })
 
+/**
+ * The Bitwarden master password and the Aside password (protocol 1.3, 4): sent exactly as typed, 1-1,024 characters.
+ * No letter rule: the server takes any one-line text, spaces at either end included. A line break is left to the
+ * server's 400 invalid_payload: a masked field does not take one.
+ */
+export const UNLOCK_PASSWORD_TOO_LONG = '비밀번호는 1,024자까지 넣을 수 있습니다.'
+const unlockPassword = z.string().min(1, '비밀번호를 입력하세요.').max(1024, UNLOCK_PASSWORD_TOO_LONG)
+
+/** bitwarden_unlock (protocol 4): the master password, once. */
+export const bitwardenUnlockSchema = z.object({ password: unlockPassword })
+
+/** aside_unlock (protocol 4): the Aside password and the vault it opens; with two vaults one must be picked. */
+export const asideUnlockSchema = z.object({
+  aside_vault: z.string().min(1, 'Aside 금고를 고르세요.'),
+  password: unlockPassword,
+})
+
+export type BitwardenUnlockInput = z.input<typeof bitwardenUnlockSchema>
+export type BitwardenUnlockOutput = z.output<typeof bitwardenUnlockSchema>
+export type AsideUnlockInput = z.input<typeof asideUnlockSchema>
+export type AsideUnlockOutput = z.output<typeof asideUnlockSchema>
 export type KeychainPasswordInput = z.input<typeof keychainPasswordSchema>
 export type KeychainPasswordOutput = z.output<typeof keychainPasswordSchema>
 export type KeychainUnlockInput = z.input<typeof keychainUnlockSchema>

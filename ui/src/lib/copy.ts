@@ -5,6 +5,7 @@
 // by the components (see Literal in form-parts.tsx); the backticks themselves are not shown.
 
 import { formatDurationKo } from './duration'
+import { choiceById, vaultLabel } from './unlock'
 import {
   RETRYABLE,
   type EndReason,
@@ -23,9 +24,14 @@ export const KIND_NAME: Record<Kind, string> = {
   secret: '비밀번호',
   keychain_password: '키체인 비밀번호',
   keychain_unlock: '키체인 비밀번호',
+  bitwarden_unlock: 'Bitwarden 마스터 비밀번호',
+  aside_unlock: 'Aside 비밀번호',
 }
 
-export const requestBand = (kind: Kind) => `${KIND_NAME[kind]} 입력 요청`
+/** A shorter band where the usual one would push the timer to a second line at phone width (390px). */
+const SHORT_BAND: Partial<Record<Kind, string>> = { bitwarden_unlock: 'Bitwarden 비밀번호 요청' }
+
+export const requestBand = (kind: Kind) => SHORT_BAND[kind] ?? `${KIND_NAME[kind]} 입력 요청`
 
 export type Requester = OpenResponse['requester']
 
@@ -38,10 +44,13 @@ export function requesterText(r: Requester): string {
 export const ENV_FILE = '설정 파일(.env)'
 export const VAULT = 'Hermes 암호화 저장소(vault)'
 export const KEYCHAIN = 'Mac 키체인'
+/** The Aside browser's password vault (protocol 9.4), as a store row and as the name of the vault choice. */
+export const ASIDE_VAULT = 'Aside 금고'
 
 export const STORE_NAME: Record<StoreName, string> = {
   env: ENV_FILE,
   hermes_vault: VAULT,
+  aside_vault: ASIDE_VAULT,
   keychain: KEYCHAIN,
 }
 
@@ -99,6 +108,19 @@ export const REASON_TEXT: Record<string, string> = {
   unsupported_kind: '이 종류의 값을 저장하는 방법이 없습니다.',
   internal_error: '저장하는 도중 예상하지 못한 오류가 났습니다.',
   no_result: '저장 결과를 받지 못했습니다.',
+  // The Aside vault (docs/protocol.md 9.4, 10). Something Hermes can do is put as a request to Hermes.
+  aside_not_found: `${HERMES_MACHINE}에서 Aside를 찾지 못했습니다.`,
+  no_vault_account: 'Aside에 금고가 연결된 프로필이 없습니다.',
+  unknown_vault: '고른 Aside 금고를 찾지 못했습니다.',
+  aside_not_running: 'Aside 앱이 떠 있지 않습니다.',
+  busy: '다른 Aside 금고 작업이 진행 중이어서 쓰지 않았습니다.',
+  vault_locked: 'Aside 금고가 잠겨 있어 쓰지 않았습니다. Hermes에게 Aside 금고 잠금 해제를 요청하세요.',
+  vault_state_unknown: 'Aside 금고가 잠겼는지 알 수 없어 쓰지 않았습니다.',
+  exists: 'Aside 금고에 같은 아이디의 항목이 있어 쓰지 않았습니다. 덮어쓰려면 Hermes에게 덮어써도 된다고 말하고 다시 요청하세요.',
+  ambiguous: 'Aside 금고에 같은 아이디의 항목이 둘 이상이라 쓰지 않았습니다. Aside 금고에서 정리하세요.',
+  deadline: '시간이 모자라 Aside 금고에 쓰지 않았습니다.',
+  unknown: 'Aside 금고에서 직접 확인하세요.',
+  wrong_vault: '고른 금고가 아닌 다른 Aside 금고에 저장된 기록이 있습니다. Aside 금고에서 직접 확인하세요.',
 }
 
 export const reasonText = (word: string | null | undefined) =>
@@ -115,7 +137,10 @@ export const STORES = {
   choose: '저장할 곳을 선택하세요.',
   noneOn: '저장 위치를 한 곳 이상 켜세요. 모두 끄면 보낼 수 없습니다.',
   reasonCaption: 'AI 모델이 이 저장 위치에 적은 이유',
-  identCaption: { env: '변수 이름', hermes_vault: '사이트 주소', keychain: '키체인 항목 이름' } as Record<StoreName, string>,
+  identCaption: { env: '변수 이름', hermes_vault: '사이트 주소', aside_vault: '사이트 주소', keychain: '키체인 항목 이름' } as Record<
+    StoreName,
+    string
+  >,
   accountCaption: '키체인 계정 이름',
   /** The profile keychain file a plugin-owned item goes to (protocol 8.4). */
   keychainFileCaption: '키체인 이름',
@@ -201,6 +226,38 @@ export const KEYCHAIN_FILE = {
   confirmLabel: '새 비밀번호 확인',
   passwordLabel: '비밀번호',
   done: { password_changed: '비밀번호를 바꿨습니다', unlocked: '잠금을 풀었습니다' } as Record<'password_changed' | 'unlocked', string>,
+}
+
+/**
+ * bitwarden_unlock and aside_unlock (protocol 2, 화면이 보여 줄 것): title, purpose, the vault (Aside), one password
+ * field and who does not keep the password. No letter rule: the password is sent exactly as typed (protocol 1.3).
+ */
+export const UNLOCK = {
+  title: { bitwarden_unlock: 'Bitwarden 잠금 해제', aside_unlock: 'Aside 금고 잠금 해제' } as Record<'bitwarden_unlock' | 'aside_unlock', string>,
+  passwordLabel: { bitwarden_unlock: '마스터 비밀번호', aside_unlock: 'Aside 비밀번호' } as Record<'bitwarden_unlock' | 'aside_unlock', string>,
+  notKept: {
+    bitwarden_unlock: 'Hermes는 이 비밀번호를 어디에도 적어 두지 않고 Bitwarden 잠금 해제에만 씁니다.',
+    aside_unlock: 'Hermes는 이 비밀번호를 어디에도 적어 두지 않고 Aside 금고 잠금 해제에만 씁니다.',
+  } as Record<'bitwarden_unlock' | 'aside_unlock', string>,
+  /** The name of the vault choice, and of the line that names the only vault. */
+  vaultLabel: ASIDE_VAULT,
+  /** The empty first option of the vault choice when nothing is picked yet. */
+  vaultPlaceholder: '금고를 고르세요',
+  /** The done screen: the password went to Hermes; whether the vault opened is said in Slack (protocol 3.2). */
+  done: ['비밀번호를 Hermes에 넘겼습니다.', '잠금 해제 결과는 Slack 대화에서 알려 드립니다.'],
+}
+
+/** The login's Aside vault row (protocol 3.1, 9.4, 13). */
+export const ASIDE = {
+  /** Above the send button while the row is on and the server would let it overwrite (target.aside.overwrite). */
+  overwrite: `${ASIDE_VAULT}: 같은 아이디의 로그인이 있으면 덮어씁니다.`,
+  noVault: 'Aside 금고를 고르세요.',
+  /** The caption of the vault inside the Aside row, whose own name is already Aside 금고. */
+  rowVaultLabel: '넣을 금고',
+  replaced: '같은 아이디 항목의 비밀번호를 덮어썼습니다.',
+  otpNotSaved: 'Aside 금고에는 2차 인증 키를 넣지 않았습니다.',
+  cacheLeft: 'Aside 브라우저 캐시에서 이번 저장이 남긴 파일을 지우지 못했습니다.',
+  residue: 'Aside 브라우저의 세션 파일에 이번에 넣은 값이 남아 있을 수 있습니다.',
 }
 
 export const FORM = {
@@ -380,6 +437,39 @@ export const keychainCreated = (file: string) => [
   '이 장비를 여러 사람이 쓰면 Hermes에게 키체인 비밀번호를 바꿔 달라고 하세요.',
 ]
 
+/**
+ * The Aside vault line of the done screen (protocol 3.2, 9.4, 13): the site and the vault by its profiles and account
+ * (the result has the vault id only; the open reply names it), whether it was put in or its password replaced, and
+ * what the save left: a 2FA key not put in, a cache file not removed, a value in a session file.
+ */
+function asideDoneStore(r: StoreResult, open: OpenResponse, status: DoneStore['status']): DoneStore {
+  const choice = choiceById(open, r.vault)
+  const label = choice ? vaultLabel(choice) : vaultLabel({ profiles: r.profiles ?? [], account: '' })
+  const idents: DoneStore['idents'] = [{ term: STORES.identCaption.aside_vault, value: r.origin || open.target.origin || '' }]
+  if (label) idents.push({ term: UNLOCK.vaultLabel, value: label })
+  const notes: string[] = []
+  if (status !== 'saved') notes.push(plainText(reasonText(r.error)))
+  if (status === 'saved' && r.otp_saved === false) notes.push(ASIDE.otpNotSaved)
+  if (r.cache_cleaned === false) notes.push(ASIDE.cacheLeft)
+  if (r.residue === true) notes.push(ASIDE.residue)
+  const statusText =
+    status === 'saved' ? (r.replaced ? ASIDE.replaced : '저장했습니다.') : status === 'failed' ? '저장하지 못했습니다.' : '저장했는지 확인하지 못했습니다.'
+  return { store: 'aside_vault', name: ASIDE_VAULT, status, statusText, idents, notes }
+}
+
+/**
+ * True when the Aside vault is the only store that did not save and its box already says what to do next (a sentence
+ * that asks something, "…세요."), or the page does not know whether it saved (it may have: a new request would find
+ * the item). Then the common re-request line would only repeat the box, or be wrong.
+ */
+function asideSaysNext(stores: DoneStore[]): boolean {
+  const notSaved = stores.filter((x) => x.status !== 'saved')
+  return (
+    notSaved.length > 0 &&
+    notSaved.every((x) => x.store === 'aside_vault' && (x.status === 'unknown' || x.notes.some((n) => /세요\.$/.test(n))))
+  )
+}
+
 function doneStore(r: StoreResult, open: OpenResponse, chosenProfile: string): DoneStore {
   const name = STORE_NAME[r.store]
   const status = r.saved === true ? 'saved' : r.saved === false ? 'failed' : 'unknown'
@@ -402,6 +492,7 @@ function doneStore(r: StoreResult, open: OpenResponse, chosenProfile: string): D
   const profile = r.profile || chosenProfile
   const idents: DoneStore['idents'] = []
   const notes: string[] = []
+  if (r.store === 'aside_vault') return asideDoneStore(r, open, status)
   if (r.store === 'env') {
     idents.push({ term: '프로필', value: profile })
     idents.push({ term: '변수 이름', value: r.env_var || open.target.env_var || '' })
@@ -463,6 +554,11 @@ export function doneText(open: OpenResponse, result: SubmitResult, chosenProfile
       lines: doneCommon(),
     }
   }
+  if (s.type === 'bitwarden' || s.type === 'aside') {
+    // bitwarden_unlock, aside_unlock (protocol 3.2): the page does not know whether the vault opened.
+    // The item is named by the password itself, as on the input screen, not by the request's label.
+    return { heading: '전달했습니다', rows: [{ term: '전달한 항목', value: KIND_NAME[open.kind] }], lines: [...UNLOCK.done, ...doneCommon()] }
+  }
   const left = open.kind === 'otp_code' ? [] : doneLeftLines(result.stores ?? [], facts, s.type === 'keychain')
   if (result.stores && result.stores.length && open.kind !== 'otp_code') {
     const stores = result.stores.map((r) => doneStore(r, open, chosenProfile))
@@ -471,13 +567,19 @@ export function doneText(open: OpenResponse, result: SubmitResult, chosenProfile
     const keychainSaved = stores.some((x) => x.store === 'keychain' && x.status === 'saved')
     const lines: string[] = []
     if (open.kind === 'login') {
-      lines.push('아이디와 비밀번호를 한 항목으로 저장했습니다.')
-      if (withOtpSecret) lines.push('2차 인증 키도 같은 항목에 저장했습니다.')
+      // With the Aside row each store has its own box, so the base one-item line, which names no store, is left out
+      // (it read as if the Aside vault had saved too), and the key line names the Hermes vault: the Aside box says
+      // what it did with the key (9.4). No vault save, no key line.
+      const aside = result.stores.some((r) => r.store === 'aside_vault')
+      const vaultSaved = result.stores.some((r) => r.store === 'hermes_vault' && r.saved === true)
+      if (!aside) lines.push('아이디와 비밀번호를 한 항목으로 저장했습니다.')
+      if (withOtpSecret && !aside) lines.push('2차 인증 키도 같은 항목에 저장했습니다.')
+      if (withOtpSecret && aside && vaultSaved) lines.push(`2차 인증 키도 ${VAULT}에 저장했습니다.`)
     }
     if (open.kind === 'api_key' && !envSaved && keychainSaved) {
       lines.push('Hermes는 이 키를 .env에서 읽습니다. 이번에는 .env에 저장하지 않았으므로 Hermes가 이번에 넣은 키를 쓰지 못합니다.')
     }
-    if (partial) {
+    if (partial && !asideSaysNext(stores)) {
       lines.push(`저장하지 못한 곳에만 다시 넣으려면 ${newLink(open.requester)}`)
     }
     return {
@@ -595,6 +697,8 @@ export type EndFacts = {
   tmpLeft?: boolean
   submitDeadlineS?: number
   openDeadlineS?: number
+  /** The request is a bitwarden_unlock or aside_unlock: its password opens a vault and is never stored (cancelled). */
+  unlock?: boolean
 }
 
 /** The pointer at the Slack result message, which repeats a keychain sentence with the item's name. */
@@ -620,6 +724,7 @@ function keychainLeftLines(f: EndFacts, where: string): string[] {
 function cancelledLines(f: EndFacts): string[] {
   if (!f.sent && !f.touched) return ['아무 값도 보내지 않았습니다.']
   if (f.code) return ['보낸 코드는 로그인 화면에 전달하지 못했습니다.']
+  if (f.unlock) return ['보낸 비밀번호는 잠금 해제에 쓰지 않았습니다.']
   return ['보낸 값은 저장하지 못했습니다.', ...keychainLeftLines(f, 'Slack 대화의 거절 결과 메시지를 확인하세요.')]
 }
 

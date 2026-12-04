@@ -87,7 +87,8 @@ def _permission(req: dict) -> dict:
     raw = req.get("overwrite") if isinstance(req.get("overwrite"), dict) else {}
     ids = raw.get("login_identifiers")
     return {"env": raw.get("env") is True, "keychain": raw.get("keychain") is True,
-            "login_identifiers": [s for s in ids if isinstance(s, str)] if isinstance(ids, list) else []}
+            "login_identifiers": [s for s in ids if isinstance(s, str)] if isinstance(ids, list) else [],
+            "aside_vault": raw.get("aside_vault") is True}
 
 
 def store_request(store: str, req: dict) -> dict:
@@ -106,6 +107,16 @@ def store_request(store: str, req: dict) -> dict:
             out.update({k: req.get(k, "") for k in ("identifier_type", "identifier", "password", "otp_secret")})
             out["overwrite_identifiers"] = allow["login_identifiers"]
         return out
+    if store == "aside_vault":  # docs/protocol.md 9.4: the chosen vault id, the lock file, the keychain item's name
+        item = req.get("aside_keychain")
+        out = {"label": req.get("label"), "origin": req.get("origin"), "aside_vault": req.get("aside_vault"),
+               "lock_path": req.get("aside_lock"),
+               "aside_keychain": ({"service": item.get("service"), "account": item.get("account")}
+                                  if isinstance(item, dict) else None)}
+        if save:
+            out.update({k: req.get(k, "") for k in ("identifier_type", "identifier", "password", "otp_secret")})
+            out["overwrite"] = allow["aside_vault"]
+        return out
     kc = req.get("keychain") if isinstance(req.get("keychain"), dict) else {}
     home = profile_home()  # this process' own HERMES_HOME: the state file of the profile's keychain file (8.4)
     out = {"service": kc.get("service"), "account": kc.get("account"), "listed": kc.get("listed") is True,
@@ -122,7 +133,7 @@ def store_ident(store: str, req: dict) -> dict:
     """The naming fields of a store's result row, known before the store answers (A.8)."""
     if store == "env":
         return {"env_var": req.get("env_var")}
-    if store == "hermes_vault":
+    if store in ("hermes_vault", "aside_vault"):
         return {"origin": req.get("origin")}
     kc = req.get("keychain") if isinstance(req.get("keychain"), dict) else {}
     return keychain_ident(kc, req.get("profile"))
@@ -283,8 +294,11 @@ def store_fields(spec, chosen) -> dict:
     out: dict = {}
     if "env" in chosen:
         out["env_var"] = spec.env_var
-    if "hermes_vault" in chosen:
+    if "hermes_vault" in chosen or "aside_vault" in chosen:
         out.update(label=spec.label, origin=spec.origin)
+    if "aside_vault" in chosen:  # the vault id is the page's choice: the server adds it to a save (9.4)
+        out.update(aside_vault=(spec.aside or {}).get("selected"),
+                   aside_lock=str(Path(spec.hermes_root) / "secure-input" / "aside.lock"))
     if "keychain" in chosen:
         kc = spec.keychain or {}
         out["keychain"] = (None if kc.get("id") is None

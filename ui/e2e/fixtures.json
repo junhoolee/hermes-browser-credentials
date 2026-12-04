@@ -254,5 +254,154 @@
       "stores": [],
       "keychain_file": { "name": "hermes-default", "exists": true, "needs_current": true }
     }
+  },
+  "G": {
+    "kind": "bitwarden_unlock",
+    "purpose": "관리자 페이지 로그인 정보를 Bitwarden에서 꺼내려면 금고를 열어야 합니다",
+    "label": "Bitwarden 마스터 비밀번호",
+    "requester": { "type": "agent", "profile": "default" },
+    "target": {
+      "profile": "default",
+      "profiles": ["default"],
+      "profile_editable": false,
+      "env_var": null,
+      "origin": null,
+      "site": null,
+      "overwrite": false,
+      "stores": []
+    }
+  },
+  "H": {
+    "kind": "aside_unlock",
+    "purpose": "Aside 금고를 열어야 합니다",
+    "label": "Aside 금고 잠금 해제",
+    "requester": { "type": "agent", "profile": "default" },
+    "target": {
+      "profile": "default",
+      "profiles": ["default"],
+      "profile_editable": false,
+      "env_var": null,
+      "origin": null,
+      "site": null,
+      "overwrite": false,
+      "stores": [],
+      "aside": {
+        "choices": [{ "id": "a1b2c3d4", "profiles": ["Work", "Personal"], "account": "user@example.invalid", "sync": false }],
+        "selected": "a1b2c3d4"
+      }
+    }
+  },
+  "H2": {
+    "kind": "aside_unlock",
+    "purpose": "Aside 금고를 열어야 합니다",
+    "label": "Aside 금고 잠금 해제",
+    "requester": { "type": "user", "profile": "default" },
+    "target": {
+      "profile": "default",
+      "profiles": ["default"],
+      "profile_editable": false,
+      "env_var": null,
+      "origin": null,
+      "site": null,
+      "overwrite": false,
+      "stores": [],
+      "aside": {
+        "choices": [
+          { "id": "a1b2c3d4", "profiles": ["Work", "Personal"], "account": "user@example.invalid", "sync": false },
+          { "id": "0e1f2a3b", "profiles": ["Lab"], "account": "lab@example.invalid", "sync": true }
+        ],
+        "selected": null
+      }
+    }
+  },
+  "B4": {
+    "kind": "login",
+    "purpose": "관리자 페이지를 점검하려면 로그인 정보가 필요합니다",
+    "label": "예시 관리자",
+    "requester": { "type": "agent", "profile": "worker" },
+    "target": {
+      "profile": "worker",
+      "profiles": ["default", "worker", "sage"],
+      "profile_editable": true,
+      "env_var": null,
+      "origin": "https://admin.example.invalid",
+      "site": null,
+      "overwrite": false,
+      "existing_identifiers": [],
+      "stores": [
+        { "store": "hermes_vault", "selected": true, "fixed": false, "by": "default", "reason": null, "needed": false,
+          "scope": "profile", "ident": "https://admin.example.invalid", "available": true, "unavailable_reason": null, "exists": false,
+          "overwrite_allowed": false },
+        { "store": "aside_vault", "selected": false, "fixed": false, "by": null, "reason": null, "needed": false,
+          "scope": "mac", "ident": "https://admin.example.invalid", "available": true, "unavailable_reason": null, "exists": null,
+          "overwrite_allowed": false }
+      ],
+      "aside": {
+        "choices": [{ "id": "a1b2c3d4", "profiles": ["Work", "Personal"], "account": "user@example.invalid", "sync": false, "count": 0 }],
+        "selected": "a1b2c3d4",
+        "overwrite": false
+      }
+    }
+  },
+  "B5": {
+    "kind": "login",
+    "purpose": "관리자 페이지를 점검하려면 로그인 정보가 필요합니다",
+    "label": "예시 관리자",
+    "requester": { "type": "agent", "profile": "worker" },
+    "target": {
+      "profile": "worker",
+      "profiles": ["default", "worker", "sage"],
+      "profile_editable": true,
+      "env_var": null,
+      "origin": "https://admin.example.invalid",
+      "site": null,
+      "overwrite": true,
+      "existing_identifiers": [],
+      "stores": [
+        { "store": "hermes_vault", "selected": true, "fixed": false, "by": "default", "reason": null, "needed": false,
+          "scope": "profile", "ident": "https://admin.example.invalid", "available": true, "unavailable_reason": null, "exists": false,
+          "overwrite_allowed": false },
+        { "store": "aside_vault", "selected": false, "fixed": false, "by": null, "reason": null, "needed": false,
+          "scope": "mac", "ident": "https://admin.example.invalid", "available": true, "unavailable_reason": null, "exists": null,
+          "overwrite_allowed": false }
+      ],
+      "aside": {
+        "choices": [
+          { "id": "a1b2c3d4", "profiles": ["Work", "Personal"], "account": "user@example.invalid", "sync": false, "count": 1 },
+          { "id": "0e1f2a3b", "profiles": ["Lab"], "account": "lab@example.invalid", "sync": true, "count": 0 }
+        ],
+        "selected": null,
+        "overwrite": true
+      }
+    }
+  },
+  "B6": {
+    "kind": "login",
+    "purpose": "관리자 페이지를 점검하려면 로그인 정보가 필요합니다",
+    "label": "예시 관리자",
+    "requester": { "type": "agent", "profile": "worker" },
+    "target": {
+      "profile": "worker",
+      "profiles": ["default", "worker", "sage"],
+      "profile_editable": true,
+      "env_var": null,
+      "origin": "https://admin.example.invalid",
+      "site": null,
+      "overwrite": false,
+      "existing_identifiers": [],
+      "stores": [
+        { "store": "hermes_vault", "selected": true, "fixed": false, "by": "default", "reason": null, "needed": false,
+          "scope": "profile", "ident": "https://admin.example.invalid", "available": true, "unavailable_reason": null, "exists": false,
+          "overwrite_allowed": false },
+        { "store": "aside_vault", "selected": false, "fixed": false, "by": null, "reason": null, "needed": false,
+          "scope": "mac", "ident": "https://admin.example.invalid", "available": false, "unavailable_reason": "aside_not_running",
+          "exists": null, "overwrite_allowed": false }
+      ],
+      "aside": {
+        "choices": [{ "id": "a1b2c3d4", "profiles": ["Work", "Personal"], "account": "user@example.invalid", "sync": false, "count": 0 }],
+        "selected": "a1b2c3d4",
+        "overwrite": false
+      }
+    }
   }
 }

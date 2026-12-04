@@ -124,6 +124,9 @@ describe('store failure words (plan appendix A.4)', () => {
     // docs/protocol.md 10 (overwrite check, profile keychain file, keychain password screens).
     'would_overwrite', 'otp_keep_failed', 'keychain_locked', 'keychain_create_failed', 'keychain_password_unsupported',
     'keychain_state_changed', 'keychain_missing', 'wrong_password',
+    // docs/protocol.md 10: the Aside vault (copy-aside.test.ts checks their sentences).
+    'aside_not_found', 'no_vault_account', 'unknown_vault', 'aside_not_running', 'busy', 'vault_locked',
+    'vault_state_unknown', 'exists', 'ambiguous', 'deadline', 'unknown', 'wrong_vault',
   ]
   it('every word in use has its own screen sentence', () => {
     expect(Object.keys(REASON_TEXT).sort()).toEqual([...WORDS].sort())

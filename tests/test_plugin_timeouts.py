@@ -83,7 +83,8 @@ def plugin(hermes_root, monkeypatch):
         note = Notifier()
         svc = SecureInput(FakeCtx(), start=start or scripted, notifier_factory=lambda c: note,
                           hermes_root=lambda: str(hermes_root), interrupted=lambda: False,
-                          settings=lambda key, default: settings.get(key, default), tool_deadline=deadline)
+                          settings=lambda key, default: settings.get(key, default), tool_deadline=deadline,
+                          human_wait=lambda: None)  # the deadline-only comparison; the sum is tested below
         return svc, note, made
 
     return make
@@ -217,6 +218,46 @@ def test_command_path_never_logs_the_deadline_line(plugin, caplog):
 def test_default_tool_deadline_reads_hermes():
     got = plugin_mod._hermes_tool_deadline()
     assert got is None or got > 0
+
+
+# -- the time Hermes really cuts the call off: deadline + approvals.timeout + 60 (README "Hermes의 도구 호출 시한") ---
+
+def _warn_lines(caplog, wait_s, deadline, human_wait):
+    svc = SecureInput(FakeCtx(), wait_budget_s=wait_s, tool_deadline=deadline, human_wait=human_wait,
+                      settings=lambda key, default: default)
+    handle = SimpleNamespace(spec=SimpleNamespace(kind="login", stores=None))
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        svc.warn_tool_deadline(handle)
+    return [r.getMessage() for r in caplog.records if "secure-input: the wait for this request" in r.getMessage()]
+
+
+def test_aside_login_wait_fits_the_real_cut_off_with_default_settings(caplog):
+    assert parent_wait_s("login", stores=("hermes_vault", "aside_vault")) == 520
+    assert _warn_lines(caplog, 520.0, lambda: 420.0, lambda: 360.0) == []
+    assert _warn_lines(caplog, 780.0, lambda: 420.0, lambda: 360.0) == []
+
+
+def test_wait_longer_than_the_real_cut_off_logs_one_line(caplog):
+    assert _warn_lines(caplog, 781.0, lambda: 420.0, lambda: 360.0) == [
+        "secure-input: the wait for this request (781 s) is longer than the time Hermes cuts a tool call off "
+        "(780 s: tool call deadline 420 s + approvals.timeout + 60 s); raise timeouts.tools.sequential_call or "
+        "lower the plugin's timeouts"]
+
+
+@pytest.mark.parametrize("human_wait", [lambda: None, lambda: (_ for _ in ()).throw(ImportError("no agent"))])
+def test_unreadable_approval_timeout_keeps_the_deadline_alone(caplog, human_wait):
+    assert _warn_lines(caplog, 520.0, lambda: 420.0, human_wait) == [
+        "secure-input: the wait for this request (520 s) is longer than Hermes's tool call deadline (420 s); "
+        "raise timeouts.tools.sequential_call or lower the plugin's timeouts"]
+    assert _warn_lines(caplog, 400.0, lambda: 420.0, human_wait) == []
+
+
+def test_default_human_wait_reads_hermes_approvals_timeout_plus_60():
+    got = plugin_mod._hermes_human_wait_ceiling()
+    assert got is None or got >= 60
+    from tools.approval_context import _get_approval_timeout
+    assert got == float(_get_approval_timeout()) + 60
 
 
 # -- Funnel ----------------------------------------------------------------------------------------

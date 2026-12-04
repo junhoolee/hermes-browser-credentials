@@ -31,8 +31,8 @@ from typing import Any, Callable, Optional
 from urllib.parse import unquote
 
 from .audit import AuditLog
-from .config import (KEYCHAIN_FILE_KINDS, KIND_STORES, LOGIN_IDENTIFIER_TYPES, MAX_BODY_BYTES, PROTOCOL_VERSION,
-                     SECURITY_HEADERS, STORE_NAMES)
+from .config import (ASIDE_PASSWORD_MAX_CHARS, BITWARDEN_PASSWORD_MAX_CHARS, KEYCHAIN_FILE_KINDS, KIND_STORES,
+                     LOGIN_IDENTIFIER_TYPES, MAX_BODY_BYTES, PROTOCOL_VERSION, SECURITY_HEADERS, STORE_NAMES)
 from .crypto import CryptoFormatError, DecryptError, ServerKey, b64u_decode, b64u_encode
 from .lifecycle import HTTP_STATUS, Lifecycle, LifecycleError
 from .profiles import ProfileError, list_profiles, resolve_profile_home
@@ -100,8 +100,11 @@ def _public_row(row: dict) -> dict:
 def _audit_row(row: dict) -> dict:
     """Plan 5.6: per store ``saved``, ``replaced``, ``error`` (and the keychain's ``main_touched``, A.2/A.13,
     ``main_created``, RC-1: the main write may have made the item, and ``tmp_left``, R3-3: a temporary item that
-    may still hold the new value)."""
+    may still hold the new value; the Aside vault's ``unlocked_via``, docs/protocol.md 9.4: the save opened the
+    locked vault with the keychain value)."""
     out = {k: row[k] for k in ("store", "saved", "replaced", "error")}
+    if row["store"] == "aside_vault":
+        out["unlocked_via"] = row.get("unlocked_via") if row.get("unlocked_via") == "keychain" else None
     if row["store"] == "keychain":
         out["main_touched"] = row.get("main_touched")
         out["main_created"] = row.get("main_created")
@@ -112,6 +115,14 @@ def _audit_row(row: dict) -> dict:
 TerminalCallback = Callable[[str, dict, Optional[str]], None]
 StoreFn = Callable[[Path, dict], dict]  # run_storage(python, home, request) with python bound
 _NO_RESULT = {"preflight": {}, "stores": {}, "done": None, "timed_out": False}
+_PRE_WRITE_STOPS = ("store_unavailable", "masked_value")
+
+
+def _stopped_before_writing(raw: dict) -> bool:
+    """The storage process said it stopped in its check before writing (docs/protocol.md 6.3): nothing was written
+    and no Aside statement ran, so there is no Aside row to recover."""
+    done = raw.get("done")
+    return isinstance(done, dict) and done.get("ok") is False and done.get("error") in _PRE_WRITE_STOPS
 
 
 class ServerContext:
@@ -239,7 +250,7 @@ class ServerContext:
         instead reads the profile's keychain file once (``phase: "inspect"``, docs/protocol.md 8.6)."""
         if self.spec.kind == "keychain_password":
             self.keychain_file = self._inspect_keychain_file()
-        chosen = list(KIND_STORES[self.spec.kind])
+        chosen = [r["store"] for r in self.spec.stores or []]  # the offered rows (aside_vault only when offered)
         if chosen:
             request = {"phase": "preflight", "kind": self.spec.kind, "stores": chosen, "request_id": self.request_id,
                        **self._store_fields(chosen), **self._keychain_fields(self.spec.target_profile)}
@@ -301,15 +312,16 @@ class ServerContext:
         for row in self.spec.stores:
             name = row["store"]
             st = self.store_status[name]
-            ident = {"env": self.spec.env_var, "hermes_vault": self.spec.origin, "keychain": kc.get("service")}[name]
+            ident = {"env": self.spec.env_var, "hermes_vault": self.spec.origin, "aside_vault": self.spec.origin,
+                     "keychain": kc.get("service")}[name]
             exists = self._row_exists(name)
-            allowed = name != "hermes_vault" and exists is True and self.spec.overwrite
-            out.append(dict(row, scope="mac" if name == "keychain" else "profile", ident=ident,
+            allowed = name in ("env", "keychain") and exists is True and self.spec.overwrite
+            out.append(dict(row, scope="mac" if name in ("keychain", "aside_vault") else "profile", ident=ident,
                             available=st["available"], unavailable_reason=None if st["available"] else st["reason"],
                             exists=exists, overwrite_allowed=allowed))
         return out
 
-    def overwrite_permission(self, profile: str) -> dict:
+    def overwrite_permission(self, profile: str, vault: Optional[str] = None) -> dict:
         """What a save may overwrite (docs/protocol.md 6): only what the page was told about. A target may be
         overwritten when the request has ``overwrite``, the save goes to the requested profile and the create-time
         check found the target (a login: its id). A keychain item an earlier failed save of this request made
@@ -317,10 +329,26 @@ class ServerContext:
         same = self.spec.overwrite and profile == self.spec.target_profile
         kc = self.spec.keychain or {}
         made = kc.get("service") is not None and kc.get("service") in self.made_items
-        return {"env": bool(same and "env" in self.store_status and self._row_exists("env") is True),
-                "keychain": bool(made or (same and "keychain" in self.store_status
-                                          and self._row_exists("keychain") is True)),
-                "login_identifiers": list(self.existing_identifiers) if same else []}
+        out = {"env": bool(same and "env" in self.store_status and self._row_exists("env") is True),
+               "keychain": bool(made or (same and "keychain" in self.store_status
+                                         and self._row_exists("keychain") is True)),
+               "login_identifiers": list(self.existing_identifiers) if same else []}
+        if self.spec.kind == "login" and self.spec.aside is not None:  # 9.4: only a vault the page warned about
+            out["aside_vault"] = bool(self.spec.overwrite and self._aside_count(vault) >= 1)
+        return out
+
+    def _aside_count(self, vault) -> int:
+        """``count`` of the chosen vault account's choice (``-1``: not known or not a choice)."""
+        for c in (self.spec.aside or {}).get("choices") or []:
+            if c.get("id") == vault:
+                return c["count"] if isinstance(c.get("count"), int) else -1
+        return -1
+
+    def aside_overwrite_shown(self) -> bool:
+        """docs/protocol.md 3.1 ``target.aside.overwrite``: the request has ``overwrite`` and some vault account has
+        an item for the site. A save may only edit (overwrite) in a vault account whose ``count`` is 1 or more."""
+        return bool(self.spec.overwrite and any(isinstance(c.get("count"), int) and c["count"] >= 1
+                                                for c in (self.spec.aside or {}).get("choices") or []))
 
     def open_keychain(self) -> dict:
         """``target.keychain`` of the open answer (A.6)."""
@@ -344,9 +372,13 @@ class ServerContext:
                 req["expected"] = dict(self.keychain_file)
             req.update({k: payload[k] for k in ("new_password", "current_password", "password") if k in payload})
             return req
+        vault = payload.get("aside_vault")
         req = {"phase": "save", "kind": kind, "stores": chosen, "request_id": self.request_id,
                **self._store_fields(chosen), **self._keychain_fields(payload["target_profile"]),
-               "overwrite": self.overwrite_permission(payload["target_profile"])}
+               "overwrite": self.overwrite_permission(payload["target_profile"], vault)}
+        if "aside_vault" in chosen:  # docs/protocol.md 9.4: the page's vault and its keychain item (a name only)
+            req["aside_vault"] = vault
+            req["aside_keychain"] = (self.spec.aside_keychain or {}).get(vault)
         if kind == "api_key":
             req.update(env_var=self.spec.env_var, value=payload["value"], masked_check=masked_checked)
         elif kind == "secret":
@@ -359,6 +391,7 @@ class ServerContext:
         kc = self.spec.keychain or {}
         return {"env": {"env_var": self.spec.env_var, "profile": profile},
                 "hermes_vault": {"origin": self.spec.origin, "profile": profile},
+                "aside_vault": {"origin": self.spec.origin},
                 "keychain": keychain_ident(kc if kc.get("id") is not None else {}, profile)}
 
     def start_save(self, home: Path, request: dict, chosen: list, profile: str) -> concurrent.futures.Future:
@@ -373,10 +406,14 @@ class ServerContext:
                      fut: concurrent.futures.Future) -> None:
         result = _error_body("internal_error")
         try:
+            started = time.time()
             try:
                 raw = self.store(home, request)
             except Exception:  # health: allow BLE001 - same as a storage process that said nothing
                 raw = dict(_NO_RESULT)
+            if ("aside_vault" in chosen and "aside_vault" not in (raw.get("stores") or {})
+                    and not _stopped_before_writing(raw)):
+                raw = self._recover_aside(raw, request, started)
             request.clear()
             with self._end_lock:
                 if self.spec.kind in KEYCHAIN_FILE_KINDS:
@@ -391,6 +428,28 @@ class ServerContext:
         finally:
             fut.set_result(result)
 
+    @staticmethod
+    def _recover_aside(raw: dict, request: dict, started: float) -> dict:
+        """docs/protocol.md 6.3: the storage process ended without an ``aside_vault`` row (its time limit, or it
+        died). Aside may still have finished the statement, so this process reads the vault account's audit log
+        itself and runs the cache clean-up (``stores.aside_vault.recover``: ``saved`` true, or null with
+        ``unknown`` / ``wrong_vault``). When that check itself fails, the row stays missing and becomes
+        ``store_timeout`` / ``no_result``."""
+        from .stores import aside_vault
+        from .storage import store_request
+        sub = store_request("aside_vault", request)
+        try:
+            row = aside_vault.recover(sub, started)
+        except Exception:  # health: allow BLE001 - the reason word only
+            row = None
+        finally:
+            sub.clear()
+        if not isinstance(row, dict):
+            return raw
+        raw = dict(raw, stores=dict(raw.get("stores") or {}))
+        raw["stores"]["aside_vault"] = {k: v for k, v in row.items() if k != "store"}
+        return raw
+
     def _storage_of(self, rows: list, profile: str) -> tuple[dict, dict]:
         """The ``storage`` of the answer and of the parent's result (5.3, W-15): the first saved store in the
         order env, hermes_vault, keychain. The parent's copy keeps the vault's ``has_otp``, ``replaced``,
@@ -404,6 +463,9 @@ class ServerContext:
             out = dict(base, type="vault", origin=first["origin"], item_id=first["item_id"])
             return out, dict(out, has_otp=bool(first.get("has_otp")), replaced=first.get("replaced") is True,
                              replace_error=first.get("replace_error") is True)
+        if first["store"] == "aside_vault":  # 9.4: the vault id only, never the vault account's real id
+            out = dict(base, type="aside_vault", origin=first["origin"], vault=first.get("vault"))
+            return out, dict(out, replaced=first.get("replaced") is True)
         out = dict(base, type="keychain", service=first["service"], account=first["account"])
         return out, dict(out)
 
@@ -597,14 +659,32 @@ class ServerContext:
             if not code or any(ord(c) < 32 or ord(c) == 127 for c in code):
                 raise PayloadError("code")
             return {"kind": kind, "target_profile": self.spec.target_profile, "code": code}
+        if kind == "bitwarden_unlock":  # docs/protocol.md 4: one line, 1-1024 characters, nothing trimmed
+            password = data.get("password")
+            if set(data) != {"kind", "password"} or not isinstance(password, str) \
+                    or not 1 <= len(password) <= BITWARDEN_PASSWORD_MAX_CHARS or "\x00" in password \
+                    or password.splitlines() != [password]:
+                raise PayloadError("password")
+            return {"kind": kind, "target_profile": self.spec.target_profile, "password": password}
+        if kind == "aside_unlock":  # docs/protocol.md 4: the Aside password and the chosen vault id
+            password, chosen = data.get("password"), data.get("aside_vault")
+            if set(data) != {"kind", "password", "aside_vault"}:
+                raise PayloadError("fields")
+            if not isinstance(chosen, str) or chosen not in self.spec.aside_ids():
+                raise PayloadError("aside_vault")
+            if not isinstance(password, str) or not 1 <= len(password) <= ASIDE_PASSWORD_MAX_CHARS \
+                    or "\x00" in password or password.splitlines() != [password]:
+                raise PayloadError("password")
+            return {"kind": kind, "target_profile": self.spec.target_profile, "password": password,
+                    "aside_vault": chosen}
         if kind in KEYCHAIN_FILE_KINDS:
             return self._validate_keychain_file(data)
 
         allowed = {"api_key": {"kind", "target_profile", "value", "stores"},
                    "secret": {"kind", "target_profile", "value", "stores"},
                    "login": {"kind", "target_profile", "identifier_type", "identifier", "password", "otp_secret",
-                             "stores"}}[kind]
-        required = allowed - ({"otp_secret"} if kind == "login" else set())
+                             "stores", "aside_vault"}}[kind]
+        required = allowed - ({"otp_secret", "aside_vault"} if kind == "login" else set())
         if not required <= set(data) <= allowed:
             raise PayloadError("fields")
         profile = data.get("target_profile")
@@ -624,10 +704,19 @@ class ServerContext:
             return {"kind": kind, "target_profile": profile, "value": data["value"], "stores": stores}
         if data.get("identifier_type") not in LOGIN_IDENTIFIER_TYPES:
             raise PayloadError("identifier_type")
-        return {"kind": kind, "target_profile": profile, "identifier_type": data["identifier_type"],
-                "identifier": text("identifier", limit=512).strip() or self._raise("identifier"),
-                "password": text("password", limit=4096), "otp_secret": text("otp_secret", required=False, limit=1024),
-                "stores": stores}
+        # docs/protocol.md 4: aside_vault is there exactly when the Aside row is on, and is one of the choices
+        if ("aside_vault" in stores) != ("aside_vault" in data):
+            raise PayloadError("aside_vault")
+        if "aside_vault" in data and (not isinstance(data["aside_vault"], str)
+                                      or data["aside_vault"] not in self.spec.aside_ids()):
+            raise PayloadError("aside_vault")
+        out = {"kind": kind, "target_profile": profile, "identifier_type": data["identifier_type"],
+               "identifier": text("identifier", limit=512).strip() or self._raise("identifier"),
+               "password": text("password", limit=4096), "otp_secret": text("otp_secret", required=False, limit=1024),
+               "stores": stores}
+        if "aside_vault" in data:
+            out["aside_vault"] = data["aside_vault"]
+        return out
 
     def _validate_keychain_file(self, data: dict) -> dict:
         """docs/protocol.md 4: ``keychain_password`` sends ``new_password`` and, only when the open answer said
@@ -765,6 +854,10 @@ def create_app(ctx: ServerContext, on_response_sent: Optional[Callable[[], None]
             target["keychain_file"] = ctx.open_keychain_file()
         if s.kind == "login":
             target["existing_identifiers"] = list(ctx.existing_identifiers)
+        if s.aside is not None:  # docs/protocol.md 5: the only place a vault account's e-mail is shown
+            target["aside"] = {"choices": [dict(c) for c in s.aside["choices"]], "selected": s.aside["selected"]}
+            if s.kind == "login":  # 3.1: the page may say "같은 아이디의 항목이 있으면 덮어씁니다"
+                target["aside"]["overwrite"] = ctx.aside_overwrite_shown()
         return _json_response(200, {
             "v": PROTOCOL_VERSION, "request_id": ctx.request_id, "kind": s.kind,
             "purpose": s.purpose, "label": s.label,
@@ -823,6 +916,22 @@ def create_app(ctx: ServerContext, on_response_sent: Optional[Callable[[], None]
                            "type": "browser_page"}
                 ctx.report_terminal(meta={"storage": {"type": "browser_page", "site": s.site}},
                                     code=payload["code"], profile=chosen)
+                payload = None
+                return None, (200, {"ok": True, "result": {"status": "delivered", "storage": storage,
+                                                           "label": s.label}})
+            if s.kind == "bitwarden_unlock":  # the password goes to the parent once, as a code does (4.1)
+                ctx.lc.succeed("delivered")
+                storage = {"profile": chosen, "origin": None, "env_var": None, "item_id": None, "type": "bitwarden"}
+                ctx.report_terminal(meta={"storage": {"type": "bitwarden"}}, code=payload["password"],
+                                    profile=chosen)
+                payload = None
+                return None, (200, {"ok": True, "result": {"status": "delivered", "storage": storage,
+                                                           "label": s.label}})
+            if s.kind == "aside_unlock":  # the password goes to the parent once; the vault id is not a value
+                ctx.lc.succeed("delivered")
+                storage = {"profile": chosen, "origin": None, "env_var": None, "item_id": None, "type": "aside"}
+                ctx.report_terminal(meta={"storage": {"type": "aside"}, "aside_vault": payload["aside_vault"]},
+                                    code=payload["password"], profile=chosen)
                 payload = None
                 return None, (200, {"ok": True, "result": {"status": "delivered", "storage": storage,
                                                            "label": s.label}})

@@ -17,15 +17,17 @@ ALLOW = [{"id": "example-vault-password", "service": "example-unlock-item", "acc
 def test_config_constants_are_appendix_a1():
     assert config.PROTOCOL_VERSION == 2
     assert config.HKDF_INFO == b"hermes-secure-input/v1/submit"
-    assert config.KINDS == ("api_key", "login", "otp_code", "secret", "keychain_password", "keychain_unlock")
-    assert config.STORE_NAMES == ("env", "hermes_vault", "keychain")
-    assert config.KIND_STORES == {"api_key": ("env", "keychain"), "login": ("hermes_vault",),
+    assert config.KINDS == ("api_key", "login", "otp_code", "secret", "keychain_password", "keychain_unlock",
+                            "bitwarden_unlock", "aside_unlock")
+    assert config.STORE_NAMES == ("env", "hermes_vault", "aside_vault", "keychain")
+    assert config.OPTIONAL_STORES == ("aside_vault",)
+    assert config.KIND_STORES == {"api_key": ("env", "keychain"), "login": ("hermes_vault", "aside_vault"),
                                   "secret": ("keychain",), "otp_code": (), "keychain_password": (),
-                                  "keychain_unlock": ()}
+                                  "keychain_unlock": (), "bitwarden_unlock": (), "aside_unlock": ()}
     assert config.KIND_DEFAULT_STORES == {"api_key": ("env",), "login": ("hermes_vault",),
                                           "secret": ("keychain",), "otp_code": (), "keychain_password": (),
-                                          "keychain_unlock": ()}
-    assert config.STORE_TIMEOUT_S == {"env": 10.0, "hermes_vault": 30.0, "keychain": 20.0}
+                                          "keychain_unlock": (), "bitwarden_unlock": (), "aside_unlock": ()}
+    assert config.STORE_TIMEOUT_S == {"env": 10.0, "hermes_vault": 30.0, "aside_vault": 120.0, "keychain": 20.0}
     assert config.PREFLIGHT_AT_CREATE_TIMEOUT_S == 10.0
     assert config.WAIT_MARGIN_S == 10.0
     assert config.CANCEL_MARGIN_S == 5.0

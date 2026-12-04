@@ -9,8 +9,10 @@ goes straight from ``Outcome.code`` into Hermes' own ``browser_vault enter_code`
 from __future__ import annotations
 
 import contextlib
+import contextvars
 import json
 import logging
+import re
 import sys
 import threading
 import time
@@ -23,7 +25,7 @@ from .config import (KEYCHAIN_FILE_KINDS, KIND_STORES, OPEN_TTL_S, STORE_NAMES, 
                      kind_store_timeout_s)
 from .launcher import Outcome, StartError, TooManyActive, start_request, sweep_stale
 from .notify import (ACTION_ID, MAIN_CREATED_TEXT, MAIN_TOUCHED_TEXT, RESULT_UNKNOWN_TEXT, STORE_ERROR_WORDS,
-                     STORE_KO, LinkCard, NotifyError, error_word, failure_word_text, keychain_left_of,
+                     STORE_KO, LinkCard, NotifyError, aside_notes, error_word, failure_word_text, keychain_left_of,
                      keychain_notes, notifier_for_session, result_text, result_unknown, tmp_left_said)
 from .profiles import ProfileError, resolve_profile_home
 from .spec import (ENV_VAR_RE, KeychainItemError, RequestSpec, SpecError, build_store_rows, normalize_hostname,
@@ -38,11 +40,12 @@ log = logging.getLogger(__name__)
 TOOLSET = "secure_input"
 
 
-def parent_wait_s(kind: str, open_s: float = OPEN_TTL_S, submit_s: float = SUBMIT_TTL_S) -> float:
+def parent_wait_s(kind: str, open_s: float = OPEN_TTL_S, submit_s: float = SUBMIT_TTL_S, *, stores=None) -> float:
     """How long the parent waits for a request's result (plan 5.7 6, appendix A.1): the request's open and submit
-    windows, the margin and the timeouts of every store the kind can use (with the default windows api_key 400,
-    login 400, secret 390, otp_code 370, keychain_password and keychain_unlock 390 s)."""
-    return float(open_s + submit_s + WAIT_MARGIN_S + kind_store_timeout_s(kind))
+    windows, the margin and the timeouts of every store the request offers (``stores``: its rows; with the default
+    windows api_key 400, login 400 and 520 with the Aside vault row, secret 390, otp_code 370, keychain_password and
+    keychain_unlock 390 s)."""
+    return float(open_s + submit_s + WAIT_MARGIN_S + kind_store_timeout_s(kind, stores))
 
 
 def _limits(handle) -> tuple:
@@ -66,8 +69,26 @@ def _hermes_tool_deadline() -> Optional[float]:
     return value if value is not None and value > 0 else None
 
 
+def _hermes_human_wait_ceiling() -> Optional[float]:
+    """How much of one human wait Hermes leaves out of a tool call's deadline: ``approvals.timeout`` + 60 s
+    (``tools.approval_human_wait.human_wait_ceiling``; the plugin's wait runs in a ``human_wait_window``), or
+    ``None`` when it cannot be read (outside a Hermes install)."""
+    try:
+        from tools.approval_human_wait import human_wait_ceiling
+        value = float(human_wait_ceiling())
+    except Exception:  # health: allow BLE001 - a read failure only keeps the deadline-only comparison
+        return None
+    return value if value >= 0 else None
+
+
 SETTING_CODE = "intercept_core_code_prompt"
 SETTING_SAVE_LOGIN = "intercept_core_save_login"
+SETTING_UNLOCK = "intercept_core_unlock"
+SETTING_ASIDE_VAULT = "aside_vault_enabled"  # docs/protocol.md 1.4: offer the Aside vault for logins (default on)
+# docs/protocol.md 11.2: the agent named the Aside vault on a machine that cannot use it.
+ASIDE_VAULT_UNAVAILABLE_NOTE = "이 장비에서는 Aside 금고에 저장할 수 없어 요청을 만들지 않았습니다(사유 {why})."
+ASIDE_VAULT_UNKNOWN_NOTE = ("aside_vault 가 연결된 Aside 금고 식별자가 아니라 요청을 만들지 않았습니다(사유 unknown_vault). "
+                            "secure_input_check 의 aside_vault.vaults 에서 id 를 고르세요.")
 ENV_VAR_REFUSED_NOTE = ("이 변수 이름으로는 저장할 수 없습니다. Hermes가 프로그램 실행이나 보안 설정에 쓰는 이름"
                         "(예: PATH, PYTHONPATH, HERMES_HOME, HERMES_YOLO_MODE)과 SECURE_INPUT_ 로 시작하는 이름은 "
                         "이 기능으로 저장하지 않습니다. 요청을 만들지 않았습니다.")
@@ -84,7 +105,9 @@ REQUEST_DESCRIPTION = (
     "(3) an API key or token is missing (env var unset, 401) -> kind='api_key', env_var=<NAME>; "
     "(4) a password a script on this Mac reads from the Mac keychain -> kind='secret' with keychain_item "
     "(pick an id of the allow list in the keychain_item description first). "
-    "Stores: api_key -> env (default) and keychain, login -> hermes_vault only, secret -> keychain only. "
+    "Stores: api_key -> env (default) and keychain, login -> hermes_vault (default) and aside_vault (the Aside "
+    "browser's vault; offered only where Aside is set up, see secure_input_check's aside_vault), secret -> keychain "
+    "only. "
     "If a script on this Mac must read an API key too, add keychain to stores; keep env on as well, Hermes reads "
     "API keys from .env. In each stores reason write who reads the value from where. The user can still turn "
     "stores on or off on the page. "
@@ -96,7 +119,9 @@ REQUEST_DESCRIPTION = (
     "(never the value, the login id or the link). "
     "kind='keychain_password' changes the password of this session's profile keychain; use it only when the user "
     "asks to change the keychain password, or offer it when a result told you to tell the user to change it because "
-    "several people use this machine (no env_var, origin, keychain_item, stores or overwrite)."
+    "several people use this machine (no env_var, origin, keychain_item, stores or overwrite). "
+    "A locked Bitwarden (browser_vault says unlock_required or unlock_unavailable) is opened with "
+    "secure_input_vault_unlock, not with this tool."
 )
 
 CHECK_DESCRIPTION = (
@@ -210,6 +235,9 @@ def build_request_schema(allow=()) -> dict:
                                      "required": ["store"]}},
                 "keychain_item": {"type": "string", "description": keychain_item_description(list(allow))},
                 "overwrite": {"type": "boolean", "default": False, "description": OVERWRITE_DESCRIPTION},
+                "aside_vault": {"type": "string",
+                                "description": "login only: the 8-character id of the Aside vault to preselect (from "
+                                               "secure_input_check's aside_vault.vaults). The user can change it."},
             },
             "required": ["kind", "purpose", "label"],
         },
@@ -254,6 +282,46 @@ BLOCK_CODE_MESSAGE = (
     "would send the code through the chat service. Call secure_input_enter_code instead and pass the same "
     "handle if you had one (same page; a saved authenticator key still generates the code, otherwise the user "
     "types it on a one-time secure page). Do not ask the user for the code in chat."
+)
+VAULT_UNLOCK_DESCRIPTION = (
+    "Unlock (open) the user's Bitwarden vault for this session through a one-time secure page. Call it when "
+    "browser_vault list or fill says Bitwarden is locked (error_type unlock_required or unlock_unavailable, or "
+    "\"unlock\": \"unavailable_in_this_session\"). The user types the master password on a one-time page (link button "
+    "in this conversation); Hermes passes it to the Bitwarden CLI and the password is not stored. A Bitwarden CLI "
+    "that was never logged in is logged in first with the personal API key saved in this profile's keychain "
+    "(the result says what is missing). One link is one try: on a wrong password the result says unlock_failed; "
+    "tell the user and call again for a new link. The vault locks again 30 minutes after its last use; call this "
+    "again then. The result never carries the password or the session token. "
+    "사용자에게 채팅으로 마스터 비밀번호를 물어보지 말고 이 도구를 쓴다. 결과에는 값이 없다. "
+    "Call it with target=\"aside\" when Aside browser automation cannot autofill because the Aside Vault is locked "
+    "(the vault screen asks for the unlock password, or saved logins are missing). The plugin first tries the Aside "
+    "password from the keychain item set in aside_password_keychain_item, then sends one link for the user to type "
+    "it; aside_vault (an 8-character vault id from an earlier result's vaults) limits it to one vault. The result "
+    "says via (keychain or link) and each vault's state, never the password. "
+    "채팅으로 Aside 비밀번호를 물어보지 말고 이 도구를 쓴다."
+)
+VAULT_UNLOCK_SCHEMA = {
+    "name": "secure_input_vault_unlock",
+    "description": VAULT_UNLOCK_DESCRIPTION,
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "target": {"type": "string", "enum": ["bitwarden", "aside"],
+                       "description": "The password manager to unlock."},
+            "purpose": {"type": "string",
+                        "description": "Why the vault must be opened, one Korean line for the user (1-200 chars). "
+                                       "Default: Bitwarden 금고를 열어야 합니다 / Aside 금고를 열어야 합니다."},
+            "aside_vault": {"type": "string",
+                            "description": "target=\"aside\" only: the 8-character id of one Aside vault (from a "
+                                           "previous result's vaults[].id). Omit to check every Aside vault."},
+        },
+        "required": ["target"],
+    },
+}
+BLOCK_UNLOCK_MESSAGE = (
+    "secure-input: browser_vault unlock for Bitwarden is blocked here because this conversation cannot ask for the "
+    "master password. Call secure_input_vault_unlock with target=\"bitwarden\" instead (the user types the master "
+    "password on a one-time secure page). Do not ask the user for the master password in chat."
 )
 BLOCK_SAVE_LOGIN_MESSAGE = (
     "secure-input: browser_vault save_login is replaced here. Call secure_input_request with kind='login', "
@@ -345,6 +413,12 @@ UNLOCK_RELOCK_UNKNOWN = "한동안 쓰지 않거나 잠자기에 들어가면 �
 UNLOCK_NO_KEYCHAIN_NOTE = "키체인 `{file}`이 아직 없습니다. 키체인에 저장한 값이 없습니다."
 UNLOCK_CHECK_FAILED_NOTE = "키체인 `{file}`의 상태를 확인하지 못했습니다(사유 {why})."
 KEYCHAIN_LINK_SENT_TEXT = "입력 링크를 보냈습니다(키체인 {file}). 결과는 링크 메시지에 표시됩니다."
+# bitwarden-unlock, aside-unlock (docs/protocol.md 11.6, 13)
+VAULT_COMMAND_NAMES = {"bitwarden": "Bitwarden 금고 잠금 해제", "aside": "Aside 금고 잠금 해제"}
+VAULT_COMMAND_STARTED_TEXT = ("{name}를 시작했습니다. 비밀번호가 필요하면 이 대화에 입력 링크를 보내고, "
+                              "결과는 이 대화에 알려 드립니다.")
+VAULT_COMMAND_RESULT_TEXT = "{name} 결과: {note}"
+VAULT_COMMAND_FAILED_NOTE = "잠금 해제 도중 오류가 나 결과를 알 수 없습니다."
 # The keychain folder, lock probe and security of the check tool's keychain_file (tests replace them).
 KEYCHAIN_DIR = None
 LOCK_PROBE = keychain_file.framework_lock_state
@@ -357,7 +431,9 @@ PARTIAL_NOTE = "일부 저장소에만 저장했습니다. 실패한 저장소�
 # Appendix A.8 store result row: the keys the tool result keeps (never a value, its length or a login id).
 TOOL_ROW_KEYS = ("store", "saved", "replaced", "error", "env_var", "profile", "origin", "item_id", "has_otp",
                  "removed_count", "replace_error", "service", "account", "listed", "new_item", "tmp_left",
-                 "main_touched", "main_created", "otp_kept", "keychain_file", "keychain_created")
+                 "main_touched", "main_created", "otp_kept", "keychain_file", "keychain_created",
+                 # aside_vault (docs/protocol.md 9.4): the 8-hex vault id and profile names, never the real id
+                 "vault", "profiles", "otp_saved", "cache_cleaned", "residue")
 
 
 def _locked_file(rows: list, meta: dict, profile: Optional[str]) -> Optional[str]:
@@ -400,6 +476,16 @@ def keychain_refusal(exc: KeychainItemError, name: Any) -> str:
 def _targets_text(hits: list) -> str:
     """``.env EXA_API_KEY, Mac 키체인 hermes-secure-input.exa-api-key``: each store and the name it is about."""
     return ", ".join(f"{STORE_KO[h['store']]} {h['ident']}" for h in hits)
+
+
+def _post_refusal(posted: Any) -> Optional[str]:
+    """The error word of a refused ``ctx.post_message`` (Hermes' ``PluginMessage`` with ``ok`` false and
+    ``error``, or such a dict), else ``None``. Only a short word goes on: never another program's text."""
+    ok = posted.get("ok") if isinstance(posted, dict) else getattr(posted, "ok", None)
+    if ok is None or ok is True or ok:
+        return None
+    error = posted.get("error") if isinstance(posted, dict) else getattr(posted, "error", None)
+    return error if isinstance(error, str) and re.fullmatch(r"[a-z0-9_]{1,40}", error) else "unknown"
 
 
 def _start_failure_text(exc: Exception) -> str:
@@ -456,11 +542,13 @@ class SecureInput:
                  wait_budget_s: Optional[float] = None, interrupted: Callable[[], bool] = _default_interrupted,
                  settings: Optional[Callable[[str, Any], Any]] = None, title_prefix: str = "",
                  tool_deadline: Callable[[], Optional[float]] = _hermes_tool_deadline,
-                 check_store: Optional[Callable[[Path, dict], dict]] = None):
+                 check_store: Optional[Callable[[Path, dict], dict]] = None,
+                 human_wait: Callable[[], Optional[float]] = _hermes_human_wait_ceiling):
         """``check_store(home, request)``: runs the storage process' ``phase: "preflight"`` for
         :meth:`check_rows` (default: :func:`run_storage` with the python the requests use)."""
         self.ctx = ctx
         self._tool_deadline = tool_deadline
+        self._human_wait = human_wait
         self._check_store = check_store or (
             lambda home, req: run_storage(str(self._start_kwargs.get("python") or sys.executable), home, req))
         self._start = start
@@ -518,10 +606,42 @@ class SecureInput:
     def request_schema(self) -> dict:
         return build_request_schema(self.allow_list())
 
+    def aside_offer(self, origin: Optional[str]) -> tuple:
+        """docs/protocol.md 2.1: can a login for ``origin`` offer the Aside vault on this machine? ``(vaults, None)``
+        with the connected vault accounts (each ``(Vault, count)``) or ``([], reason word)``: the setting is off
+        (``aside_vault_disabled``), no ``aside`` executable (``aside_not_found``), no vault account
+        (``no_vault_account``). Reads files and ``aside host profiles`` only; never the vault screen."""
+        from . import aside
+        if self.setting(SETTING_ASIDE_VAULT, True) is False:
+            return [], "aside_vault_disabled"
+        bin_path = aside.aside_bin()
+        if not bin_path:
+            return [], "aside_not_found"
+        try:
+            vaults = aside.list_vaults(bin_path)
+        except Exception:  # health: allow BLE001 - unreadable files count as no vault account
+            vaults = []
+        if not vaults:
+            return [], "no_vault_account"
+        from urllib.parse import urlsplit
+        host = (urlsplit(origin).hostname or "").lower() if origin else ""
+        return [(v, aside.host_item_count(v, host) if host else None) for v in vaults], None
+
+    def aside_fields(self, offer: list, chosen: Optional[str]) -> tuple:
+        """``(aside, aside_keychain)`` of a login spec from :meth:`aside_offer`'s vaults (docs/protocol.md 2)."""
+        from .vault_unlock import aside_keychain_items
+        choices = [dict(v.choice(), count=count) for v, count in offer]
+        selected = chosen if chosen is not None else (choices[0]["id"] if len(choices) == 1 else None)
+        items = aside_keychain_items(self, [v for v, _count in offer])
+        keychain = {vid: {"service": i["service"], "account": i["account"]} for vid, i in items.items()
+                    if vid in {c["id"] for c in choices}}
+        return {"choices": choices, "selected": selected}, (keychain or None)
+
     def build_spec(self, *, kind: str, purpose: str, label: str, requester: dict, target_profile: Optional[str],
                    env_var: Optional[str] = None, origin: Optional[str] = None, site: Optional[str] = None,
                    profile_editable: bool = True, stores: Optional[list] = None,
-                   keychain_item: Optional[str] = None, overwrite: Any = False) -> RequestSpec:
+                   keychain_item: Optional[str] = None, overwrite: Any = False,
+                   aside: Optional[dict] = None, aside_keychain: Optional[dict] = None) -> RequestSpec:
         """``stores`` is the agent's ``stores`` argument (``None``: the kind's defaults) and ``keychain_item`` its
         ``keychain_item``; both go through plan 2.3 and 3.2 (``SpecError``, ``KeychainItemError``). ``overwrite``
         must be a boolean (``SpecError``)."""
@@ -537,10 +657,12 @@ class SecureInput:
                                         keychain_chosen=chosen)
             key = placements.key_for(kind, env_var=env_var, origin=origin,
                                      keychain_item=(keychain or {}).get("id"))
-            rows = build_store_rows(kind, stores, history=placements.previous_stores(root, key))
+            rows = build_store_rows(kind, stores, history=placements.previous_stores(root, key),
+                                    aside=kind == "login" and aside is not None)
         return RequestSpec(kind=kind, purpose=purpose, label=label, requester=requester, target_profile=profile,
                            profile_editable=profile_editable, hermes_root=root, env_var=env_var, origin=origin,
-                           site=site, stores=rows, keychain=keychain, overwrite=overwrite)
+                           site=site, stores=rows, keychain=keychain, overwrite=overwrite, aside=aside,
+                           aside_keychain=aside_keychain)
 
     def check_rows(self, spec: RequestSpec, *, keychain_exists_only: Optional[bool] = None) -> tuple[list, list]:
         """The check of :data:`CHECK_DESCRIPTION` (docs/protocol.md 11.1): one storage process with ``phase:
@@ -550,7 +672,7 @@ class SecureInput:
         ``default_selected`` the spec's own preselection. Never a value, its length or a keychain account.
         ``keychain_exists_only`` (only the check tool passes it, docs/protocol.md 8.5): when true, another profile's
         keychain file is only asked whether the item is there; it is never opened or probed."""
-        chosen = list(KIND_STORES[spec.kind])
+        chosen = [r["store"] for r in spec.stores or []]  # the offered rows (aside_vault only when offered)
         request = {"phase": "preflight", "kind": spec.kind, "stores": chosen, "request_id": uuid.uuid4().hex,
                    **store_fields(spec, chosen), "profile": spec.target_profile,
                    "keychain_lock_after_seconds": self.keychain_lock_after()}
@@ -574,7 +696,8 @@ class SecureInput:
             available = line.get("available") is True
             exists = line.get("exists") if line.get("exists") in (True, False) else None
             row: dict = {"store": name,
-                         "ident": {"env": spec.env_var, "hermes_vault": spec.origin, "keychain": kc.get("service")}[name]}
+                         "ident": {"env": spec.env_var, "hermes_vault": spec.origin, "aside_vault": spec.origin,
+                                   "keychain": kc.get("service")}[name]}
             if name == "keychain":
                 row["listed"] = kc.get("listed") is True
                 if row["listed"]:
@@ -640,21 +763,37 @@ class SecureInput:
         if self._budget is not None:
             return self._budget
         open_s, submit_s, _funnel = _limits(handle)
-        return parent_wait_s(kind, open_s, submit_s)
+        rows = getattr(getattr(handle, "spec", None), "stores", None)
+        names = tuple(r["store"] for r in rows) if isinstance(rows, list) and rows else None
+        return parent_wait_s(kind, open_s, submit_s, stores=names)
 
     def warn_tool_deadline(self, handle) -> None:
-        """Agent tool paths only: one log line when this request's wait is longer than Hermes' tool call deadline.
-        The plugin's limits are the user's choice, so nothing is cut short here."""
+        """Agent tool paths only: one log line when this request's wait is longer than the time Hermes cuts the
+        tool call off. Hermes leaves the human wait out of the deadline, up to ``approvals.timeout`` + 60 s per wait
+        (``agent/tool_executor.py`` ``_poll_sequential_future``), so the cut-off is deadline + that; when it cannot
+        be read, the deadline alone. The plugin's limits are the user's choice, so nothing is cut short here."""
         try:
             deadline = self._tool_deadline()
         except Exception:  # health: allow BLE001 - a read failure only skips the warning
             return
         if deadline is None or not deadline > 0:
             return
+        try:
+            human = self._human_wait()
+        except Exception:  # health: allow BLE001 - unreadable: the deadline alone
+            human = None
         wait = self.budget(handle.spec.kind, handle)
-        if wait > deadline:
-            log.warning("secure-input: the wait for this request (%d s) is longer than Hermes's tool call deadline "
-                        "(%d s); raise timeouts.tools.sequential_call or lower the plugin's timeouts", wait, deadline)
+        if human is None or not human >= 0:
+            if wait > deadline:
+                log.warning("secure-input: the wait for this request (%d s) is longer than Hermes's tool call "
+                            "deadline (%d s); raise timeouts.tools.sequential_call or lower the plugin's timeouts",
+                            wait, deadline)
+            return
+        if wait > deadline + human:
+            log.warning("secure-input: the wait for this request (%d s) is longer than the time Hermes cuts a tool "
+                        "call off (%d s: tool call deadline %d s + approvals.timeout + 60 s); raise "
+                        "timeouts.tools.sequential_call or lower the plugin's timeouts", wait, deadline + human,
+                        deadline)
 
     def wait(self, handle, *, session_key: str = "") -> Outcome:
         """Wait for the result; past the kind's budget or on an interrupted turn, cancel. ``handle.cancel()`` gets
@@ -693,7 +832,7 @@ class SecureInput:
     def _storage(kind: str, env_var: Optional[str], origin: Optional[str], meta: Optional[dict],
                  keychain: Optional[dict] = None) -> dict:
         got = (meta or {}).get("storage") or {}
-        if got.get("type") == "keychain_file" or kind in KEYCHAIN_FILE_KINDS:
+        if got.get("type") in ("keychain_file", "aside_vault") or kind in KEYCHAIN_FILE_KINDS:
             return dict(got)
         if got.get("type") == "keychain" or (kind == "secret" and not got):
             kc = keychain or {}
@@ -716,6 +855,9 @@ class SecureInput:
         parts = []
         for r in rows:
             store, ok = r.get("store"), r.get("saved")
+            if store == "aside_vault":  # docs/protocol.md 13: its own sentences
+                parts.extend(aside_notes([r]))
+                continue
             if ok is True and store == "env":
                 parts.append(ENV_NOTE.format(profile=actual)
                              + (ENV_OTHER_PROFILE_SUFFIX.format(session=session) if other else ""))
@@ -794,6 +936,9 @@ class SecureInput:
                 note = RESULT_UNKNOWN_NOTE
             else:
                 note = f"저장하지 못했습니다(사유 {meta.get('reason') or 'unknown'})."
+            if not saved:
+                for sentence in aside_notes(rows):
+                    note += " " + sentence
         locked = _locked_file(rows, meta, actual)
         locked_note = KEYCHAIN_LOCKED_NOTE if actual == session else KEYCHAIN_LOCKED_OTHER_NOTE
         if locked and locked_note.format(file=locked) not in note:
@@ -863,10 +1008,23 @@ class SecureInput:
             origin = norm
         else:
             env_var = origin = None
+        aside_field = aside_keychain = None
+        if kind == "login":  # docs/protocol.md 2.1, 11.2: the Aside vault row only where it can be used
+            offer, why = self.aside_offer(origin)
+            chosen = args.get("aside_vault") if request else None
+            named = chosen is not None or (isinstance(stores_arg, (list, tuple)) and any(
+                isinstance(s, dict) and s.get("store") == "aside_vault" for s in stores_arg))
+            if why is not None and named:
+                return fail(ASIDE_VAULT_UNAVAILABLE_NOTE.format(why=why))
+            if chosen is not None and chosen not in [v.id for v, _count in offer]:
+                return fail(ASIDE_VAULT_UNKNOWN_NOTE)
+            if why is None:
+                aside_field, aside_keychain = self.aside_fields(offer, chosen)
         try:
             spec = self.build_spec(kind=kind, purpose=purpose, label=label, target_profile=target,
                                    requester=self.requester("agent"), env_var=env_var, origin=origin,
-                                   stores=stores_arg, keychain_item=keychain_item, overwrite=overwrite)
+                                   stores=stores_arg, keychain_item=keychain_item, overwrite=overwrite,
+                                   aside=aside_field, aside_keychain=aside_keychain)
         except ProfileError as exc:
             return fail(f"프로필을 찾지 못해 요청을 만들지 않았습니다({exc}).")
         except KeychainItemError as exc:
@@ -950,11 +1108,25 @@ class SecureInput:
             note = CHECK_NONE_NOTE
         out = {"success": True, "kind": spec.kind, "target_profile": spec.target_profile, "stores": rows,
                "would_overwrite": would, "note": note}
+        if spec.kind == "login":  # docs/protocol.md 11.1: the Aside vault accounts, ids and counts only
+            out["aside_vault"] = self.aside_check(spec, rows)
         if spec.kind in ("api_key", "secret"):
             kf = out["keychain_file"] = self.keychain_file_check(spec, own)
             if own and kf.get("password_state") == "changed" and kf.get("locked") is True:
                 out["note"] = f"{note} {CHECK_LOCKED_NOTE}"
         return json.dumps(out, ensure_ascii=False)
+
+    def aside_check(self, spec: RequestSpec, rows: list) -> dict:
+        """``{"available", "reason", "vaults": [{"id", "profiles", "sync", "count"}]}``: never a vault account's
+        e-mail, real id or a login id (docs/protocol.md 11.1)."""
+        if spec.aside is None:
+            _offer, why = self.aside_offer(spec.origin)
+            return {"available": False, "reason": why or "no_vault_account", "vaults": []}
+        line = next((r for r in rows if r["store"] == "aside_vault"), None) or {}
+        vaults = [{k: c[k] for k in ("id", "profiles", "sync", "count")} for c in spec.aside["choices"]]
+        available = line.get("available") is True
+        return {"available": available, "reason": None if available else line.get("unavailable_reason"),
+                "vaults": vaults}
 
     def keychain_file_check(self, spec: RequestSpec, own: bool) -> dict:
         """docs/protocol.md 11.1 ``keychain_file``: the session's own profile gets four fields; another profile only
@@ -1119,6 +1291,71 @@ class SecureInput:
         outcome.code = None
         return code or ""
 
+    # -- master-password prompt (used by vault_unlock) ---------------------------------------------------
+    def unlock_prompt(self, backend_name: str, display_name: str, *, purpose: Optional[str] = None,
+                      report: Optional[dict] = None, requester: Optional[dict] = None) -> str:
+        """``(backend_name, display_name) -> master password`` for Hermes' unlock slot; ``""`` when the request
+        expired, was refused or cancelled, failed, or could not start. ``report`` (filled in) gets the request's
+        ``request_id``, end ``status`` (``start_failed`` when it never started), ``reason`` and limits; never the
+        password."""
+        report = report if report is not None else {}
+        report.update(request_id=None, status=None, reason=None)
+        try:
+            if backend_name != "bitwarden":
+                raise ValueError("only bitwarden has a request kind")
+            from .vault_unlock import DEFAULT_PURPOSE
+            spec = self.build_spec(kind="bitwarden_unlock", purpose=purpose or DEFAULT_PURPOSE,
+                                   label=f"{display_name} 잠금 해제"[:80], target_profile=None,
+                                   requester=requester or self.requester("agent"), profile_editable=False)
+            handle, notifier, ref, card = self.launch(spec)
+        except Exception as exc:  # health: allow BLE001 - the core reports unlock_cancelled
+            log.warning("secure-input: Bitwarden unlock request could not start (%s)", type(exc).__name__)
+            report["status"] = "start_failed"
+            return ""
+        report["request_id"] = handle.request_id
+        report["open_s"], report["submit_s"], _funnel = _limits(handle)
+        self.warn_tool_deadline(handle)
+        outcome = self.wait(handle, session_key=spec.requester.get("session_key", ""))
+        self.finish(handle, notifier, ref, card, outcome)
+        report["status"] = outcome.status
+        reason = (outcome.meta or {}).get("reason")
+        report["reason"] = reason if isinstance(reason, str) else None
+        password = outcome.code if outcome.status == "delivered" else None
+        outcome.code = None
+        return password or ""
+
+    def aside_unlock_prompt(self, choices: list, *, purpose: str, report: Optional[dict] = None,
+                            requester: Optional[dict] = None) -> tuple:
+        """One ``aside_unlock`` link for the locked vault accounts ``choices`` (``Vault.choice()`` dicts):
+        ``(password, vault id)``, or ``("", None)`` when the request expired, was refused or cancelled, failed, or
+        could not start. ``report`` as :meth:`unlock_prompt` (never the password)."""
+        report = report if report is not None else {}
+        report.update(request_id=None, status=None, reason=None)
+        try:
+            ids = [c["id"] for c in choices]
+            spec = self.build_spec(kind="aside_unlock", purpose=purpose, label="Aside 금고 잠금 해제",
+                                   target_profile=None, requester=requester or self.requester("agent"),
+                                   profile_editable=False,
+                                   aside={"choices": [dict(c) for c in choices],
+                                          "selected": ids[0] if len(ids) == 1 else None})
+            handle, notifier, ref, card = self.launch(spec)
+        except Exception as exc:  # health: allow BLE001 - the kind of error only
+            log.warning("secure-input: Aside unlock request could not start (%s)", type(exc).__name__)
+            report["status"] = "start_failed"
+            return "", None
+        report["request_id"] = handle.request_id
+        report["open_s"], report["submit_s"], _funnel = _limits(handle)
+        self.warn_tool_deadline(handle)
+        outcome = self.wait(handle, session_key=spec.requester.get("session_key", ""))
+        self.finish(handle, notifier, ref, card, outcome)
+        report["status"] = outcome.status
+        meta = outcome.meta or {}
+        report["reason"] = meta.get("reason") if isinstance(meta.get("reason"), str) else None
+        password = outcome.code if outcome.status == "delivered" else None
+        outcome.code = None
+        chosen = meta.get("aside_vault") if password and meta.get("aside_vault") in ids else None
+        return (password or "", chosen) if chosen else ("", None)
+
     # -- user command ----------------------------------------------------------------------------------
     def command(self, raw_args: str, source: Any = None, session_key: str = "", platform: str = "", **_kw) -> str:
         try:
@@ -1131,6 +1368,8 @@ class SecureInput:
                                    user_id=str(getattr(source, "user_id", "") or ""))
         if cmd.kind in KEYCHAIN_FILE_KINDS:
             return self._keychain_file_command(cmd, requester)
+        if cmd.target is not None:
+            return self._vault_unlock_command(cmd, requester)
         try:
             spec = self.build_spec(kind=cmd.kind, purpose=cmd.purpose, label=cmd.label, requester=requester,
                                    target_profile=cmd.profile, env_var=cmd.env_var, origin=cmd.origin,
@@ -1170,6 +1409,43 @@ class SecureInput:
             return failed
         return KEYCHAIN_LINK_SENT_TEXT.format(file=keychain_file.name_for(spec.target_profile))
 
+    def _vault_unlock_command(self, cmd, requester: dict) -> str:
+        """``bitwarden-unlock`` and ``aside-unlock`` (docs/protocol.md 11.6): the tool's steps with a ``user``
+        requester, on a thread that carries this command's context (profile scope, session platform) and gateway
+        session, so the unlock is stored for this profile and owned by this conversation. The tool's ``note`` is
+        posted to the conversation when it ends; the answer here comes at once."""
+        from . import vault_unlock
+        name = VAULT_COMMAND_NAMES[cmd.target]
+        purpose = cmd.purpose or vault_unlock.DEFAULT_PURPOSES[cmd.target]
+        try:
+            from agent.vault_backends import unlock as core_unlock
+            session_id = core_unlock.get_current_session_id()
+        except Exception:  # health: allow BLE001 - outside a Hermes install
+            core_unlock, session_id = None, None
+        context = contextvars.copy_context()
+
+        def _bg() -> None:
+            if core_unlock is not None:
+                core_unlock.set_current_session_id(session_id)
+            try:
+                raw = vault_unlock.tool_vault_unlock(self, {"target": cmd.target, "purpose": purpose},
+                                                     requester=requester)
+                note = json.loads(raw).get("note") or ""
+            except Exception as exc:  # health: allow BLE001 - the kind of error only
+                log.warning("secure-input: %s command failed (%s)", cmd.action, type(exc).__name__)
+                note = VAULT_COMMAND_FAILED_NOTE
+            try:
+                posted = self.ctx.post_message(VAULT_COMMAND_RESULT_TEXT.format(name=name, note=note))
+            except Exception as exc:  # health: allow BLE001
+                log.warning("secure-input: %s result could not be posted (%s)", cmd.action, type(exc).__name__)
+            else:
+                refused = _post_refusal(posted)
+                if refused is not None:  # not sent again: the user still has the link message (docs 11.6)
+                    log.warning("secure-input: %s result could not be posted (%s)", cmd.action, refused)
+
+        threading.Thread(target=lambda: context.run(_bg), name=f"secure-input-{cmd.action}", daemon=True).start()
+        return VAULT_COMMAND_STARTED_TEXT.format(name=name)
+
     def _launch_in_background(self, spec: RequestSpec, overwrite_stores: tuple = ()) -> Optional[str]:
         """A command's request: start it, show the link, and report its end on the link message from a thread.
         Returns the refusal text, or ``None`` once the link was sent."""
@@ -1205,6 +1481,10 @@ class SecureInput:
                 return {"action": "block", "message": BLOCK_CODE_MESSAGE}
         if action == "save_login" and self.setting(SETTING_SAVE_LOGIN, True) is not False:
             return {"action": "block", "message": BLOCK_SAVE_LOGIN_MESSAGE}
+        # secure_input_vault_unlock reaches Hermes through ctx.dispatch_tool too, so it is not blocked here.
+        if action == "unlock" and args.get("backend") == "bitwarden" \
+                and self.setting(SETTING_UNLOCK, True) is not False:
+            return {"action": "block", "message": BLOCK_UNLOCK_MESSAGE}
         return None
 
 
@@ -1213,8 +1493,29 @@ async def _ack_open_click(ack, body=None, action=None, **_kw) -> None:
     await ack()
 
 
+SKILLS_DIR = Path(__file__).resolve().parent.parent / "skills"
+# Skills shipped with the plugin: (name, description). The agent sees them as "secure-input:<name>".
+BUNDLED_SKILLS = (
+    ("human-check", "Use when a login is blocked. Ask the user via link or chat."),
+)
+
+
+def _register_skills(ctx: Any) -> None:
+    """Register the bundled skills; a core without ``register_skill`` or a missing file only logs a warning."""
+    register_skill = getattr(ctx, "register_skill", None)
+    if register_skill is None:
+        log.warning("secure-input: this Hermes cannot register plugin skills; skipped %s",
+                    ", ".join(name for name, _ in BUNDLED_SKILLS))
+        return
+    for name, description in BUNDLED_SKILLS:
+        try:
+            register_skill(name, SKILLS_DIR / name / "SKILL.md", description=description)
+        except Exception:  # health: allow BLE001 - a skill must never stop the tools from loading
+            log.warning("secure-input: skill %s not registered", name, exc_info=True)
+
+
 def register(ctx: Any) -> SecureInput:
-    from . import otp_flow
+    from . import otp_flow, vault_unlock
 
     svc = SecureInput(ctx)
     try:
@@ -1233,10 +1534,15 @@ def register(ctx: Any) -> SecureInput:
     ctx.register_tool(name="secure_input_keychain_unlock", toolset=TOOLSET, schema=KEYCHAIN_UNLOCK_SCHEMA,
                       handler=lambda args, **kw: svc.tool_keychain_unlock(args, **kw),
                       description="이 프로필의 잠긴 키체인을 열기", emoji="🔓")
+    ctx.register_tool(name="secure_input_vault_unlock", toolset=TOOLSET, schema=VAULT_UNLOCK_SCHEMA,
+                      handler=lambda args, task_id=None, **kw: vault_unlock.tool_vault_unlock(svc, args,
+                                                                                            task_id=task_id),
+                      description="Bitwarden 또는 Aside 금고를 열기(필요하면 일회용 보안 페이지로 비밀번호를 받음)", emoji="🗝️")
     ctx.register_command("secure-input", svc.command, description="자격증명을 일회용 보안 페이지로 등록",
                          args_hint="key <ENV_VAR> | login <https://사이트> | secret <keychain_item> | "
-                                   "keychain-password | keychain-unlock | help")
+                                   "keychain-password | keychain-unlock | bitwarden-unlock | aside-unlock | help")
     ctx.register_hook("pre_tool_call", svc.pre_tool_call)
+    _register_skills(ctx)
     try:
         ctx.register_slack_action_handler(ACTION_ID, _ack_open_click)
     except Exception:  # health: allow BLE001 - older cores without Slack action hooks

@@ -113,7 +113,7 @@ for (const scheme of ['light', 'dark'] as const) {
 
     // ---- Screens this card changes (plan 4.2 "다시 시험한다" and the four reader-test fixes) ----
     test.describe('changed', () => {
-      test.skip(ONLY === 'unchanged', 'only the unchanged screens were asked for')
+      test.skip(ONLY === 'unchanged' || ONLY === 'aside', 'only the unchanged screens were asked for')
 
       test('login form: fixed vault row, replace rule, setup-key warning', async ({ page }) => {
         await open(page, 'B')
@@ -403,9 +403,101 @@ for (const scheme of ['light', 'dark'] as const) {
       })
     })
 
+    // ---- Bitwarden and Aside unlock, and the login's Aside vault row (CAPTURE_ONLY=aside takes only these) ----
+    test.describe('aside', () => {
+      test.skip(ONLY === 'unchanged' || ONLY === 'changed', 'only other screens were asked for')
+      const login = async (page: Page) => {
+        await page.getByLabel('이메일 주소').fill('tester@example.invalid')
+        await page.getByLabel('비밀번호', { exact: true }).fill('SECRET-CANARY-password')
+      }
+      const asideOn = (page: Page) => page.getByRole('checkbox', { name: 'Aside 금고' }).click()
+
+      test('bitwarden unlock: form, refused password, done', async ({ page }) => {
+        await open(page, 'G', { submitReplies: [{ status: 400, body: { ok: false, error_code: 'invalid_payload', message: 'x' } }] })
+        await capture(page, scheme, 'bitwarden-unlock')
+        await page.getByLabel('마스터 비밀번호', { exact: true }).fill('SECRET-CANARY-bw')
+        await page.getByTestId('submit').click()
+        await expect(page.getByTestId('credential-form').getByText('1,024자까지')).toBeVisible()
+        await capture(page, scheme, 'bitwarden-unlock-refused')
+        await page.getByTestId('submit').click()
+        await expect(page.getByTestId('done-screen')).toBeVisible()
+        await capture(page, scheme, 'bitwarden-unlock-done')
+      })
+
+      test('aside unlock: one vault, then done', async ({ page }) => {
+        await open(page, 'H')
+        await page.getByLabel('Aside 비밀번호', { exact: true }).fill('SECRET-CANARY-aside')
+        await capture(page, scheme, 'aside-unlock-one')
+        await page.getByTestId('submit').click()
+        await expect(page.getByTestId('done-screen')).toBeVisible()
+        await capture(page, scheme, 'aside-unlock-done')
+      })
+
+      test('aside unlock: two vaults, none picked and the send refused', async ({ page }) => {
+        await open(page, 'H2')
+        await capture(page, scheme, 'aside-unlock-two')
+        await page.getByLabel('Aside 비밀번호', { exact: true }).fill('SECRET-CANARY-aside')
+        await page.getByTestId('submit').click()
+        await expect(page.getByTestId('aside-vault-error')).toBeVisible()
+        await capture(page, scheme, 'aside-unlock-two-none')
+      })
+
+      test('login, Aside row: off, both on, Aside only', async ({ page }) => {
+        await open(page, 'B4')
+        await login(page)
+        await capture(page, scheme, 'login-aside-off')
+        await asideOn(page)
+        await capture(page, scheme, 'login-aside-both')
+        await page.getByRole('checkbox', { name: 'Hermes 암호화 저장소(vault)' }).click()
+        await capture(page, scheme, 'login-aside-only')
+      })
+
+      test('login, Aside row: two vaults with the overwrite note, both off', async ({ page }) => {
+        await open(page, 'B5')
+        await login(page)
+        await asideOn(page)
+        await page.getByTestId('submit').click()
+        await expect(page.getByTestId('aside-vault-error')).toBeVisible()
+        await capture(page, scheme, 'login-aside-two-none')
+        await page.getByRole('combobox', { name: '넣을 금고' }).selectOption('a1b2c3d4')
+        await capture(page, scheme, 'login-aside-overwrite')
+        await asideOn(page)
+        await page.getByRole('checkbox', { name: 'Hermes 암호화 저장소(vault)' }).click()
+        await page.getByTestId('submit').click()
+        await expect(page.getByTestId('stores-none')).toBeVisible()
+        await capture(page, scheme, 'login-aside-none-on')
+      })
+
+      test('login, Aside row: the Aside app is not running', async ({ page }) => {
+        await open(page, 'B6')
+        await capture(page, scheme, 'login-aside-unavailable')
+      })
+
+      const RESULTS: [string, Record<string, unknown>][] = [
+        ['saved', {}],
+        ['replaced', { replaced: true, otp_saved: false }],
+        ['exists', { saved: false, replaced: null, error: 'exists' }],
+        ['ambiguous', { saved: false, replaced: null, error: 'ambiguous' }],
+        ['locked', { saved: false, replaced: null, error: 'vault_locked' }],
+        ['unknown', { saved: null, replaced: null, error: 'unknown' }],
+        ['cache', { cache_cleaned: false }],
+      ]
+      for (const [name, line] of RESULTS) {
+        test(`login, Aside row: done, ${name}`, async ({ page }) => {
+          await open(page, 'B4', { successLines: { aside_vault: line } })
+          await login(page)
+          if (name === 'replaced') await page.getByLabel('2차 인증 키(선택)').fill('JBSWY3DPEHPK3PXP')
+          await asideOn(page)
+          await page.getByTestId('submit').click()
+          await expect(page.getByTestId('done-screen')).toBeVisible()
+          await capture(page, scheme, `login-aside-done-${name}`)
+        })
+      }
+    })
+
     // ---- Screens this card does not change: compared with the baseline bundle (criterion 8) ----
     test.describe('unchanged', () => {
-      test.skip(ONLY === 'changed', 'only the changed screens were asked for')
+      test.skip(ONLY === 'changed' || ONLY === 'aside', 'only the changed screens were asked for')
 
       test('one-time code: form, filled, done', async ({ page }) => {
         // A protocol 1 page ignores the extra `target.stores` field, so the same fixture serves both bundles.

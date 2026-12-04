@@ -9,8 +9,11 @@
 //   after failed saves that made the item" and "result unknown" / done saved to .env after a keychain-only send that
 //   made the item / keychain password (first password) input and done, keychain password (current asked) input,
 //   keychain unlock input and done / login id already saved (overwrite allowed, blocked) / api key with a .env
-//   value the request may not overwrite.
-// 35 screens x 2 sizes (chromium-mobile 390x844, chromium-desktop 1280x800) x 2 schemes = 140 scans.
+//   value the request may not overwrite / Bitwarden unlock input, refused password and done / Aside unlock with one
+//   vault and done, with two vaults before and after a refused send / login with the Aside vault row: off, both on,
+//   Aside only, two vaults with no vault picked, the Aside overwrite note, the Aside app not running, and a done
+//   screen whose Aside line was not written.
+// 51 screens x 2 sizes (chromium-mobile 390x844, chromium-desktop 1280x800) x 2 schemes = 204 scans.
 // serious + critical must be 0. Each worker writes test-results/axe/<project>-<worker>.json;
 // e2e/merge-axe.ts combines them into ui/captures/axe-results.json and axe-summary.md.
 // The axe record is taken on Chromium only, so it holds exactly one scan per screen, size and scheme;
@@ -383,6 +386,85 @@ for (const scheme of ['light', 'dark'] as const) {
       await page.getByTestId('submit').click()
       await expect(page.getByTestId('store-alert')).toBeVisible()
       await scan(page, info.project.name, 'D2-unavailable-locked', scheme)
+    })
+
+    // bitwarden_unlock, aside_unlock and the login's Aside vault row (docs/protocol.md 화면이 보여 줄 것).
+    test('bitwarden unlock: input, a password the server refused, done', async ({ page }, info) => {
+      await mockServer(page, 'G', { submitReplies: [{ status: 400, body: { ok: false, error_code: 'invalid_payload', message: 'x' } }] })
+      await page.goto(PAGE_PATH)
+      await expect(page.getByTestId('credential-form')).toBeVisible()
+      await scan(page, info.project.name, 'G-input', scheme)
+      await page.getByLabel('마스터 비밀번호', { exact: true }).fill('SECRET-CANARY-axe-bw')
+      await page.getByTestId('submit').click()
+      await expect(page.getByTestId('credential-form').getByText('1,024자까지')).toBeVisible()
+      await scan(page, info.project.name, 'G-input-refused', scheme)
+      await page.getByTestId('submit').click()
+      await expect(page.getByTestId('done-screen')).toBeVisible()
+      await scan(page, info.project.name, 'G-done', scheme)
+    })
+
+    test('aside unlock: one vault, then done', async ({ page }, info) => {
+      await mockServer(page, 'H')
+      await page.goto(PAGE_PATH)
+      await expect(page.getByTestId('aside-vault-fixed')).toBeVisible()
+      await scan(page, info.project.name, 'H-input', scheme)
+      await page.getByLabel('Aside 비밀번호', { exact: true }).fill('SECRET-CANARY-axe-aside')
+      await page.getByTestId('submit').click()
+      await expect(page.getByTestId('done-screen')).toBeVisible()
+      await scan(page, info.project.name, 'H-done', scheme)
+    })
+
+    test('aside unlock: two vaults, none picked, then the send refused for it', async ({ page }, info) => {
+      await mockServer(page, 'H2')
+      await page.goto(PAGE_PATH)
+      await expect(page.getByRole('combobox', { name: 'Aside 금고' })).toBeVisible()
+      await scan(page, info.project.name, 'H2-input', scheme)
+      await page.getByTestId('submit').click()
+      await expect(page.getByTestId('aside-vault-error')).toBeVisible()
+      await scan(page, info.project.name, 'H2-input-no-vault', scheme)
+    })
+
+    test('login with the Aside row: one vault, both rows on; Aside only', async ({ page }, info) => {
+      await mockServer(page, 'B4')
+      await page.goto(PAGE_PATH)
+      await scan(page, info.project.name, 'B4-input', scheme)
+      await page.getByRole('checkbox', { name: 'Aside 금고' }).click()
+      await expect(page.getByTestId('aside-vault-fixed')).toBeVisible()
+      await scan(page, info.project.name, 'B4-input-both', scheme)
+      await page.getByRole('checkbox', { name: 'Hermes 암호화 저장소(vault)' }).click()
+      await scan(page, info.project.name, 'B4-input-aside-only', scheme)
+    })
+
+    test('login with the Aside row: two vaults, none picked, then one with the overwrite note', async ({ page }, info) => {
+      await mockServer(page, 'B5')
+      await page.goto(PAGE_PATH)
+      await page.getByRole('checkbox', { name: 'Aside 금고' }).click()
+      await page.getByLabel('이메일 주소').fill('tester@example.invalid')
+      await page.getByLabel('비밀번호', { exact: true }).fill('SECRET-CANARY-axe')
+      await page.getByTestId('submit').click()
+      await expect(page.getByTestId('aside-vault-error')).toBeVisible()
+      await scan(page, info.project.name, 'B5-input-no-vault', scheme)
+      await page.getByRole('combobox', { name: '넣을 금고' }).selectOption('a1b2c3d4')
+      await expect(page.getByTestId('aside-overwrite')).toBeVisible()
+      await scan(page, info.project.name, 'B5-input-overwrite', scheme)
+    })
+
+    test('login with the Aside row: the Aside app is not running', async ({ page }, info) => {
+      await mockServer(page, 'B6')
+      await page.goto(PAGE_PATH)
+      await expect(page.getByRole('checkbox', { name: 'Aside 금고' })).toBeDisabled()
+      await scan(page, info.project.name, 'B6-input', scheme)
+    })
+
+    test('login with the Aside row: done, the Aside line not written and its cache not cleaned', async ({ page }, info) => {
+      await mockServer(page, 'B4', { successLines: { aside_vault: { saved: false, replaced: null, error: 'exists', cache_cleaned: false } } })
+      await page.goto(PAGE_PATH)
+      await page.getByRole('checkbox', { name: 'Aside 금고' }).click()
+      await page.getByLabel('이메일 주소').fill('tester@example.invalid')
+      await page.getByLabel('비밀번호', { exact: true }).fill('SECRET-CANARY-axe')
+      await page.getByTestId('submit').click()
+      await expect(page.getByTestId('done-store-aside_vault')).toHaveAttribute('data-status', 'failed')
+      await scan(page, info.project.name, 'B4-done-partial', scheme)
     })
 
     test('end screen: submit time passed', async ({ page }, info) => {

@@ -4,6 +4,8 @@ import { ShieldCheck } from 'lucide-react'
 import { Countdown, useSecondsLeft } from '@/components/Countdown'
 import {
   ApiKeyForm,
+  AsideUnlockForm,
+  BitwardenUnlockForm,
   KeychainPasswordForm,
   KeychainUnlockForm,
   LoginForm,
@@ -17,6 +19,7 @@ import { DoneScreen, EndScreen } from '@/components/Screens'
 import { chosenStores, initialSelection, profileMatters, type StoreSelection } from '@/components/StoreList'
 import { ApiError, cancelRequest, openRequest, submitRequest } from '@/lib/api'
 import {
+  ASIDE,
   doneText,
   END_HEADING,
   endReasonFor,
@@ -41,7 +44,19 @@ import {
 import { encryptSubmission } from '@/lib/crypto'
 import { warnAt } from '@/lib/duration'
 import { blockedStores, overwriteWarnings } from '@/lib/overwrite'
-import { isKeychainFileKind, type EndReason, type OpenResponse, type Plaintext, type StoreName, type StoreResult, type UnavailableStore } from '@/lib/types'
+import { UNLOCK_PASSWORD_TOO_LONG } from '@/lib/schemas'
+import {
+  isDeliveredKind,
+  isKeychainFileKind,
+  isUnlockKind,
+  type EndReason,
+  type OpenResponse,
+  type Plaintext,
+  type StoreName,
+  type StoreResult,
+  type UnavailableStore,
+} from '@/lib/types'
+import { asideOverwriteShown, initialVault } from '@/lib/unlock'
 
 type Phase =
   | { t: 'opening' }
@@ -56,12 +71,14 @@ const FORMS: Record<OpenResponse['kind'], (p: FormProps) => React.JSX.Element> =
   otp_code: OtpForm,
   keychain_password: KeychainPasswordForm,
   keychain_unlock: KeychainUnlockForm,
+  bitwarden_unlock: BitwardenUnlockForm,
+  aside_unlock: AsideUnlockForm,
 }
 
 /** Server error codes that close the page (everything except the retryable ones, types.ts RETRYABLE). */
 const TERMINAL = new Set(['bad_sid', 'replayed', 'deadline_passed', 'too_many_attempts', 'already_submitted', 'saving_in_progress'])
 
-const NO_SELECTION: StoreSelection = { env: false, hermes_vault: false, keychain: false }
+const NO_SELECTION: StoreSelection = { env: false, hermes_vault: false, aside_vault: false, keychain: false }
 
 /** Overwrite warnings and the reason the page cannot send, for right above the send button (protocol 화면이 보여 줄 것). */
 function sendNotes(
@@ -69,6 +86,7 @@ function sendNotes(
   sel: StoreSelection,
   profile: string,
   failed: Partial<Record<StoreName, string>>,
+  vault: string,
 ): { notes: SendNote[]; blocked: boolean } {
   // The warning sits far from its store's row, so it starts with the store's name (UI review M1).
   const notes: SendNote[] = overwriteWarnings(open, sel, profile, failed).map((w) => ({
@@ -76,6 +94,11 @@ function sendNotes(
     text: `${STORE_NAME[w.store]}: ${w.text}`,
   }))
   const on = chosenStores(open, sel)
+  // The Aside vault row: the server lets it overwrite the same id only in a vault the warning was shown for (3.1, 6.5).
+  const asideRow = open.target.stores.find((r) => r.store === 'aside_vault')
+  if (on.includes('aside_vault') && asideRow?.available !== false && !failed.aside_vault && asideOverwriteShown(open, vault)) {
+    notes.push({ testId: 'aside-overwrite', text: ASIDE.overwrite })
+  }
   const stuck = blockedStores(open, profile).filter((s) => on.includes(s))
   if (stuck.length) {
     const fixed = stuck.every((s) => open.target.stores.find((r) => r.store === s)?.fixed)
@@ -100,6 +123,10 @@ export default function App() {
   const [profile, setProfile] = useState('')
   const [announce, setAnnounce] = useState('')
   const [wrongPassword, setWrongPassword] = useState(0)
+  const [invalidPassword, setInvalidPassword] = useState(0)
+  // login with the Aside row: the vault id chosen in that row (protocol 3.1 target.aside), and whether a send found none.
+  const [asideVault, setAsideVault] = useState('')
+  const [noVaultError, setNoVaultError] = useState(false)
   // keychain_password, keychain_unlock: the keychain changed since the link opened or is gone (422 store_unavailable,
   // protocol 3.2). Sending again cannot help, so the page stops offering it.
   const [stale, setStale] = useState(false)
@@ -133,6 +160,7 @@ export default function App() {
         if (!live) return
         setProfile(open.target.profile)
         setSelection(initialSelection(open))
+        if (open.kind === 'login') setAsideVault(initialVault(open.target.aside))
         setPhase({ t: 'form', open, deadline: Date.now() + open.submit_deadline_s * 1000 })
       },
       (e: unknown) => {
@@ -165,8 +193,8 @@ export default function App() {
   // The one warning and the urgent clock come at the same point (duration.ts warnAt).
   const warnPoint = warnAt(total)
 
-  // Kinds that are stored go through "saving" on the server (plan 5.7); a one-time code does not.
-  const saving = sending && phase.t === 'form' && phase.open.kind !== 'otp_code'
+  // Kinds that are stored go through "saving" on the server (plan 5.7); a one-time code and an unlock password do not.
+  const saving = sending && phase.t === 'form' && !isDeliveredKind(phase.open.kind)
 
   // Deadline: drop the form (and with it every typed value) and close the page. While a value is being
   // sent the server decides; after a retryable failure the original deadline applies again, so a deadline
@@ -187,11 +215,12 @@ export default function App() {
     async (pt: Plaintext): Promise<boolean> => {
       if (phase.t !== 'form') return false
       const open = phase.open
-      const saves = open.kind !== 'otp_code'
+      const saves = !isDeliveredKind(open.kind)
       setSending(true)
       setFormError(null)
       setStoreAlert(null)
       setNoneError(false)
+      setNoVaultError(false)
       try {
         // A new key pair and iv for every attempt (contract 4.3, steps 1 and 4).
         const body = await encryptSubmission(open, pt)
@@ -237,6 +266,11 @@ export default function App() {
           // keychain_password, keychain_unlock: the password field says it and is emptied (CredentialForms).
           setWrongPassword((n) => n + 1)
           setAnnounce(REASON_TEXT.wrong_password)
+        } else if (e instanceof ApiError && e.code === 'invalid_payload' && isUnlockKind(open.kind)) {
+          // bitwarden_unlock, aside_unlock: the server took no password over 1,024 characters or with a line break
+          // (protocol 화면이 보여 줄 것); the password field says it (CredentialForms).
+          setInvalidPassword((n) => n + 1)
+          setAnnounce(UNLOCK_PASSWORD_TOO_LONG)
         } else if (e instanceof ApiError && e.code === 'store_unavailable' && isKeychainFileKind(open.kind)) {
           const alert = keychainFileAlert(typeof e.data?.reason === 'string' ? e.data.reason : '')
           setStale(true)
@@ -270,8 +304,18 @@ export default function App() {
   const onCancel = useCallback(async () => {
     if (phase.t !== 'form' || sending) return
     await cancelRequest(phase.open.sid)
-    end('cancelled', undefined, phase.open, { ...answered.current, code: phase.open.kind === 'otp_code' })
+    end('cancelled', undefined, phase.open, { ...answered.current, code: phase.open.kind === 'otp_code', unlock: isUnlockKind(phase.open.kind) })
   }, [phase, sending, end])
+
+  const onVault = useCallback((id: string) => {
+    setAsideVault(id)
+    if (id) setNoVaultError(false)
+  }, [])
+
+  const onNoVault = useCallback(() => {
+    setNoVaultError(true)
+    document.querySelector<HTMLElement>('[data-testid="aside-vault-select"]')?.focus()
+  }, [])
 
   const onToggle = useCallback((store: StoreName, on: boolean) => {
     setSelection((s) => ({ ...s, [store]: on }))
@@ -288,7 +332,8 @@ export default function App() {
   const open = phase.t === 'opening' ? undefined : phase.open
   const Form = phase.t === 'form' ? FORMS[phase.open.kind] : null
   const chosenProfile = phase.t === 'form' ? profile || phase.open.target.profile : ''
-  const send = phase.t === 'form' ? sendNotes(phase.open, selection, chosenProfile, failed) : { notes: [], blocked: false }
+  const send = phase.t === 'form' ? sendNotes(phase.open, selection, chosenProfile, failed, asideVault) : { notes: [], blocked: false }
+  const vault = phase.t === 'form' && phase.open.target.aside && phase.open.kind === 'login' ? { value: asideVault, onChange: onVault, error: noVaultError } : undefined
 
   return (
     // viewport-fit=cover lets the page run under the notch in landscape; the safe-area padding keeps text clear of it.
@@ -318,7 +363,7 @@ export default function App() {
               <RequestSummary
                 open={phase.open}
                 profile={chosenProfile}
-                stores={{ selection, onToggle, disabled: sending, noneError, failed, blocked: blockedStores(phase.open, chosenProfile) }}
+                stores={{ selection, onToggle, disabled: sending, noneError, failed, blocked: blockedStores(phase.open, chosenProfile), vault }}
               />
               <div className="border-t border-line pt-7 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-12">
                 <Form
@@ -336,6 +381,9 @@ export default function App() {
                   notes={send.notes}
                   blocked={send.blocked || stale}
                   wrongPassword={wrongPassword}
+                  invalidPassword={invalidPassword}
+                  asideVault={asideVault}
+                  onNoVault={onNoVault}
                 />
               </div>
             </div>

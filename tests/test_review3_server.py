@@ -156,7 +156,7 @@ def test_r3_1_slack_text_keeps_the_main_touched_sentence():
     rows = [{"store": "keychain", "saved": False, "error": "keychain_verify_failed", "main_touched": True,
              "service": "hermes-secure-input.exa-api-key"}]
     text = result_text(card(), "expired", {"reason": "window_passed_while_saving", "stores": rows})
-    assert text == ("만료: 저장하는 동안 제출 시간이 지났고 저장하지 못했습니다 (API 키 'Exa <키>') "
+    assert text == ("만료: 저장하는 동안 제출 시간이 지났고 저장하지 못했습니다 (API 키 'Exa <키>'). "
                     "키체인 항목 `hermes-secure-input.exa-api-key`의 기존 값이 바뀌었을 수 있습니다.")
 
 
@@ -288,7 +288,7 @@ def test_r3_3_slack_text_ends_with_the_temp_item_sentence(case):
 def test_r3_3_slack_text_saved_with_tmp_left():
     status, meta = TMP_CASES["saved"]
     assert result_text(card(), status, meta) == (
-        f"저장 완료: EXA_API_KEY, 프로필 default; Mac 키체인 {KC} (기존 값 덮어씀) {TMP_SLACK}")
+        f"저장 완료: EXA_API_KEY, 프로필 default; Mac 키체인 {KC} (기존 값 덮어씀). {TMP_SLACK}")
 
 
 @pytest.mark.parametrize("error", ["store_timeout", "no_result"])

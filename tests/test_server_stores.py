@@ -623,7 +623,7 @@ def test_cancel_without_grace_waits_the_kinds_time_before_sigterm(spec_dict, her
     from secure_input.serve import ServeManager
 
     asked = []
-    monkeypatch.setattr(launcher, "cancel_grace_s", lambda kind: asked.append(kind) or 0.5)
+    monkeypatch.setattr(launcher, "cancel_grace_s", lambda kind, stores=None: asked.append(kind) or 0.5)
     spec = RequestSpec.from_dict(spec_dict(kind="otp_code"))
     proc = subprocess.Popen(["/bin/sleep", "60"], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                             stderr=subprocess.PIPE)

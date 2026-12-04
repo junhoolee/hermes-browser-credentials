@@ -16,13 +16,19 @@ def test_hermes_loader_registers_tools_command_and_hook():
     on, off = (json.loads(line) for line in proc.stdout.splitlines()[:2])
     assert on["plugins"] == {"secure-input": True} and on["errors"] == {}
     assert on["tools"] == {"secure_input_check": "secure_input", "secure_input_request": "secure_input",
-                           "secure_input_enter_code": "secure_input"}
+                           "secure_input_enter_code": "secure_input", "secure_input_vault_unlock": "secure_input"}
     assert on["command_secure_input"] is True and on["hooks"] == ["pre_tool_call"]
     assert on["slack_actions"] == ["'secure_input_open'"]
+    assert list(on["skills"]) == ["secure-input:human-check"]
+    assert on["skills"]["secure-input:human-check"].endswith("skills/human-check/SKILL.md")
     d = on["directives"]
     assert d["enter_code"][0] == "block" and d["enter_code"][1].startswith("secure-input: browser_vault enter_code is")
     assert d["enter_code_handle"] == d["enter_code"]  # a handle does not get past the hook
     assert d["save_login"][0] == "block"
     assert d["fill"] is None
-    assert off["directives"] == {"enter_code": None, "enter_code_handle": None, "save_login": None, "fill": None}
+    assert d["unlock_bitwarden"][0] == "block"
+    assert d["unlock_bitwarden"][1].startswith("secure-input: browser_vault unlock for Bitwarden")
+    assert d["unlock_onepassword"] is None
+    assert off["directives"] == {"enter_code": None, "enter_code_handle": None, "save_login": None, "fill": None,
+                                 "unlock_bitwarden": None, "unlock_onepassword": None}
     assert proc.stdout.strip().endswith("RESULT: PASS")

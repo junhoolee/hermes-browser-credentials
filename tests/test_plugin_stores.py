@@ -179,7 +179,7 @@ def test_schema_has_kind_secret_stores_and_keychain_item_but_no_service_account_
     props = schema["parameters"]["properties"]
     assert props["kind"]["enum"] == ["api_key", "login", "secret", "keychain_password"]
     item = props["stores"]["items"]
-    assert item["properties"]["store"]["enum"] == ["env", "hermes_vault", "keychain"]
+    assert item["properties"]["store"]["enum"] == ["env", "hermes_vault", "aside_vault", "keychain"]
     assert set(item["properties"]) == {"store", "reason", "needed"}
     assert not {"service", "account", "locked", "lock", "required_stores"} & set(props)
     d = schema["description"]

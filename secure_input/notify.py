@@ -25,18 +25,71 @@ import unicodedata
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
-from .config import OPEN_TTL_S, SUBMIT_TTL_S
+from .config import DELIVERED_KINDS, OPEN_TTL_S, SUBMIT_TTL_S
 from .timeouts import duration_ko
 from .stores.keychain_file import name_for as keychain_file_name
 
 log = logging.getLogger(__name__)
 
 KIND_KO = {"api_key": "API 키", "login": "사이트 로그인", "otp_code": "일회용 코드", "secret": "비밀번호",
-           "keychain_password": "키체인 비밀번호 바꾸기", "keychain_unlock": "키체인 잠금 해제"}
+           "keychain_password": "키체인 비밀번호 바꾸기", "keychain_unlock": "키체인 잠금 해제",
+           "bitwarden_unlock": "Bitwarden 잠금 해제", "aside_unlock": "Aside 금고 잠금 해제"}
+# bitwarden_unlock (docs/protocol.md 13): the link message's store line and the result texts.
+BITWARDEN_STORE_LINE = "저장: 하지 않음(비밀번호는 Bitwarden 잠금 해제에만 쓰입니다)"
+BITWARDEN_DELIVERED_TEXT = "전달 완료: Bitwarden 마스터 비밀번호를 받았습니다. 잠금 해제 결과는 대화에서 알려 드립니다."
+BITWARDEN_FAILED_TEXT = "실패: 비밀번호를 넘기지 못했습니다"
+# aside_unlock (docs/protocol.md 13): the store line and the delivered text; a failure uses BITWARDEN_FAILED_TEXT.
+ASIDE_STORE_LINE = "저장: 하지 않음(비밀번호는 Aside 금고 잠금 해제에만 쓰입니다)"
+ASIDE_DELIVERED_TEXT = "전달 완료: Aside 비밀번호를 받았습니다. 잠금 해제 결과는 대화에서 알려 드립니다."
+PASSWORD_ONLY_KINDS = ("bitwarden_unlock", "aside_unlock")  # nothing is stored; the title names the target
 KEYCHAIN_FILE_KIND_NAMES = ("keychain_password", "keychain_unlock")  # config.KEYCHAIN_FILE_KINDS
 KEYCHAIN_RESULT_TEXT = {"password_changed": "변경 완료: 키체인 {file}의 비밀번호를 바꿨습니다",  # docs/protocol.md 13
                         "unlocked": "잠금 해제 완료: 키체인 {file}"}
-STORE_KO = {"env": ".env", "hermes_vault": "Hermes vault", "keychain": "Mac 키체인"}
+STORE_KO = {"env": ".env", "hermes_vault": "Hermes vault", "aside_vault": "Aside 금고", "keychain": "Mac 키체인"}
+# docs/protocol.md 13: the Aside vault row's sentences (tool note and Slack result). {vault}: the 8-hex vault id,
+# {profiles}: its browser profiles' names, {why}: a failure word.
+ASIDE_SAVED_NOTE = "Aside 금고 {vault}({profiles})에 로그인을 넣었습니다."
+ASIDE_REPLACED_NOTE = "Aside 금고 {vault}({profiles})에서 같은 아이디 항목의 비밀번호를 고쳤습니다(덮어씀)."
+ASIDE_OTP_NOT_SAVED_NOTE = "Aside 금고에는 2차 인증 키를 넣지 않았습니다."
+ASIDE_EXISTS_NOTE = ("Aside 금고 {vault}에 같은 아이디의 항목이 있어 쓰지 않았습니다. "
+                     "덮어쓰려면 overwrite=true 로 다시 요청하세요.")
+ASIDE_AMBIGUOUS_NOTE = "Aside 금고 {vault}에 같은 아이디의 항목이 둘 이상이라 쓰지 않았습니다. Aside 금고에서 정리하세요."
+ASIDE_LOCKED_NOTE = ("Aside 금고 {vault}가 잠겨 있어 쓰지 않았습니다. secure_input_vault_unlock 을 target=\"aside\" 로 "
+                     "먼저 부른 뒤 다시 요청하세요.")
+ASIDE_UNKNOWN_NOTE = "Aside 금고 {vault}에 저장됐는지 알 수 없습니다. Aside 금고에서 직접 확인하세요."
+ASIDE_WRONG_VAULT_NOTE = ("고른 Aside 금고 {vault}가 아닌 다른 금고 계정에 저장된 기록이 있습니다. "
+                          "Aside 금고에서 직접 확인하세요.")
+ASIDE_FAILED_NOTE = "Aside 금고 {vault}에 저장하지 못했습니다(사유 {why})."
+ASIDE_CACHE_NOTE = "Aside 브라우저 캐시에서 이번 저장이 남긴 파일을 지우지 못했습니다."
+ASIDE_RESIDUE_NOTE = "Aside 브라우저의 세션 파일에 이번에 넣은 값이 남아 있을 수 있습니다."
+ASIDE_ROW_WORDS = {"exists": ASIDE_EXISTS_NOTE, "ambiguous": ASIDE_AMBIGUOUS_NOTE, "vault_locked": ASIDE_LOCKED_NOTE,
+                   "unknown": ASIDE_UNKNOWN_NOTE, "wrong_vault": ASIDE_WRONG_VAULT_NOTE}
+
+
+def aside_notes(rows: list) -> list:
+    """The sentences of the ``aside_vault`` rows (docs/protocol.md 13): saved / edited, the authenticator key left
+    out, the failure words, a clean-up that left files, a value seen in the Sessions folder."""
+    out = []
+    for r in rows:
+        if not (isinstance(r, dict) and r.get("store") == "aside_vault"):
+            continue
+        fmt = {"vault": r.get("vault") or "?", "profiles": ", ".join(r.get("profiles") or []) or "-"}
+        if r.get("saved") is True:
+            out.append((ASIDE_REPLACED_NOTE if r.get("replaced") is True else ASIDE_SAVED_NOTE).format(**fmt))
+            if r.get("otp_saved") is False:
+                out.append(ASIDE_OTP_NOT_SAVED_NOTE)
+        else:
+            word = r.get("error") if r.get("error") in STORE_ERROR_WORDS else None
+            if r.get("saved") is None and word != "wrong_vault":
+                word = "unknown"  # not known whether it was saved: never "저장하지 못함"
+            template = ASIDE_ROW_WORDS.get(word or "")
+            out.append(template.format(**fmt) if template else
+                       ASIDE_FAILED_NOTE.format(why=failure_word_text(word) if word else "unknown", **fmt))
+        if r.get("cache_cleaned") is False:
+            out.append(ASIDE_CACHE_NOTE)
+        if r.get("residue") is True:
+            out.append(ASIDE_RESIDUE_NOTE)
+    return out
 # Appendix A.4: the only failure words a store row may carry. Anything else (another program's text) is never
 # shown, only "사유" is dropped.
 STORE_ERROR_WORDS = frozenset((
@@ -46,7 +99,10 @@ STORE_ERROR_WORDS = frozenset((
     "verify_failed", "invalid_identifier_type", "vault_rejected", "unsupported_kind", "internal_error", "no_result",
     "would_overwrite", "otp_keep_failed",
     # the profile's keychain file (docs/protocol.md 8.4, 10)
-    "keychain_locked", "keychain_create_failed", "keychain_password_unsupported"))
+    "keychain_locked", "keychain_create_failed", "keychain_password_unsupported",
+    # the Aside vault (docs/protocol.md 9.4, 10)
+    "exists", "ambiguous", "vault_locked", "vault_state_unknown", "unknown", "wrong_vault", "deadline", "busy",
+    "aside_not_found", "aside_not_running", "no_vault_account", "unknown_vault", "aside_vault_disabled"))
 RESULT_UNKNOWN_TEXT = "저장 여부를 확인하지 못했습니다."  # appendix A.12
 MAIN_TOUCHED_TEXT = "키체인 항목 `{service}`의 기존 값이 바뀌었을 수 있습니다."  # appendix A.12
 # RC-1: the main write ran on an item that was not there before (``main_created``) and the save failed.
@@ -66,7 +122,7 @@ def result_unknown(kind: str, status: str, meta: Optional[dict]) -> bool:
     for a kind that saves."""
     reason = (meta or {}).get("reason")
     return status == "failed" and (reason in ("store_timeout", "no_result")
-                                   or (reason == "child_exited" and kind != "otp_code"))
+                                   or (reason == "child_exited" and kind not in DELIVERED_KINDS))
 
 
 def error_word(row: dict) -> Optional[str]:
@@ -147,12 +203,18 @@ def _target_line(card: LinkCard) -> Optional[str]:
         return None  # the keychain line names what is written
     if card.kind in KEYCHAIN_FILE_KIND_NAMES:
         return f"대상: 키체인 hermes-{card.target_profile}"
+    if card.kind in PASSWORD_ONLY_KINDS:
+        return None  # the title names Bitwarden or Aside
     return f"사이트: {card.site}"
 
 
 def _profile_line(card: LinkCard) -> str:
     if card.kind == "otp_code":
         return "저장: 하지 않음(코드는 로그인 페이지에 바로 입력됩니다)"
+    if card.kind == "bitwarden_unlock":
+        return BITWARDEN_STORE_LINE
+    if card.kind == "aside_unlock":
+        return ASIDE_STORE_LINE
     if card.kind == "secret":
         if (card.keychain or {}).get("listed") is True:
             return (f"로그를 남길 프로필: {card.target_profile} "
@@ -241,6 +303,8 @@ def _row_place(row: dict, card: LinkCard, profile: str) -> str:
         return f"{row.get('env_var') or card.env_var}, 프로필 {row.get('profile') or profile}"
     if row["store"] == "hermes_vault":
         return f"{row.get('origin') or card.origin} 로그인, 프로필 {row.get('profile') or profile}"
+    if row["store"] == "aside_vault":
+        return f"{row.get('origin') or card.origin} 로그인, Aside 금고 {row.get('vault') or '?'}"
     return f"Mac 키체인 {row.get('service') or (card.keychain or {}).get('service')}"
 
 
@@ -302,8 +366,12 @@ def keychain_notes(rows: list, left: Optional[dict], touched: str = MAIN_TOUCHED
     return out
 
 
-def _touched(rows: list, left: Optional[dict] = None) -> str:
-    return "".join(" " + s for s in keychain_notes(rows, left))
+def _then(text: str, sentences: list) -> str:
+    """``text`` and the note sentences after it (docs/protocol.md 13): the result sentence ends with a period
+    before the first note, so the two never read as one sentence. No note: ``text`` unchanged."""
+    if not sentences:
+        return text
+    return (text if text.endswith(".") else text + ".") + "".join(" " + s for s in sentences)
 
 
 def tmp_may_be_left(rows: list) -> bool:
@@ -320,10 +388,9 @@ def tmp_left_said(rows: list, left: Optional[dict]) -> bool:
 
 
 def result_text(card: LinkCard, status: str, meta: Optional[dict]) -> str:
-    text = _result_text(card, status, meta)
-    if tmp_left_said((meta or {}).get("stores") or [], keychain_left_of(meta)):
-        text += " " + TMP_LEFT_TEXT
-    return text
+    rows = (meta or {}).get("stores") or []
+    notes = aside_notes(rows) + ([TMP_LEFT_TEXT] if tmp_left_said(rows, keychain_left_of(meta)) else [])
+    return _then(_result_text(card, status, meta), notes)
 
 
 def _result_text(card: LinkCard, status: str, meta: Optional[dict]) -> str:
@@ -334,20 +401,20 @@ def _result_text(card: LinkCard, status: str, meta: Optional[dict]) -> str:
     rows = [r for r in meta.get("stores") or [] if isinstance(r, dict) and r.get("store") in STORE_KO]
     profile = meta.get("target_profile") or card.target_profile
     # RC2-1: what earlier attempts of this request left in the keychain item, merged with the store lines.
-    touched = _touched(rows, keychain_left_of(meta))
+    touched = keychain_notes(rows, keychain_left_of(meta))
     if status == "saved" and rows:
         done = "; ".join(_row_place(r, card, profile) + (REPLACED_SUFFIX if r.get("replaced") is True else "")
                          for r in rows if r.get("saved") is True)
         if meta.get("partial") is True:
             failed = "; ".join(_row_failure(r, card, profile) for r in rows if r.get("saved") is not True)
-            return f"{head}일부만 저장: {done}; 실패: {failed} ({name}){touched}"
-        return f"{head}저장 완료: {done}{touched}"
+            return _then(f"{head}일부만 저장: {done}; 실패: {failed} ({name})", touched)
+        return _then(f"{head}저장 완료: {done}", touched)
     if result_unknown(card.kind, status, meta):
         tail = f" 저장소: {'; '.join(_row_failure(r, card, profile) for r in rows)}." if rows else ""
-        return f"{head}{RESULT_UNKNOWN_TEXT} ({name}){tail}{touched}"
+        return _then(f"{head}{RESULT_UNKNOWN_TEXT} ({name}){tail}", touched)
     if status in ("expired", "cancelled", "failed", "saved") and touched:
         rest = {k: v for k, v in meta.items() if k not in ("stores", "keychain_left")}
-        return _result_text(card, status, rest) + touched
+        return _then(_result_text(card, status, rest), touched)
     if status == "saved" and card.kind in KEYCHAIN_FILE_KIND_NAMES:
         storage = meta.get("storage") or {}
         action = storage.get("action") if storage.get("action") in KEYCHAIN_RESULT_TEXT else (
@@ -363,6 +430,10 @@ def _result_text(card: LinkCard, status: str, meta: Optional[dict]) -> str:
         else:
             where = f"{storage.get('origin') or card.origin} 로그인"
         return f"{head}저장 완료: {where}, 프로필 {profile}"
+    if status == "delivered" and card.kind == "bitwarden_unlock":
+        return head + BITWARDEN_DELIVERED_TEXT
+    if status == "delivered" and card.kind == "aside_unlock":
+        return head + ASIDE_DELIVERED_TEXT
     if status == "delivered":
         return f"{head}전달 완료: {card.site or ''} 일회용 코드를 로그인 페이지로 넘겼습니다".replace("  ", " ")
     if status == "expired":
@@ -382,6 +453,8 @@ def _result_text(card: LinkCard, status: str, meta: Optional[dict]) -> str:
     code = f", 사유 {reason}" if reason else ""
     if card.kind == "otp_code":
         return f"{head}실패: 코드를 로그인 페이지로 넘기지 못했습니다 ({name}{code})"
+    if card.kind in PASSWORD_ONLY_KINDS:
+        return f"{head}{BITWARDEN_FAILED_TEXT} ({name}{code})"
     return f"{head}실패: 저장하지 못했습니다 ({name}{code})"
 
 

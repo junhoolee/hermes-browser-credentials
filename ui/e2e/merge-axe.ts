@@ -47,6 +47,20 @@ const SCREENS: Record<string, string> = {
   'end-unknown': '끝 화면: 저장 결과를 확인하지 못함',
   'D2-done-keychain-created': '완료 화면, 시나리오 D2(저장이 프로필 키체인 파일을 새로 만듦)',
   'D2-unavailable-locked': '쓸 수 없는 저장 위치 오류(시나리오 D2, 키체인 파일이 잠김)',
+  'G-input': '입력 화면, 시나리오 G(Bitwarden 잠금 해제)',
+  'G-input-refused': '입력 화면, 시나리오 G에서 서버가 비밀번호를 받지 않음(1,024자 안내)',
+  'G-done': '완료 화면, 시나리오 G',
+  'H-input': '입력 화면, 시나리오 H(Aside 금고 잠금 해제, 금고 1개)',
+  'H-done': '완료 화면, 시나리오 H',
+  'H2-input': '입력 화면, 시나리오 H2(Aside 금고 잠금 해제, 금고 2개, 고르지 않음)',
+  'H2-input-no-vault': '입력 화면, 시나리오 H2에서 금고를 고르지 않고 보내려 함',
+  'B4-input': '입력 화면, 시나리오 B4(로그인, Aside 금고 줄 꺼짐)',
+  'B4-input-both': '입력 화면, 시나리오 B4에서 두 저장 위치를 모두 켬(금고 1개)',
+  'B4-input-aside-only': '입력 화면, 시나리오 B4에서 Aside 금고만 켬',
+  'B5-input-no-vault': '입력 화면, 시나리오 B5(금고 2개)에서 금고를 고르지 않고 보내려 함',
+  'B5-input-overwrite': '입력 화면, 시나리오 B5에서 사이트 항목이 있는 금고를 고름(덮어쓰기 경고)',
+  'B6-input': '입력 화면, 시나리오 B6(Aside 앱이 떠 있지 않아 Aside 금고 줄을 켤 수 없음)',
+  'B4-done-partial': '완료 화면, 시나리오 B4에서 Aside 금고에 같은 아이디가 있어 쓰지 않고 캐시도 지우지 못함',
 }
 const SCHEMES = ['light', 'dark']
 const IMPACTS = ['critical', 'serious', 'moderate', 'minor'] as const

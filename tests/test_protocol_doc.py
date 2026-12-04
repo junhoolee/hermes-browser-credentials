@@ -90,7 +90,8 @@ REASON_PATTERNS = [r'StoreError\("([a-z_]+)"', r'_Stop\("([a-z_]+)"', r'prefligh
                    r'"(?:error|reason)": "([a-z_]+)"', r'\berror="([a-z_]+)"', r'\breason = "([a-z_]+)"',
                    r'\bmissing = "([a-z_]+)"', r'_NO_RESULT, "([a-z_]+)"', r'else "(no_result)"',
                    r'"(store_timeout)" if', r'out\["error"\] = "([a-z_]+)"',  # keychain_file.ensure
-                   r'_done\("([a-z_]+)"', r'STATE_CHANGED = "([a-z_]+)"']  # the last two: keychain_ops
+                   r'_done\("([a-z_]+)"', r'STATE_CHANGED = "([a-z_]+)"',  # the last two: keychain_ops
+                   r'return None, "([a-z_]+)"']  # stores.aside_vault._vault
 
 
 def code_reason_words() -> set:
@@ -103,11 +104,25 @@ def code_reason_words() -> set:
             text = text[text.index("def run_create_preflight"):text.index("def open_stores")]
         for pat in REASON_PATTERNS:
             words.update(re.findall(pat, text))
+    from secure_input.stores import aside_vault  # the statement's stop marks map to these row words (9.4)
+    words.update(aside_vault.STOP_WORDS.values())
     return words - {"store_unavailable"}
 
 
 def doc_reason_words() -> set:
     return {row[0].strip("`") for row in table_rows(section("## 10."))}
+
+
+def test_aside_vault_sentences_of_section_13_are_the_code_constants():
+    from secure_input import notify, plugin
+    rows = {row[0]: row[1] for row in table_rows(section("## 13."))}
+    names = [(notify, n) for n in vars(notify) if n.startswith("ASIDE_") and n.endswith("_NOTE")]
+    names += [(plugin, n) for n in ("ASIDE_VAULT_UNAVAILABLE_NOTE", "ASIDE_VAULT_UNKNOWN_NOTE")]
+    assert len(names) >= 13
+    for module, name in names:
+        ref = f"`{module.__name__.rsplit('.', 1)[1]}.{name}`"
+        got = [text for where, text in rows.items() if ref in where]
+        assert got == [getattr(module, name)], name
 
 
 def test_every_reason_word_in_code_is_in_section_10():

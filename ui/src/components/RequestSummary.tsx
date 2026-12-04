@@ -2,8 +2,9 @@ import { useId } from 'react'
 
 import { Ident } from '@/components/Ident'
 import { StoreList, type StoreSelection } from '@/components/StoreList'
-import { destination, KEYCHAIN_FILE, NOT_STORED, requesterText, ROUTE, STORES } from '@/lib/copy'
-import { isKeychainFileKind, type OpenResponse, type StoreName } from '@/lib/types'
+import { destination, KEYCHAIN_FILE, NOT_STORED, requesterText, ROUTE, STORES, UNLOCK } from '@/lib/copy'
+import { isKeychainFileKind, isUnlockKind, type OpenResponse, type StoreName } from '@/lib/types'
+import { vaultLabel } from '@/lib/unlock'
 
 export type StoreControls = {
   selection: StoreSelection
@@ -12,12 +13,15 @@ export type StoreControls = {
   noneError: boolean
   failed: Partial<Record<StoreName, string>>
   blocked: StoreName[]
+  /** login with the Aside row: the vault chosen in that row, its change and whether a send found none chosen. */
+  vault?: { value: string; onChange: (id: string) => void; error: boolean }
 }
 
 /** What is being asked for, why, and the path the value takes (contract 5 a-e). */
 export function RequestSummary({ open, profile, stores }: { open: OpenResponse; profile: string; stores: StoreControls }) {
   const storesHeadingId = useId()
   if (isKeychainFileKind(open.kind)) return <KeychainFileSummary open={open} kind={open.kind} />
+  if (isUnlockKind(open.kind)) return <UnlockSummary open={open} kind={open.kind} />
 
   return (
     <div className="flex flex-col gap-7">
@@ -71,6 +75,31 @@ function KeychainFileSummary({ open, kind }: { open: OpenResponse; kind: 'keycha
   )
 }
 
+/**
+ * bitwarden_unlock and aside_unlock (protocol 2, 화면이 보여 줄 것): the title and why it was asked. The password is
+ * never stored, so there is no route, no store list and no profile. One Aside vault is named here; two or more are
+ * chosen in the form.
+ */
+function UnlockSummary({ open, kind }: { open: OpenResponse; kind: 'bitwarden_unlock' | 'aside_unlock' }) {
+  // aside_unlock with one vault account: its name between the title and the purpose, in the keychain unlock's order.
+  // Two or more: the choice is in the form.
+  const choices = kind === 'aside_unlock' ? (open.target.aside?.choices ?? []) : []
+  return (
+    <div className="flex flex-col gap-4" data-testid="unlock-summary">
+      <h1 className="text-3xl font-bold tracking-tight text-balance text-ink">{UNLOCK.title[kind]}</h1>
+      {choices.length === 1 && (
+        <dl className="flex flex-col gap-0.5" data-testid="aside-vault-fixed">
+          <dt className="text-sm text-ink-muted">{UNLOCK.vaultLabel}</dt>
+          <dd translate="no" className="ident text-lg font-semibold text-route">
+            <Ident text={vaultLabel(choices[0])} />
+          </dd>
+        </dl>
+      )}
+      <blockquote className="border-l-[3px] border-route pl-4 text-xl font-medium text-ink">{open.purpose}</blockquote>
+    </div>
+  )
+}
+
 /** A one-time code is never stored: the last stop is the login screen it is typed into (unchanged). */
 function OtpStop({ open }: { open: OpenResponse }) {
   const dest = destination(open)
@@ -107,6 +136,7 @@ function StoresStop({
         noneError={stores.noneError}
         failed={stores.failed}
         blocked={stores.blocked}
+        vault={stores.vault}
         labelledBy={headingId}
       />
     </RouteStep>

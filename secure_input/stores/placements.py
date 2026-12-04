@@ -3,8 +3,9 @@
 File: ``<Hermes root>/secure-input/placements.json`` (0600, written under ``placements.lock``), one key per
 credential: ``login|<origin>``, ``api_key|<env var>``, ``secret|<keychain_item>``. Each key maps a store name to a
 list of places, newest last: ``env`` ``{"profile", "env_var", "saved_at"}``, ``hermes_vault``
-``{"profile", "origin", "item_id", "saved_at"}``, ``keychain`` ``{"service", "account", "saved_at"}``. A place
-saved again replaces its old entry (same profile; same service and account).
+``{"profile", "origin", "item_id", "saved_at"}``, ``aside_vault`` ``{"vault", "origin", "saved_at"}`` (the 8-hex
+vault id), ``keychain`` ``{"service", "account", "saved_at"}``. A place saved again replaces its old entry (same
+profile; same vault; same service and account).
 
 Uses: preselect the stores an ``api_key`` was saved to before (``by: "history"``), and tell the user where to
 delete copies (README). There is no delete-everywhere feature (decision 4).
@@ -21,8 +22,9 @@ from typing import Optional
 from ..config import STORE_NAMES
 
 _PLACE_FIELDS = {"env": ("profile", "env_var"), "hermes_vault": ("profile", "origin", "item_id"),
-                 "keychain": ("service", "account")}
-_LOCATOR = {"env": ("profile",), "hermes_vault": ("profile",), "keychain": ("service", "account")}
+                 "aside_vault": ("vault", "origin"), "keychain": ("service", "account")}
+_LOCATOR = {"env": ("profile",), "hermes_vault": ("profile",), "aside_vault": ("vault",),
+            "keychain": ("service", "account")}
 
 
 def key_for(kind: str, *, env_var: Optional[str] = None, origin: Optional[str] = None,

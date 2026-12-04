@@ -63,7 +63,7 @@ const inputMarkup = (open: OpenResponse) =>
     createElement(StoreList, {
       open,
       profile: 'default',
-      selection: { env: false, hermes_vault: false, keychain: true },
+      selection: { env: false, hermes_vault: false, aside_vault: false, keychain: true },
       onToggle: () => {},
       disabled: false,
       noneError: false,

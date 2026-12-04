@@ -117,7 +117,7 @@ def test_rc2_l_touched_then_fails_earlier_then_time_out(spec_dict, static_dir, h
     assert (r.status, r.meta["reason"]) == ("expired", "window_passed_after_failed_save")
     sentence = MAIN_TOUCHED_TEXT.format(service=LISTED_SVC)
     assert r.slack == ("만료: 보낸 값은 저장하지 못했고, 다시 보내지 않은 채 제출 시간이 지났습니다 "
-                       f"(비밀번호 '{r.spec.label}') {sentence}")
+                       f"(비밀번호 '{r.spec.label}'). {sentence}")
     assert r.tool["note"].endswith(" " + MAIN_TOUCHED_NOTE.format(service=LISTED_SVC))
     assert r.tool["keychain_left"] == _left(LISTED_SVC, True, touched=True)
     assert r.meta["keychain_left"] == _left(LISTED_SVC, True, touched=True)
@@ -129,7 +129,7 @@ def test_rc2_m_touched_then_fails_earlier_then_cancel(spec_dict, static_dir, her
     r = Run(spec_dict, static_dir, hermes_root, canary, "secret_listed", [(TOUCHED, SECRET), (WRITE_FAILED, SECRET)],
             end="cancel")
     sentence = MAIN_TOUCHED_TEXT.format(service=LISTED_SVC)
-    assert r.slack == f"거절: 사용자가 입력 페이지에서 요청을 거절했습니다 (비밀번호 '{r.spec.label}') {sentence}"
+    assert r.slack == f"거절: 사용자가 입력 페이지에서 요청을 거절했습니다 (비밀번호 '{r.spec.label}'). {sentence}"
     assert r.tool["note"] == ("사용자가 입력 페이지에서 요청을 거절했습니다. 같은 턴에 다시 요청하지 마세요. "
                               + MAIN_TOUCHED_NOTE.format(service=LISTED_SVC))
     assert r.last_audit["event"] == "cancelled"
@@ -140,7 +140,7 @@ def test_rc2_m_touched_then_fails_earlier_then_cancel(spec_dict, static_dir, her
 def test_rc3_c_temp_item_left_then_fails_before_the_temp_step_then_cancel(spec_dict, static_dir, hermes_root, canary):
     r = Run(spec_dict, static_dir, hermes_root, canary, "secret_listed", [(TMP_KEPT, SECRET), (ACL_FAILED, SECRET)],
             end="cancel")
-    assert r.slack == f"거절: 사용자가 입력 페이지에서 요청을 거절했습니다 (비밀번호 '{r.spec.label}') {TMP_LEFT_TEXT}"
+    assert r.slack == f"거절: 사용자가 입력 페이지에서 요청을 거절했습니다 (비밀번호 '{r.spec.label}'). {TMP_LEFT_TEXT}"
     assert r.tool["note"].endswith(" " + TMP_LEFT_NOTE)
     assert r.tool["keychain_left"] == _left(LISTED_SVC, True, tmp=True)
     assert r.last_audit["detail"]["keychain_left"] == _left(LISTED_SVC, True, tmp=True)
@@ -151,7 +151,7 @@ def test_rc1_g_keychain_only_made_the_item_then_env_only_saves(spec_dict, static
     r = Run(spec_dict, static_dir, hermes_root, canary, "api_key", [(CREATED, ("keychain",)), (ENV_SAVED, ("env",))])
     assert r.status == "saved"
     sentence = MAIN_CREATED_TEXT.format(service=KEY_SVC)
-    assert r.slack == f"저장 완료: EXA_API_KEY, 프로필 default {sentence}"
+    assert r.slack == f"저장 완료: EXA_API_KEY, 프로필 default. {sentence}"
     note = r.tool["note"]
     assert MAIN_CREATED_NOTE.format(service=KEY_SVC) in note
     assert note.index(MAIN_CREATED_NOTE.format(service=KEY_SVC)) < note.index("사용자가 페이지에서 Mac 키체인 저장을 껐습니다.")
@@ -164,7 +164,7 @@ def test_rc1_g_keychain_only_made_the_item_then_env_only_saves(spec_dict, static
 def test_rc1_i_keychain_only_touched_the_item_then_env_only_saves(spec_dict, static_dir, hermes_root, canary):
     r = Run(spec_dict, static_dir, hermes_root, canary, "api_key", [(TOUCHED, ("keychain",)), (ENV_SAVED, ("env",))])
     sentence = MAIN_TOUCHED_TEXT.format(service=KEY_SVC)
-    assert r.slack == f"저장 완료: EXA_API_KEY, 프로필 default {sentence}"
+    assert r.slack == f"저장 완료: EXA_API_KEY, 프로필 default. {sentence}"
     assert MAIN_TOUCHED_NOTE.format(service=KEY_SVC) in r.tool["note"]
     assert r.tool["keychain_left"] == _left(KEY_SVC, False, touched=True)
     r.no_secret_or_account()

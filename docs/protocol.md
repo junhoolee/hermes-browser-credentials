@@ -27,13 +27,17 @@
 | `MAX_BODY_BYTES` | `65536` | POST 본문 한도(64 KB). |
 | `SHUTDOWN_GRACE_S` | `2.0` | 끝 상태가 된 서버가 응답을 보내고 내려가기까지의 여유(초). |
 | `READY_TIMEOUT_S` | `20.0` | 부모가 서버의 `ready` 줄을 기다리는 시간(초). 요청을 만들 때의 점검 10초가 이 안에 든다. |
-| `KINDS` | `("api_key", "login", "otp_code", "secret", "keychain_password", "keychain_unlock")` | 요청 종류. |
+| `KINDS` | `("api_key", "login", "otp_code", "secret", "keychain_password", "keychain_unlock", "bitwarden_unlock", "aside_unlock")` | 요청 종류. |
+| `DELIVERED_KINDS` | `("otp_code", "bitwarden_unlock", "aside_unlock")` | 저장하지 않고 받은 값을 부모에게 한 번 넘기는 종류(끝 상태 `delivered`). 서버가 결과를 알리지 못하고 끝나도(`child_exited`) "저장 여부를 확인하지 못했습니다"라고 하지 않는다. |
+| `BITWARDEN_PASSWORD_MAX_CHARS` | `1024` | `bitwarden_unlock`의 `password` 한도(1.3절). |
+| `ASIDE_PASSWORD_MAX_CHARS` | `1024` | `aside_unlock`의 `password` 한도(1.3절). |
 | `LOGIN_IDENTIFIER_TYPES` | `("email", "phone", "username")` | 로그인 아이디의 종류. |
-| `STORE_NAMES` | `("env", "hermes_vault", "keychain")` | 저장소 이름. 이 순서가 화면의 줄 순서이고 쓰는 순서다. |
-| `KIND_STORES` | `{"api_key": ("env", "keychain"), "login": ("hermes_vault",), "secret": ("keychain",), "otp_code": (), "keychain_password": (), "keychain_unlock": ()}` | 종류마다 고를 수 있는 저장소. |
-| `KIND_DEFAULT_STORES` | `{"api_key": ("env",), "login": ("hermes_vault",), "secret": ("keychain",), "otp_code": (), "keychain_password": (), "keychain_unlock": ()}` | 에이전트가 `stores`를 넘기지 않았을 때 미리 켜지는 저장소. |
+| `STORE_NAMES` | `("env", "hermes_vault", "aside_vault", "keychain")` | 저장소 이름. 이 순서가 화면의 줄 순서이고 쓰는 순서다. |
+| `KIND_STORES` | `{"api_key": ("env", "keychain"), "login": ("hermes_vault", "aside_vault"), "secret": ("keychain",), "otp_code": (), "keychain_password": (), "keychain_unlock": (), "bitwarden_unlock": (), "aside_unlock": ()}` | 종류마다 고를 수 있는 저장소. |
+| `OPTIONAL_STORES` | `("aside_vault",)` | 이 장비가 쓸 수 있을 때만 요청에 줄로 넣는 저장소(2.1절). 로그인의 Aside 금고다. |
+| `KIND_DEFAULT_STORES` | `{"api_key": ("env",), "login": ("hermes_vault",), "secret": ("keychain",), "otp_code": (), "keychain_password": (), "keychain_unlock": (), "bitwarden_unlock": (), "aside_unlock": ()}` | 에이전트가 `stores`를 넘기지 않았을 때 미리 켜지는 저장소. |
 | `KEYCHAIN_FILE_KINDS` | `("keychain_password", "keychain_unlock")` | 저장소 없이 요청한 프로필의 키체인 파일(8.4절)만 다루는 종류. 비밀번호 바꾸기와 잠금 해제다(8.6절). |
-| `STORE_TIMEOUT_S` | `{"env": 10.0, "hermes_vault": 30.0, "keychain": 20.0}` | 저장소마다의 시한(초). 저장 프로세스 전체 시한을 셈하는 데만 쓴다(8.1절). 키체인 20초는 저장소 전체의 예산이고 `security` 호출 수 x 5초가 아니다(8.4절). |
+| `STORE_TIMEOUT_S` | `{"env": 10.0, "hermes_vault": 30.0, "aside_vault": 120.0, "keychain": 20.0}` | 저장소마다의 시한(초). 저장 프로세스 전체 시한을 셈하는 데만 쓴다(8.1절). 키체인 20초는 저장소 전체의 예산이고 `security` 호출 수 x 5초가 아니다(8.4절). Aside 금고 120초는 상태 확인과 열기, 문장 한 개(45초), 감사 로그를 다시 읽는 시간(30초), 캐시 정리를 합친 예산이다(9.4절). |
 | `PREFLIGHT_AT_CREATE_TIMEOUT_S` | `10.0` | 요청을 만들 때의 점검 전체의 시한(초). |
 | `WAIT_MARGIN_S` | `10.0` | 부모 대기 시간의 여유(초). |
 | `CANCEL_MARGIN_S` | `5.0` | 취소 뒤 기다리는 시간의 여유(초). |
@@ -47,8 +51,8 @@
 
 | 이름 | 셈 | 종류마다의 값 |
 |---|---|---|
-| 부모의 대기 시간 (`plugin.parent_wait_s(kind, open_s, submit_s)`) | `open_s + submit_s + WAIT_MARGIN_S + config.kind_store_timeout_s(kind)`. 종류의 저장소 시한(`kind_store_timeout_s`)은 `sum(STORE_TIMEOUT_S[s] for s in KIND_STORES[kind])`이고, `KEYCHAIN_FILE_KINDS`이면 `STORE_TIMEOUT_S["keychain"]`(20초)이다. `open_s`, `submit_s`는 그 요청의 두 시한(`RequestHandle.open_s`, `submit_s`)이다 | 기본 시한이면 `api_key` 400초, `login` 400초, `secret` 390초, `otp_code` 370초, `keychain_password` 390초, `keychain_unlock` 390초. 여는 시한 90초, 제출 시한 600초이면 `api_key` 730초 |
-| 취소 뒤 기다리는 시간 (`launcher.cancel_grace_s`) | `config.kind_store_timeout_s(kind) + CANCEL_MARGIN_S` | `api_key` 35초, `login` 35초, `secret` 25초, `otp_code` 5초, `keychain_password` 25초, `keychain_unlock` 25초 |
+| 부모의 대기 시간 (`plugin.parent_wait_s(kind, open_s, submit_s, stores=...)`) | `open_s + submit_s + WAIT_MARGIN_S + config.kind_store_timeout_s(kind, stores)`. 저장소 시한(`kind_store_timeout_s`)은 요청에 줄로 있는 저장소(`stores`, 없으면 종류의 저장소에서 `OPTIONAL_STORES`를 뺀 것)의 `STORE_TIMEOUT_S` 합이고, `KEYCHAIN_FILE_KINDS`이면 `STORE_TIMEOUT_S["keychain"]`(20초)이다. `open_s`, `submit_s`는 그 요청의 두 시한(`RequestHandle.open_s`, `submit_s`)이다 | 기본 시한이면 `api_key` 400초, `login` 400초(Aside 금고 줄이 있으면 520초), `secret` 390초, `otp_code` 370초, `keychain_password` 390초, `keychain_unlock` 390초, `bitwarden_unlock` 370초, `aside_unlock` 370초. 여는 시한 90초, 제출 시한 600초이면 `api_key` 730초 |
+| 취소 뒤 기다리는 시간 (`launcher.cancel_grace_s(kind, stores)`) | `config.kind_store_timeout_s(kind, stores) + CANCEL_MARGIN_S` | `api_key` 35초, `login` 35초(Aside 금고 줄이 있으면 155초), `secret` 25초, `otp_code` 5초, `keychain_password` 25초, `keychain_unlock` 25초, `bitwarden_unlock` 5초, `aside_unlock` 5초 |
 | 저장 프로세스의 시한 (`storage.request_timeout`, 저장소 합은 `storage.save_timeout`) | `save`이면 사용자가 켠 저장소의 `STORE_TIMEOUT_S` 합, `KEYCHAIN_FILE_KINDS`의 `save`이면 `STORE_TIMEOUT_S["keychain"]`, `preflight`와 `inspect`이면 `PREFLIGHT_AT_CREATE_TIMEOUT_S` | 예: `api_key`의 `.env`와 키체인이면 30초, `keychain_password`의 저장은 20초 |
 
 취소 뒤 기다리는 시간은 부모가 서버의 표준 입력을 닫은 뒤 SIGTERM을 보내기 전까지 기다리는 시간이다. `RequestHandle.cancel()`의 `grace`가 `None`(기본값)이면 이 값을 쓴다. 게이트웨이가 플러그인을 내릴 때(`cancel_all`)도 같은 값을 쓴다. 저장 중인 요청이 끝까지 저장하고 결과를 알릴 시간을 주려는 것이다.
@@ -81,6 +85,9 @@
 | `login`의 `password` | 1자에서 4,096자 |
 | `login`의 `otp_secret` | 0자에서 1,024자, 빠져도 된다 |
 | `otp_code`의 `code` | 앞뒤 공백을 뗀 뒤 1자에서 64자, 제어 문자 없음 |
+| `bitwarden_unlock`의 `password` | 1자에서 1,024자, 한 줄(`password.splitlines() == [password]`, 곧 줄바꿈 글자가 없다), NUL 없음. 앞뒤 공백을 자르지 않고 그대로 넘긴다. 그 밖의 글자 규칙은 없다(이미 있는 비밀번호에는 규칙을 붙이지 않는다). |
+| `aside_unlock`의 `password` | `bitwarden_unlock`의 `password`와 같다: 1자에서 1,024자, 한 줄, NUL 없음, 앞뒤 공백을 자르지 않음, 그 밖의 글자 규칙 없음. |
+| `aside_unlock`의 `aside_vault` | 요청 명세 `aside.choices`의 `id` 가운데 하나(2절). 아니면 `invalid_payload`. |
 | 이유 문장(`stores[].reason`), 허용 목록의 `label`과 `used_by` | 한 줄, 1자에서 120자 |
 
 **값 규칙의 까닭.** 키체인 값 규칙(영문 자판 글자 0x20에서 0x7E, 1자에서 1,024자, 첫 글자와 끝 글자는 공백이 아님)과 `.env` 값 규칙(한 줄, ASCII)은 바꾸지 않는다. 화면의 안내 글은 "한글과 앞뒤 공백은 쓸 수 없습니다"는 뜻이면 된다.
@@ -112,7 +119,33 @@
 - `use_funnel`은 `true`일 때만 켠다. 없거나 `false`이면 끈다. 그 밖의 값은 끈 것으로 보고 경고 한 줄을 남긴다: `secure-input: setting use_funnel is not true or false (got <표시>); using false`.
 - `keychain_lock_after_seconds`는 정수만 받는다. `true`/`false`, 소수(`90.0`), 문자열(`"300"`), 범위 밖 값(29, 86401)은 거부하고 300을 쓴다. 로그에 경고가 한 줄 남는다: `secure-input: setting keychain_lock_after_seconds is not 0 or an integer from 30 to 86400 (got <표시>); using 300`(`timeouts.parse_keychain_lock_after`). 설정은 요청을 만들 때마다 읽고, 요청을 만들 때의 점검과 저장 프로세스의 요청 칸 `keychain_lock_after_seconds`로 넘긴다(8.2절). 서버와 키체인 모듈은 받은 값을 경고 없이 한 번 더 검사한다(`keychain_file.lock_after`).
 - `hermes config set`으로 넣은 `90`은 `int`, `90.0`은 `float`, `true`는 `bool`로 읽힌다(2026-11-28 실측).
-- 대기 시간이 Hermes의 도구 호출 시한(`timeouts.tools.sequential_call`, 없으면 `timeouts.tools.concurrent_batch`, 기본 420초. `agent.tool_executor._resolve_sequential_tool_timeout()`)보다 길면, 에이전트 도구 경로(`secure_input_request`, 일회용 코드 경로)에서 요청을 만들 때 로그에 한 줄을 남긴다: `secure-input: the wait for this request (<대기> s) is longer than Hermes's tool call deadline (<시한> s); raise timeouts.tools.sequential_call or lower the plugin's timeouts`. 시한을 읽지 못하거나 시한이 없으면(`None`, 0 이하) 남기지 않는다. 값을 자동으로 깎지 않는다. `/secure-input` 명령 경로는 도구 호출이 아니라서 남기지 않는다.
+- 대기 시간이 Hermes가 도구 호출을 실제로 끊는 때보다 길면, 에이전트 도구 경로(`secure_input_request`, 일회용 코드, 키체인 잠금 해제, Bitwarden과 Aside 잠금 해제의 링크)에서 요청을 만들 때 로그에 한 줄을 남긴다(`SecureInput.warn_tool_deadline`). 끊는 때는 도구 호출 시한(`timeouts.tools.sequential_call`, 없으면 `timeouts.tools.concurrent_batch`, 기본 420초. `agent.tool_executor._resolve_sequential_tool_timeout()`) + `approvals.timeout` + 60초다(기본 780초). 본체 `agent/tool_executor.py`의 `_poll_sequential_future`는 남은 시간을 `deadline + authorization_gate.excluded_seconds() - now`로 셈한다. 빼는 시간은 사람을 기다린 시간(`tools.approval_human_wait.human_wait_seconds`)이고, 한 번 기다릴 때마다 `human_wait_ceiling()` = `approvals.timeout` + `HUMAN_WAIT_MARGIN_S`(60초)까지만 센다. 플러그인의 대기는 `human_wait_window` 안에서 돈다. 그래서 플러그인은 `human_wait_ceiling()`을 읽어 시한에 더한다. 그 줄: `secure-input: the wait for this request (<대기> s) is longer than the time Hermes cuts a tool call off (<합> s: tool call deadline <시한> s + approvals.timeout + 60 s); raise timeouts.tools.sequential_call or lower the plugin's timeouts`. `human_wait_ceiling()`을 읽지 못하면 대기를 시한하고만 비교하고, 길면 `secure-input: the wait for this request (<대기> s) is longer than Hermes's tool call deadline (<시한> s); raise timeouts.tools.sequential_call or lower the plugin's timeouts`를 남긴다. 시한을 읽지 못하거나 시한이 없으면(`None`, 0 이하) 남기지 않는다. 값을 자동으로 깎지 않는다. `/secure-input` 명령 경로는 도구 호출이 아니라서 남기지 않는다.
+
+본체 `browser_vault`를 막는 가드 설정(`pre_tool_call`, `secure_input/plugin.py`)도 같은 곳에 둔다. 셋 다 기본은 켜짐이고 `false`일 때만 끈다(`is not False`).
+
+| 설정 | 막는 호출 | 대신 쓰는 도구 |
+|---|---|---|
+| `intercept_core_code_prompt` | `browser_vault` `action: "enter_code"`(핸들이 있든 없든) | `secure_input_enter_code` |
+| `intercept_core_save_login` | `browser_vault` `action: "save_login"` | `secure_input_request(kind="login")` |
+| `intercept_core_unlock` | `browser_vault` `action: "unlock"`, `backend: "bitwarden"`. `onepassword`와 그 밖의 값은 막지 않는다 | `secure_input_vault_unlock(target="bitwarden")`(11.8절) |
+
+Aside 금고를 열 때 먼저 쓸 키체인 항목도 같은 곳에 둔다(11.9절).
+
+| 설정 | 기본값 | 받는 값 | 뜻 |
+|---|---|---|---|
+| `aside_password_keychain_item` | 없음 | 허용 목록(`keychain_items`, 2.2절)의 `id` 문자열 하나, 또는 `{"<금고 식별자>": "<허용 목록 id>"}` 표 | Aside 비밀번호가 든 기존 키체인 항목이다. 문자열이면 금고 계정이 하나일 때 그 계정에, 여럿일 때 앱 계정 `u0`에 연결된 금고 계정에 쓴다. 표이면 금고 식별자(2절 `aside.choices[].id`)마다 쓴다. |
+
+- 허용 목록에 없는 `id`는 쓰지 않는다. 로그에 경고가 한 줄 남는다: `secure-input: setting aside_password_keychain_item names an id that is not in keychain_items; not used`. 문자열도 표도 아니면 `secure-input: setting aside_password_keychain_item is neither an id nor a table; not used`다. 경고에 값은 넣지 않는다.
+- 플러그인은 허용 목록 항목만 읽는다. 읽기는 `/usr/bin/security find-generic-password -s <service> -a <account> -w`(키체인 경로 없음. 사용자의 키체인 검색 목록)의 표준 출력이다. 시한은 5초(`keychain_file._run`)다. 읽지 못하면 그 금고의 키체인 단계를 건너뛰고 경고 한 줄(끝 코드만)을 남긴다.
+- 설정이 없으면 키체인 단계를 건너뛰고 바로 링크로 간다.
+- 링크로 받은 값은 키체인에 쓰지 않는다. 키체인 값을 고치려면 사람이 `secret` 종류로 그 허용 목록 항목을 따로 고친다.
+- 로그인을 Aside 금고에 저장할 때(9.4절)도 같은 항목으로 잠긴 금고를 한 번 연다. 그때 링크는 내지 않는다.
+
+로그인의 저장 위치 Aside 금고(9.4절)를 켜고 끄는 설정도 같은 곳에 둔다.
+
+| 설정 | 기본값 | 받는 값 | 뜻 |
+|---|---|---|---|
+| `aside_vault_enabled` | 켜짐 | `false`일 때만 끈다(`is not False`) | 켜져 있고 이 장비에 `aside` 실행 파일과 연결된 금고 계정이 있으면 로그인 요청에 Aside 금고 줄을 넣는다(2.1절). 끄면 로그인 요청은 Aside 금고 줄이 없던 때와 같다. |
 
 시간을 말하는 모든 문장(Slack 링크 메시지, Slack 결과 메시지, 도구 결과)은 그 요청의 시한으로 만든다. 표기는 `timeouts.duration_ko`다. 정수 초 `s`가 60 이하이면 `"{s}초"`, 60으로 나누어떨어지면 `"{s // 60}분"`, 그 밖에는 `"{s // 60}분 {s % 60}초"`다(시간 단위는 쓰지 않는다: 3600은 "60분"). 사례는 `tests/fixtures/duration_ko_cases.json`이고 화면의 시험도 같은 파일을 읽는다. 기본 시한이면 문장은 "60초", "5분"으로 전과 같다.
 
@@ -145,7 +178,7 @@
 
 | 칸 | 규칙 |
 |---|---|
-| `kind` | `api_key`, `login`, `otp_code`, `secret`, `keychain_password`, `keychain_unlock` |
+| `kind` | `api_key`, `login`, `otp_code`, `secret`, `keychain_password`, `keychain_unlock`, `bitwarden_unlock`, `aside_unlock` |
 | `purpose` | 필수, 1자에서 200자, 한 줄, 유니코드 Cf 글자 없음(`validation.has_format_char`. 이유 문장과 같은 규칙) |
 | `label` | 필수, 1자에서 80자, 한 줄, 유니코드 Cf 글자 없음 |
 | `requester` | `{"type": "agent" 또는 "user", "profile", "platform", "session_key", "user_id"}` |
@@ -158,6 +191,8 @@
 | `hermes_root` | 기본 프로필 폴더의 절대 경로. 모든 프로필 폴더의 기준이다. |
 | `stores` | 아래 2.1절 |
 | `keychain` | 아래 2.2절 |
+| `aside` | `aside_unlock`과, Aside 금고 줄이 있는 `login`에서만(다른 종류는 `SpecError("aside", ...)`). 아래 "`aside_unlock`" 문단과 "`login`의 Aside 금고" 문단 |
+| `aside_keychain` | Aside 금고 줄이 있는 `login`에서만. `{"<금고 식별자>": {"service", "account"}}`. 그 금고 계정의 Aside 비밀번호가 든 허용 목록 키체인 항목의 이름이다(1.4절 `aside_password_keychain_item`). 값이 아니다. 여는 응답에는 나가지 않는다. 열쇠는 `aside.choices`의 `id`여야 한다. 어기면 `SpecError("aside_keychain", ...)` |
 
 검사에 걸리면 `SpecError(field, reason)`이다. 걸린 값은 오류에 넣지 않는다.
 
@@ -167,15 +202,46 @@
 - `target_profile`은 `requester.profile`과 같아야 한다. 다르면 `SpecError("target_profile", ...)`. 플러그인은 그 전에 "다른 프로필의 키체인은 이 세션에서 다룰 수 없습니다. 요청을 만들지 않았습니다."로 거절한다(11.4절).
 - `overwrite`는 거짓이어야 한다. `env_var`, `origin`, `site`는 `null`이다. `stores`는 빈 목록이고 `keychain`은 없다(`otp_code`와 같다).
 
+**`bitwarden_unlock`.** Bitwarden 마스터 비밀번호를 받아 그 대화의 Hermes가 Bitwarden 금고를 여는 데 한 번 쓴다(11.8절). 아무 데도 저장하지 않는다.
+
+- `profile_editable`은 거짓이어야 한다. 참이면 `SpecError("profile_editable", ...)`.
+- `target_profile`은 `requester.profile`과 같아야 한다. 다르면 `SpecError("target_profile", ...)`. 금고를 여는 것은 그 대화의 Hermes이기 때문이다.
+- `overwrite`는 거짓이어야 한다. 참이면 `SpecError("overwrite", ...)`.
+- `env_var`, `origin`, `site`는 받지 않는다(넘기면 그 칸의 `SpecError`). `stores`는 빈 목록이고 `keychain`은 받지 않는다(`SpecError("keychain", ...)`).
+
+**`aside_unlock`.** Aside 비밀번호를 받아 Aside 브라우저의 금고(Aside Vault) 하나를 여는 데 한 번 쓴다(11.9절). 아무 데도 저장하지 않는다. `profile_editable`, `target_profile`, `overwrite`, `env_var`, `origin`, `site`, `stores`, `keychain`의 규칙은 `bitwarden_unlock`과 같다. 이 종류만 칸 `aside`가 있고 반드시 있어야 한다.
+
+- `aside`: `{"choices": [{"id", "profiles", "account", "sync"}...], "selected": <id 또는 null>}`. 칸은 정확히 이 둘이다(`spec.ASIDE_FIELD_KINDS`. 다음 판의 `login`도 같은 칸을 쓴다).
+  - `choices`는 1개에서 20개다. `aside_unlock`에서는 아직 잠긴 금고 계정들이다.
+  - `id`는 금고 식별자다. Aside 금고 계정 id(`pwmAccountId`)의 sha256 16진수 앞 8자이고, 서로 달라야 한다. 실제 금고 계정 id, 앱 계정 id, 브라우저 프로필 id는 명세에 들어가지 않는다.
+  - `profiles`는 그 금고 계정에 연결된 브라우저 프로필의 이름(`aside host profiles`의 `LABEL`) 목록이다. 이름마다 한 줄 1자에서 100자이고, 20개까지다.
+  - `account`는 금고 계정의 이메일이다. 이메일이 없으면 이름이고, 둘 다 없으면 빈 문자열이다. 한 줄 320자까지다. 이 값은 여는 응답(3.1절)에만 나가고, Slack 글, 도구 결과, 로그, 감사 로그에는 나가지 않는다. `RequestSpec`의 `repr`에도 나오지 않는다(`field(repr=False)`).
+  - `sync`는 그 금고 계정의 동기화가 켜져 있는지(`syncEnabled`)다. 참이나 거짓이다.
+  - `selected`는 `choices` 안의 `id`이거나 `null`이다. `choices`가 1개이면 그 `id`여야 한다.
+- 어기면 `SpecError("aside", ...)`이다. 오류에 값은 넣지 않는다.
+
+**`login`의 Aside 금고.** 이 장비가 Aside 금고를 쓸 수 있으면(2.1절) 로그인 명세에 `stores`의 `aside_vault` 줄과 칸 `aside`가 함께 있다. 둘 중 하나만 있으면 `SpecError("aside", ...)`다.
+
+- `aside`의 모양은 `aside_unlock`과 같고, `choices`의 항목마다 `count`가 더 있다: `{"id", "profiles", "account", "sync", "count"}`(`spec.ASIDE_LOGIN_CHOICE_KEYS`).
+- `choices`는 연결된 모든 금고 계정이다. 같은 금고 계정에 연결된 브라우저 프로필은 한 항목의 `profiles`로 묶인다.
+- `count`는 그 금고 계정에서 이 사이트의 호스트와 `url_index.domain`이 같은 항목 수다(금고 화면 없이 `vault.encrypted.db`를 `mode=ro`로 읽는다. `aside.host_item_count`). 읽지 못하면 `null`이다. 0 이상의 정수가 아니면 `SpecError("aside", ...)`다.
+- `selected`는 에이전트가 `aside_vault` 인자로 고른 id, 금고 계정이 하나이면 그 id, 그 밖에는 `null`이다.
+
 ### 2.1 `stores`
 
-- `otp_code`, `keychain_password`, `keychain_unlock`이면 빈 목록이다. 그 밖에는 `KIND_STORES[kind]`의 저장소가 모두 `STORE_NAMES`의 순서로 들어간다.
+- `otp_code`, `keychain_password`, `keychain_unlock`이면 빈 목록이다. 그 밖에는 요청이 내놓는 저장소(`spec.offered_stores`)가 모두 `STORE_NAMES`의 순서로 들어간다. 내놓는 저장소는 `KIND_STORES[kind]`에서 `OPTIONAL_STORES`(`aside_vault`)를 빼고, 이 장비가 Aside 금고를 쓸 수 있을 때만 `aside_vault`를 더한 것이다.
+- 로그인의 Aside 금고를 "쓸 수 없음"은 다음 가운데 하나다. 이 판정은 금고 화면을 열지 않는다(`SecureInput.aside_offer`).
+  - 설정 `aside_vault_enabled`가 `false`다(사유 `aside_vault_disabled`).
+  - `aside` 실행 파일이 없다(`aside_not_found`).
+  - 연결된 금고 계정이 0개다(`no_vault_account`).
+- 쓸 수 없으면 로그인 명세는 Aside 금고가 없던 때와 글자 그대로 같다: 줄은 `hermes_vault` 하나이고 `fixed`가 참이며 칸 `aside`가 없다. 쓸 수 있으면 줄은 `hermes_vault`, `aside_vault` 둘이고 둘 다 `fixed`가 거짓이다. 기본으로 켜지는 줄은 `hermes_vault` 하나다(`KIND_DEFAULT_STORES`). 적어도 한 줄은 켜져 있어야 한다.
+- Aside 앱이 떠 있지 않은 것은 "쓸 수 없음"이 아니다. 줄은 들어가고, 요청을 만들 때의 점검(6.1절)이 그 줄을 `available` 거짓, 사유 `aside_not_running`으로 표시한다.
 - 항목은 `{"store", "selected", "fixed", "by", "reason", "needed"}`다.
   - `selected`는 미리 켜졌는지다.
-  - `fixed`는 `len(KIND_STORES[kind]) == 1`이다. `fixed`가 참이면 `selected`도 참이다.
+  - `fixed`는 내놓는 저장소가 하나뿐인지다. `fixed`가 참이면 `selected`도 참이다.
   - `by`는 미리 켜진 까닭이다. `agent`(에이전트가 `stores`에 넣음), `history`(그 값이 전에 저장된 곳, `api_key`에서만), `default`(종류의 기본값), `null`(미리 켜지지 않음) 가운데 하나다. 둘 이상에 해당하면 `agent`, `history`, `default` 순으로 앞의 것을 쓴다. `selected`가 거짓이면 `null`이다.
   - `reason`은 `null`이거나 한 줄 1자에서 120자다. `needed`는 참이나 거짓이다. 에이전트가 넘기지 않은 저장소는 `reason`이 `null`, `needed`가 거짓이다.
-- 에이전트가 넘긴 `stores`가 목록이 아니거나, 비었거나, 겹치거나, 모르는 이름이거나, 그 종류가 고를 수 없는 저장소이거나, 모르는 칸이 있거나, `needed`가 참·거짓이 아니거나, `reason`이 규칙에 맞지 않으면 요청을 만들지 않는다(`SpecError("stores", ...)`).
+- 에이전트가 넘긴 `stores`가 목록이 아니거나, 비었거나, 겹치거나, 모르는 이름이거나, 그 종류가 고를 수 없는 저장소이거나, 모르는 칸이 있거나, `needed`가 참·거짓이 아니거나, `reason`이 규칙에 맞지 않으면 요청을 만들지 않는다(`SpecError("stores", ...)`). Aside 금고를 쓸 수 없는 장비에서 `aside_vault`를 넣으면 플러그인이 그 전에 사유 낱말과 함께 거절한다(11.2절).
 - "전에 저장된 곳"은 `<hermes_root>/secure-input/placements.json`(0600)에 남는다. 열쇠는 `api_key|<변수 이름>`, `login|<사이트 주소>`, `secret|<keychain_item>`이고, 저장소마다 저장된 곳(프로필과 변수 이름, 프로필과 사이트 주소와 항목 번호, service와 account)과 시각만 적는다. 값과 아이디는 적지 않는다. 미리 켜기에 쓰는 것은 `api_key`뿐이다.
 
 ### 2.2 `keychain`
@@ -226,13 +292,16 @@
 ```
 
 - `submit_deadline_s`는 그 요청의 제출 시한(정수 초)이다. 기본값은 300이고 설정 `submit_timeout_seconds`를 따른다(1.4절).
-- `target.stores`의 줄은 요청 명세의 `stores`(2.1절)에 다음 칸을 더한 것이다. 순서는 `env`, `hermes_vault`, `keychain`이다. `otp_code`이면 빈 목록이다.
-  - `scope`는 `profile`(`env`, `hermes_vault`) 또는 `mac`(`keychain`)이다.
-  - `ident`는 `env`이면 변수 이름, `hermes_vault`이면 사이트 주소, `keychain`이면 키체인 service다. 이름이 없는 키체인(2.2절 7번)이면 `null`이다.
+- `target.stores`의 줄은 요청 명세의 `stores`(2.1절)에 다음 칸을 더한 것이다. 순서는 `env`, `hermes_vault`, `aside_vault`, `keychain`이다. `otp_code`이면 빈 목록이다.
+  - `scope`는 `profile`(`env`, `hermes_vault`) 또는 `mac`(`aside_vault`, `keychain`)이다.
+  - `ident`는 `env`이면 변수 이름, `hermes_vault`와 `aside_vault`이면 사이트 주소, `keychain`이면 키체인 service다. 이름이 없는 키체인(2.2절 7번)이면 `null`이다.
+  - `aside_vault` 줄의 `exists`는 늘 `null`이다. 같은 아이디가 있는지는 금고 화면을 열어야 알 수 있고, 요청을 만들 때는 금고 화면을 열지 않는다. 사이트별 항목 수는 `target.aside.choices[].count`다.
   - `available`과 `unavailable_reason`은 요청을 만들 때의 점검(6.1절) 결과다. `unavailable_reason`은 10절의 낱말 가운데 하나이거나 `null`이다.
   - `exists`는 값을 읽지 않고 알 수 있을 때만 참이나 거짓이다. `env`는 변수 줄이 이미 있는지, 이름이 있는 `keychain`은 항목이 이미 있는지, `hermes_vault`는 그 프로필, 그 사이트 주소에 로그인이 1개 이상 있는지다. 점검이 끝나지 않았거나 이름이 없는 키체인이면 `null`이다.
   - `overwrite_allowed`는 그 줄의 `exists`가 참이고 `target.overwrite`가 참이면 참, 아니면 거짓이다. `env`와 `keychain` 줄에만 뜻이 있고 `hermes_vault` 줄은 늘 거짓이다(로그인은 아이디로 본다. 아래 `existing_identifiers`).
 - `target.overwrite`는 요청 명세의 `overwrite`(참/거짓)다.
+- `target.aside`는 요청 명세에 `aside`(2절)가 있을 때만 있다. 명세의 `{"choices", "selected"}` 그대로이고, `choices[].account`(금고 계정 이메일)가 나가는 곳은 이 여는 응답뿐이다. 화면은 잠긴 금고 계정이 둘 이상이면 `profiles`와 `account`로 고르게 하고, 고른 `id`를 제출의 `aside_vault`로 보낸다.
+- `login`의 `target.aside`에는 `overwrite`(참/거짓)가 더 있다. 요청의 `overwrite`가 참이고 `count`가 1 이상인 금고 계정이 하나라도 있으면 참이다(`ServerContext.aside_overwrite_shown`). 참이면 화면은 Aside 줄에 "덮어씁니다" 안내(뜻: 같은 아이디의 항목이 있으면 덮어씁니다)를 보일 수 있다. 서버는 이 안내를 보낸 요청에서, 사람이 고른 금고 계정의 `count`가 1 이상일 때만 Aside 덮어쓰기를 허락한다(6.5절). 로그인 `choices`의 항목에는 `count`가 있다(2절).
 - `target.existing_identifiers`는 `login`에서만 있다. 요청한 프로필, 그 사이트 주소에 저장된 로그인 아이디의 목록이다(`strip` 뒤 값, 중복 제거, 정렬, 최대 50개, 없으면 빈 목록). 화면은 넣은 아이디를 `strip`한 뒤 대소문자를 구분해 이 목록과 비교한다. 이 목록은 로그(12절)에 쓰지 않는다.
 - `target.keychain`은 `stores`에 `keychain`이 있을 때만 있다. `new_item`은 `listed`가 거짓이고 그 줄의 `exists`가 거짓일 때만 참이다. 이름이 없는 키체인이면 `id`, `service`, `account`, `label`, `used_by`는 `null`, `listed`와 `new_item`은 거짓이다. 화면은 service와 account를 보여 주기만 하고 서버로 돌려보내지 않는다.
 - `keychain_password`와 `keychain_unlock`의 200 본문은 `kind`가 그 종류이고, `target.stores`가 빈 목록이고, `target.profile_editable`이 거짓이고, `target.keychain` 대신 `target.keychain_file`이 있다. 예(`keychain_password`, 상태 `initial`):
@@ -262,13 +331,15 @@
 
 - 성공(저장): 200 `{"ok": true, "result": {"status": "saved", "partial": false, "stores": [<저장소 결과 줄>], "storage": {...}, "label": "..."}}`. `stores`에는 그 제출에서 켜진 저장소만 `STORE_NAMES`의 순서로 들어간다. 저장이 확인된 곳이 1곳 이상이고 나머지가 실패했거나 결과를 모르면 `partial`이 참이다.
 - 성공(`otp_code` 전달): 200 `{"ok": true, "result": {"status": "delivered", "storage": {...}, "label": "..."}}`.
+- 성공(`bitwarden_unlock` 전달): 200 `{"ok": true, "result": {"status": "delivered", "storage": {"type": "bitwarden", "profile": "<요청한 프로필>", "origin": null, "env_var": null, "item_id": null}, "label": "..."}}`. 비밀번호는 부모에게 한 번 넘어갔고, 잠금 해제가 됐는지는 아직 모른다. 화면은 "잠금 해제 결과는 대화에서 알려 드립니다"는 뜻을 보인다.
+- 성공(`aside_unlock` 전달): 200 `{"ok": true, "result": {"status": "delivered", "storage": {"type": "aside", "profile": "<요청한 프로필>", "origin": null, "env_var": null, "item_id": null}, "label": "..."}}`. 비밀번호와 고른 금고 식별자는 부모에게 한 번 넘어갔고(`Outcome.code`, `Outcome.meta["aside_vault"]`), 잠금 해제가 됐는지는 아직 모른다. 이메일은 답에 없다.
 - 성공(`keychain_password`, `keychain_unlock`): 200 `{"ok": true, "result": {"status": "saved", "partial": false, "stores": [], "storage": {"type": "keychain_file", "keychain_file": "hermes-<프로필>", "action": "password_changed" | "unlocked", "profile": "<프로필>"}, "label": "..."}}`. `action`이 무엇을 했는지 가린다. 새 끝 상태는 없다.
 - `keychain_password`, `keychain_unlock`의 실패 답(6.2절 아래 목록):
   - 지금 비밀번호(`keychain_password`의 `current_password`)나 잠금 해제 비밀번호(`keychain_unlock`의 `password`)가 틀림: 422 `wrong_password`. 실패로 센다. 요청은 `opened`로 돌아가고 아무것도 바뀌지 않았다.
   - 여는 응답 뒤에 파일의 상태가 바뀜(`keychain_password`) 또는 파일이 사라짐(`keychain_unlock`): 422 `{"ok": false, "error_code": "store_unavailable", "message": "...", "stores": [], "reason": "keychain_state_changed" | "keychain_missing"}`. 실패로 세지 않는다. 요청은 `opened`로 돌아가고 아무것도 바뀌지 않았다.
   - 결과를 모름(시한을 넘김, 결과 줄 없음, `security` 호출이 시한을 넘김): 422 `storage_failed`(`result_unknown: true`, `stores: []`). 요청은 `failed`(`store_timeout` 또는 `no_result`)로 끝났다. 상태 파일은 고치지 않았다.
   - 그 밖의 실패(`keychain_unavailable`, `bad_home` 등): 422 `storage_failed`(`result_unknown: false`, `stores: []`). 실패로 센다.
-- `storage`는 처음으로 저장된 저장소(순서 `env`, `hermes_vault`, `keychain`)를 가리킨다. 칸은 `type`, `profile`, `origin`, `env_var`, `item_id`이고 해당하지 않는 칸은 `null`이다. `type`은 `env`, `vault`, `keychain`, `browser_page` 넷이다. `keychain`이면 `service`와 `account`가 더 있다. `otp_code`는 `{"type": "browser_page", "profile": <요청한 프로필>, 나머지 null}`이다.
+- `storage`는 처음으로 저장된 저장소(순서 `env`, `hermes_vault`, `aside_vault`, `keychain`)를 가리킨다. 칸은 `type`, `profile`, `origin`, `env_var`, `item_id`이고 해당하지 않는 칸은 `null`이다. `type`은 `env`, `vault`, `aside_vault`, `keychain`, `browser_page`, `bitwarden`, `aside` 일곱이다(`bitwarden`은 `bitwarden_unlock`의 전달이고, `aside`는 `aside_unlock`의 전달이다). `aside_vault`이면 `vault`(금고 식별자)가 더 있다. `keychain`이면 `service`와 `account`가 더 있다. `otp_code`는 `{"type": "browser_page", "profile": <요청한 프로필>, 나머지 null}`이다.
 - 쓸 수 없는 저장소가 있음: 422 `{"ok": false, "error_code": "store_unavailable", "message": "...", "stores": [{"store": "keychain", "reason": "keychain_acl_denied"}]}`. `stores`에는 쓸 수 없는 저장소만 든다. 아무 데도 쓰지 않았다. 실패로 세지 않고 요청은 `opened`로 돌아간다. 덮어쓰기 허용이 없는 대상에 값이 있으면 `reason`은 `would_overwrite`다(6.5절).
 - 하나도 저장하지 못함: 422 `{"ok": false, "error_code": "storage_failed", "message": "...", "result_unknown": false, "stores": [<저장소 결과 줄>]}`. 실패로 센다. 프로필 폴더를 찾지 못한 경우도 이 모양이고 `stores`는 빈 목록이다.
 - 결과를 모름: 422 `{"ok": false, "error_code": "storage_failed", "message": "...", "result_unknown": true, "stores": [<저장소 결과 줄>]}`. 요청은 이미 `failed`로 끝났다. 화면은 다시 보내기를 보여 주지 않는다.
@@ -287,6 +358,8 @@
 | `env_var`, `profile` | `env` | 변수 이름과 프로필 |
 | `origin`, `item_id`, `profile` | `hermes_vault` | 사이트 주소, Hermes가 준 항목 번호, 프로필 |
 | `has_otp`, `removed_count`, `replace_error`, `otp_kept` | `hermes_vault` | 부모에게 가는 결과에만 있다. 제출 응답에는 넣지 않는다. `otp_kept`는 예전 로그인의 2차 인증 키를 새 항목으로 옮겼으면 참이다(9.2절). |
+| `origin`, `vault`, `profiles` | `aside_vault` | 사이트 주소, 금고 식별자(2절, 8자), 그 금고 계정에 연결된 프로필 이름. 금고 계정의 실제 id와 이메일, 아이디는 넣지 않는다. `replaced`는 같은 아이디 항목의 비밀번호를 고쳤으면 참, 새 항목을 넣었으면 거짓이다. |
+| `otp_saved`, `cache_cleaned`, `residue` | `aside_vault` | `otp_saved`: 2차 인증 키를 넣었으면 참, 보냈는데 넣지 않았으면 거짓(고치기와 칸을 찾지 못한 넣기), 보내지 않았으면 `null`. `cache_cleaned`: 캐시 정리 뒤 남은 파일이 0개면 참. `residue`: 프로필의 `Sessions` 폴더에서 새 값을 찾았으면 참(지우지 않는다). 9.4절 |
 | `service`, `account`, `listed` | `keychain` | 항목 이름과 허용 목록에서 왔는지 |
 | `keychain_file` | `keychain` | 전용 항목이면 쓴 키체인 파일의 이름 `hermes-<프로필>`(8.4절), 허용 목록 항목이면 `null`. 결과 줄이 오지 않았어도 서버가 채운다. |
 | `default_keychain` | `keychain` | 허용 목록 항목이면 쓴 기본 키체인의 이름(3.1절 `target.keychain.default_keychain`과 같은 규칙), 전용 항목이거나 읽지 못했으면 `null`. 결과 줄이 오지 않았으면 `null`(서버가 채운 값)이다. 화면만 쓴다. 부모의 도구 결과(`plugin.TOOL_ROW_KEYS`), 로그, Slack 글에는 넣지 않는다. |
@@ -339,12 +412,15 @@
 - 평문은 UTF-8 JSON이다.
   - `{"kind": "api_key", "target_profile": "...", "value": "...", "stores": ["env", "keychain"]}`
   - `{"kind": "login", "target_profile": "...", "identifier_type": "...", "identifier": "...", "password": "...", "otp_secret": "", "stores": ["hermes_vault"]}`
+  - `{"kind": "login", ..., "stores": ["hermes_vault", "aside_vault"], "aside_vault": "<금고 식별자>"}` (`aside_vault`는 `stores`에 `aside_vault`가 있을 때만, 그때는 반드시 있다. 명세 `aside.choices`의 `id`가 아니거나, Aside 줄이 꺼졌는데 있거나, 켜졌는데 없으면 `invalid_payload`다. 금고 계정이 하나이면 화면은 그 `id`를 그대로 보낸다)
   - `{"kind": "secret", "target_profile": "...", "value": "...", "stores": ["keychain"]}`
   - `{"kind": "otp_code", "code": "..."}` (`stores` 칸이 없다)
+  - `{"kind": "bitwarden_unlock", "password": "..."}` (칸은 정확히 이 둘이다. `target_profile`과 `stores`가 없다. 다른 칸이 있거나 1.3절의 한도를 어기면 `invalid_payload`다)
+  - `{"kind": "aside_unlock", "password": "...", "aside_vault": "<금고 식별자>"}` (칸은 정확히 이 셋이다. `password`의 규칙은 `bitwarden_unlock`과 같다. `aside_vault`가 명세 `aside.choices`의 `id`가 아니면 `invalid_payload`다)
   - `{"kind": "keychain_password", "target_profile": "...", "new_password": "...", "current_password": "..."}` (`stores` 칸이 없다. `current_password`는 여는 응답의 `needs_current`가 참일 때만 있어야 하고, 거짓인데 있으면 `invalid_payload`다)
   - `{"kind": "keychain_unlock", "target_profile": "...", "password": "..."}` (`stores` 칸이 없다)
 - 다음 가운데 하나라도 어기면 `invalid_payload`다.
-  - 평문의 `kind`가 요청의 `kind`와 같다. 모르는 칸이 없다(`login`의 `otp_secret`만 빠져도 된다).
+  - 평문의 `kind`가 요청의 `kind`와 같다. 모르는 칸이 없다(`login`의 `otp_secret`과 `aside_vault`만 빠져도 된다).
   - `target_profile`은 여는 응답의 `profiles` 안에 있다. `profile_editable`이 거짓이거나 `secret`이면 요청한 프로필과 같다. 화면은 `secret`에서 프로필 고르기를 보여 주지 않고 요청한 프로필을 그대로 보낸다. `secret`의 `target_profile`은 로그를 남길 프로필이고, 플러그인 전용 항목이면 값이 저장될 키체인 파일(`hermes-<프로필>`)의 프로필이다. Slack 링크 메시지의 프로필 줄은 플러그인 전용 항목이면 "저장될 프로필: <프로필> (키체인 hermes-<프로필>)", 허용 목록 항목이면 "로그를 남길 프로필: <프로필> (허용 목록 항목은 Mac 기본 키체인에 있어 프로필과 무관합니다)"다(`notify._profile_line`).
   - `stores`는 필수이고, 1개 이상이고, 겹치지 않고, 여는 응답의 저장소 이름의 부분집합이고, `fixed`인 저장소를 모두 포함한다.
   - 1.3절의 한도와 한 줄 규칙. `api_key`의 `value`는 ASCII다. `secret`의 `value`는 키체인 값 규칙을 지킨다(두 번 입력의 비교는 화면이 한다).
@@ -381,6 +457,8 @@ POST는 `Content-Type: application/json`만 받는다(`; charset=utf-8` 같은 �
 
 서버는 시작할 때 Serve 경로를 더한 뒤, 저장 프로세스를 `phase: "preflight"`로 한 번 띄워 그 종류의 저장소를 모두 점검한다. 점검은 요청의 `target_profile`로 하고, 전체 시한은 `PREFLIGHT_AT_CREATE_TIMEOUT_S`(10초)다. 점검이 끝나면 서버는 `ready` 줄을 내고, 여는 시한(기본 60초)의 시계는 그때부터 센다. 시한 안에 점검 줄이 오지 않은 저장소는 `available: false`, `unavailable_reason: "store_timeout"`이다. 프로필 폴더를 찾지 못하면 모든 저장소가 `bad_home`이다. 사용자가 화면에서 프로필을 바꾸면 제출 뒤의 쓰기 전 점검이 새 프로필로 다시 본다. `login`이면 이 점검이 그 사이트 주소의 로그인 아이디 목록(`identifiers`)을 가져온다. 서버는 그 목록을 메모리(`ServerContext.existing_identifiers`)에만 두고 여는 응답의 `target.existing_identifiers`와 덮어쓰기 허용(6.5절)에 쓴다.
 
+점검하는 저장소는 요청 명세에 줄로 있는 저장소다(2.1절. 로그인의 `aside_vault`는 줄이 있을 때만). `aside_vault`의 점검은 금고 화면을 열지 않는다: `aside` 실행 파일, 연결된 금고 계정, Aside 앱이 떠 있는지(`aside host profiles`)만 본다(9.4절). 앱이 떠 있지 않으면 그 줄은 `available: false`, `aside_not_running`이다.
+
 이 점검은 서버를 띄우기 전에 플러그인도 한 번 돈다(11.1절의 `secure_input_check`와 같은 점검). 플러그인은 그 결과로 링크를 만들지 말지 정하고(11.2절), 서버는 시작한 뒤 자기 점검을 다시 한다.
 
 ### 6.2 들어가고 나가는 길
@@ -390,7 +468,7 @@ POST는 `Content-Type: application/json`만 받는다(`; charset=utf-8` 같은 �
 | `created` | 여는 요청 | `opened` |
 | `created` | 여는 시한이 지남 | `expired`, detail `open_window_passed` |
 | `opened` | 제출이 복호화, 형식 검사, 가려진 값 검사, 저장소 목록 검사를 모두 통과함 (`otp_code` 밖) | `saving` |
-| `opened` | `otp_code`의 제출이 검사를 통과함 | `delivered` (`saving`을 거치지 않는다) |
+| `opened` | `otp_code`, `bitwarden_unlock`, `aside_unlock`의 제출이 검사를 통과함 | `delivered` (`saving`을 거치지 않는다) |
 | `opened` | 제출이 검사에서 걸림 | `opened`, 그 오류 응답, 실패로 셈 (5번째이면 `failed`, detail `too_many_attempts`) |
 | `opened` | 제출 시한이 지남 | `expired`, detail `submit_window_passed`. 보낸 값을 저장하지 못한 적이 있으면 detail `window_passed_after_failed_save`(6.3절). "저장하지 못한 적"은 저장이 실패해 `saving`에서 `opened`로 돌아온 경우와, 서버가 저장 전에 제출을 `masked_value`나 `storage_failed`(프로필 오류)로 거절하고 요청이 `opened`로 남은 경우다 |
 | `opened` | 화면 취소 | `cancelled`, detail `user_cancelled` |
@@ -435,7 +513,7 @@ POST는 `Content-Type: application/json`만 받는다(`; charset=utf-8` 같은 �
 | `window_passed_while_saving` | 시한 안에 제출했고, 저장하는 동안 시한이 지났고, 하나도 저장하지 못했다 | 만료: 저장하는 동안 제출 시간이 지났고 저장하지 못했습니다 | 사용자는 시간 안에 제출했지만 저장하는 동안 제출 시간이 지났고 저장은 실패했습니다. |
 | `window_passed_after_failed_save` | 시한 안에 제출한 값을 저장하지 못했고(저장 실패로 `opened`로 돌아감, 또는 저장 전 `masked_value`나 프로필 오류 `storage_failed`), 다시 저장까지 간 제출 없이 시한이 지났다 | 만료: 보낸 값은 저장하지 못했고, 다시 보내지 않은 채 제출 시간이 지났습니다 | 사용자가 값을 보냈지만 저장하지 못했고, 다시 보내지 않은 채 제출 시간이 지났습니다. |
 
-`<여는 시한>`과 `<제출 시한>`은 그 요청의 시한을 1.4절의 표기로 쓴 것이다. 기본값이면 "60초", "5분"이다. 도구 결과 문장 뒤에는 " 다시 필요하면 사용자에게 알리고 새 요청을 만드세요."가 붙는다. Slack 문장 뒤에는 다른 만료 문장처럼 ` (<종류> '<이름표>')`가 붙고, 키체인 줄과 `keychain_left`에 따라 13절의 키체인 문장과 임시 항목 문장이 이어진다.
+`<여는 시한>`과 `<제출 시한>`은 그 요청의 시한을 1.4절의 표기로 쓴 것이다. 기본값이면 "60초", "5분"이다. 도구 결과 문장 뒤에는 " 다시 필요하면 사용자에게 알리고 새 요청을 만드세요."가 붙는다. Slack 문장 뒤에는 다른 만료 문장처럼 ` (<종류> '<이름표>')`가 붙고, 키체인 줄과 `keychain_left`에 따라 13절의 키체인 문장과 임시 항목 문장이 이어진다. 이어지는 문장이 있으면 그 앞에 마침표를 찍는다(13절 첫머리의 구분 규칙).
 
 | 저장 결과 (`storage.save_outcome`의 `category`) | 시한 안 | 시한 밖 |
 |---|---|---|
@@ -450,8 +528,9 @@ POST는 `Content-Type: application/json`만 받는다(`; charset=utf-8` 같은 �
 - 쓰기 단계에 들어간 뒤(점검 줄이 모두 `available: true`였던 뒤) `expired`나 `cancelled`로 끝나거나 `opened`로 돌아가면, 그 로그 줄의 `detail`과 부모에게 가는 결과에도 `stores`를 넣는다. 예전 값이 바뀌었을 수 있는 키체인 줄(`main_touched: true`)을 남기려는 것이다.
 - 끝 보고(부모에게 가는 결과, 그래서 Slack 결과 메시지와 도구 결과, 그리고 로그의 끝 줄)는 그 요청의 모든 시도가 키체인에 남긴 것을 말한다(2차 재확인 RC2-1). 서버는 저장이 끝날 때마다 그 저장의 키체인 줄로 세 사실을 고쳐 요청 동안 기억한다(`ServerContext.kc_left`, 서버 프로세스 메모리에만 있다). 저장됐다고 확인되지 않은 줄(저장하지 못한 줄과 저장 여부를 모르는 줄)의 `main_touched`나 `main_created`가 참이면 그 칸을 참으로 둔다. 임시 항목이 남았을 수 있는 줄(`tmp_left`가 참이거나 `error`가 `store_timeout`, `no_result`)이면 저장에 성공한 줄이어도 `tmp_left`를 참으로 둔다. 키체인에 저장된 줄(`saved: true`)이 오면 `main_touched`와 `main_created`를 거짓으로 되돌린다. 그 항목에는 이제 저장됐다고 보고되는 값이 들어 있기 때문이다. `tmp_left`는 되돌리지 않는다.
 - 셋 가운데 하나라도 참이면 끝 결과의 meta와 끝 줄의 `detail`에 `keychain_left`를 싣는다. 모양은 `{"service": <키체인 service>, "listed": <bool>, "main_touched": <bool>, "main_created": <bool>, "tmp_left": <bool>}`이다. 계정 이름(`account`)은 싣지 않는다. 허용 목록 항목의 계정 이름은 흔히 로그인 아이디라 Slack과 도구 결과로 보내지 않기 때문이다. 한 요청의 키체인 항목은 하나이므로 `keychain_left`도 하나다.
-- Slack 결과 메시지와 도구 결과는 `stores` 줄에서 나온 키체인 문장과 `keychain_left`에서 나온 문장을 합쳐 문장 끝에 붙인다. 같은 문장은 한 번만 붙인다. 일부만이 아닌 "저장 완료"에도 붙인다. 예를 들어 키체인에만 보낸 값이 새 항목을 만들고 실패한 뒤 키체인을 끄고 `.env`에만 저장하면, Slack 결과 메시지는 "저장 완료: <변수 이름>, 프로필 <프로필>" 뒤에 새 항목 문장을 붙인다.
+- Slack 결과 메시지와 도구 결과는 `stores` 줄에서 나온 키체인 문장과 `keychain_left`에서 나온 문장을 합쳐 문장 끝에 붙인다. 같은 문장은 한 번만 붙인다. 일부만이 아닌 "저장 완료"에도 붙인다. 예를 들어 키체인에만 보낸 값이 새 항목을 만들고 실패한 뒤 키체인을 끄고 `.env`에만 저장하면, Slack 결과 메시지는 "저장 완료: <변수 이름>, 프로필 <프로필>." 뒤에 새 항목 문장을 붙인다.
 - 결과를 모를 때 마지막 상태를 `expired`나 `cancelled`로 적지 않는다. 썼는지 모르는 채로 "만료"나 "취소"로 적으면 틀린 기록이 되기 때문이다.
+- **Aside 금고 줄의 사후 판정.** 저장 프로세스가 `aside_vault` 결과 줄 없이 끝나면(시한으로 끝냄, 죽음, 줄을 내기 전에 끝남) 서버가 위 표의 갈림을 정하기 전에 직접 판정한다(`ServerContext._recover_aside`, `stores.aside_vault.recover`). Aside는 `aside repl`이 끝난 뒤에도 문장을 끝까지 돌 수 있기 때문이다. 다만 저장 프로세스가 쓰기 전 점검에서 멈췄다고 스스로 알린 경우(`done`의 `ok`가 `false`이고 `error`가 `store_unavailable` 또는 `masked_value`)에는 아무것도 쓰지 않았고 Aside 문장도 돌지 않았으므로 사후 판정을 하지 않고, Aside 줄이 없을 때와 같이 위 표대로 갈린다. 서버는 저장을 시작한 시각 이후의 감사 로그를 9.4절 5번 규칙으로 읽고, 9.4절 6번의 캐시 정리를 돈다. 읽는 시간은 `aside_vault.recover_wait_s`가 정한다. 저장 시작 시각 + 문장 시한(45초) + `AUDIT_WAIT_S`(30초)까지 읽되, 최대 `AUDIT_WAIT_S`(30초), 최소 `aside_vault.RECOVER_WAIT_S`(3초)다. 결과 줄은 `saved: true`, 또는 `saved: null`과 `unknown`/`wrong_vault`다. 그 판정 자체가 예외로 끝나면 줄은 없는 채로 두고 `store_timeout` 또는 `no_result`가 된다. 저장 프로세스가 문장을 보낸 직후에 죽었으면 서버는 30초까지 기다린다. 실측에서 `aside repl`을 문장 전송 2초 뒤에 끊은 2회는 모두 실제로 저장됐고, 3초만 읽었을 때는 그 저장을 놓쳐 `unknown`이 됐다. 저장 프로세스가 자기 시한(120초)에 끝났으면 그 시점에는 문장 시한과 감사 로그 대기가 이미 지났으므로 3초만 읽는다. 그래서 사후 판정은 저장 시작 뒤 75초 또는 저장 프로세스 시한 + 3초 가운데 늦은 때까지 끝나고, 부모 대기 여유를 넘지 않는다.
 - `opened`로 돌아가도 제출 시한은 처음 연 시각 기준 그대로다.
 
 ### 6.4 정리
@@ -471,9 +550,14 @@ POST는 `Content-Type: application/json`만 받는다(`; charset=utf-8` 같은 �
 
 사용자가 화면에서 프로필을 바꿨거나, 링크를 만든 뒤에 값이 생긴 대상은 `overwrite`가 참이어도 덮어쓰지 않는다. 화면이 "덮어씁니다"를 보여 준 적이 없는 대상이기 때문이다.
 
+**Aside 금고.** Aside 금고는 프로필 단위가 아니고, 같은 아이디가 있는지는 요청을 만들 때 알 수 없다(항목 수만 안다). 그래서 다음처럼 한다.
+
+- `overwrite`가 거짓인 요청은 링크를 만들기 전에 Aside 때문에 거절하지 않는다(11.2절). 저장 단계에서 금고 목록의 같은 아이디로 가린다(9.4절 2번): 같은 아이디 항목이 있으면 아무것도 쓰지 않고 `saved: false`, `exists`다.
+- 고치기(같은 아이디 항목의 비밀번호를 바꾸기)를 허락하는 것은 요청의 `overwrite`가 참이고, 사람이 고른 금고 계정의 `count`(2절)가 1 이상일 때뿐이다. 이때 여는 응답의 `target.aside.overwrite`가 참이었다(3.1절). 프로필을 바꿨는지는 보지 않는다(Aside 금고는 프로필과 무관하다).
+
 **예외 하나.** 같은 요청의 앞선 저장이 실패하면서 새로 만든 키체인 항목(`main_created`가 참이었던 항목. 서버의 `_mark_made_items`가 기억한다)은 그 요청의 다음 제출이 다시 써도 된다. 그 항목에는 이 요청 전의 값이 없었기 때문이다.
 
-**저장 프로세스에 주는 허용.** 서버는 위 규칙과 예외로 `ServerContext.overwrite_permission(<제출의 프로필>)`을 셈해 저장 요청(8.2절)의 `overwrite` 칸에 싣는다: `{"env": <bool>, "keychain": <bool>, "login_identifiers": [<덮어써도 되는 아이디>]}`. 저장 프로세스는 이것을 저장소 모듈에 `overwrite`(`env`, `keychain`의 참/거짓)와 `overwrite_identifiers`(`hermes_vault`의 아이디 목록)로 넘긴다. `overwrite` 칸이 없는 저장 요청은 아무것도 허용하지 않은 것으로 본다.
+**저장 프로세스에 주는 허용.** 서버는 위 규칙과 예외로 `ServerContext.overwrite_permission(<제출의 프로필>, <제출의 aside_vault>)`을 셈해 저장 요청(8.2절)의 `overwrite` 칸에 싣는다: `{"env": <bool>, "keychain": <bool>, "login_identifiers": [<덮어써도 되는 아이디>]}`. Aside 금고 줄이 있는 로그인이면 `"aside_vault": <bool>`이 더 있다. 저장 프로세스는 이것을 저장소 모듈에 `overwrite`(`env`, `keychain`, `aside_vault`의 참/거짓)와 `overwrite_identifiers`(`hermes_vault`의 아이디 목록)로 넘긴다. `overwrite` 칸이 없는 저장 요청은 아무것도 허용하지 않은 것으로 본다.
 
 **저장 직전 재확인.** 두 곳에서 본다.
 
@@ -518,7 +602,10 @@ POST는 `Content-Type: application/json`만 받는다(`; charset=utf-8` 같은 �
 | `stores` | 항상 | `preflight`이면 `KIND_STORES[kind]` 전체, `save`이면 사용자가 켠 저장소 |
 | `request_id` | 항상 | 요청 번호. 키체인 임시 항목 이름에 쓴다. |
 | `env_var` | `env`가 있을 때 | 변수 이름 |
-| `label`, `origin` | `hermes_vault`가 있을 때 | 항목 이름과 사이트 주소 |
+| `label`, `origin` | `hermes_vault`나 `aside_vault`가 있을 때 | 항목 이름과 사이트 주소 |
+| `aside_vault` | `aside_vault`가 있을 때 | 금고 식별자(8자). 요청을 만들 때의 점검이면 명세의 `aside.selected`(없으면 `null`. 그때 점검은 첫 금고 계정으로 본다), 저장이면 제출의 `aside_vault` |
+| `aside_lock` | `aside_vault`가 있을 때 | Aside 금고 작업의 파일 잠금 경로 `<hermes_root>/secure-input/aside.lock`. 금고 열기 도구(11.6절)와 같은 파일이다 |
+| `aside_keychain` | `save`이고 `aside_vault`가 있을 때 | `{"service", "account"}`. 고른 금고 계정의 허용 목록 키체인 항목 이름(2절 `aside_keychain`). 값이 아니다. 없으면 `null`(잠긴 금고는 열지 않고 `vault_locked`) |
 | `keychain` | `keychain`이 있을 때 | `{"service", "account", "listed"}`. 이름이 없는 키체인이면 `null`. |
 | `profile` | 항상 | 저장할 프로필 이름. 전용 키체인 항목은 이 프로필의 키체인 파일에 쓴다(8.4절). 요청을 만들 때의 점검이면 요청한 프로필, 저장이면 제출된 프로필이다. |
 | `keychain_lock_after_seconds` | 항상 | 설정 `keychain_lock_after_seconds`(1.4절)의 값. 서버가 받은 값을 한 번 더 검사한 정수다. |
@@ -526,7 +613,7 @@ POST는 `Content-Type: application/json`만 받는다(`; charset=utf-8` 같은 �
 | `value` | `save`이고 `api_key`나 `secret` | 값 |
 | `masked_check` | `save`이고 `api_key` | 서버가 가려진 값 검사를 이미 했으면 참, Hermes 함수를 불러오지 못해 하지 못했으면 거짓 |
 | `identifier_type`, `identifier`, `password`, `otp_secret` | `save`이고 `login` | 로그인 내용 |
-| `overwrite` | `save` | 덮어쓰기 허용 `{"env": <bool>, "keychain": <bool>, "login_identifiers": [<아이디>]}`(6.5절). 없으면 아무것도 허용하지 않는다. |
+| `overwrite` | `save` | 덮어쓰기 허용 `{"env": <bool>, "keychain": <bool>, "login_identifiers": [<아이디>]}`, Aside 금고가 있으면 `"aside_vault": <bool>`이 더 있다(6.5절). 없으면 아무것도 허용하지 않는다. |
 
 ### 8.3 출력 (표준 출력. 한 줄에 JSON 한 개. 값, 값의 길이, 아이디는 넣지 않는다)
 
@@ -663,11 +750,11 @@ POST는 `Content-Type: application/json`만 받는다(`; charset=utf-8` 같은 �
 
 ## 9. 저장소 모듈 (`secure_input/stores/`)
 
-`env.py`, `hermes_vault.py`, `keychain.py`는 같은 두 함수를 낸다.
+`env.py`, `hermes_vault.py`, `aside_vault.py`, `keychain.py`는 같은 두 함수를 낸다. `aside_vault.py`는 서버의 사후 판정(6.3절)에 쓰는 `recover(request, since)`를 더 낸다.
 
 - `preflight(request) -> {"available", "reason", "exists"}`. 값을 쓰지 않는다. `request`에 값이 있으면(`phase: "save"`) 값 규칙 검사도 한다.
 - `save(request) -> <저장소 결과 줄에서 store를 뺀 칸>`. 예외를 밖으로 내지 않는다. 실패는 `error` 칸의 낱말로 돌려준다.
-- 저장 프로세스는 표준 입력 JSON을 그대로 넘기지 않고 저장소마다 필요한 칸만 넘긴다. `env`는 `{"env_var", "value"?, "overwrite"?}`, `hermes_vault`는 `{"label", "origin", 로그인 칸?, "overwrite_identifiers"?}`, `keychain`은 `{"service", "account", "listed", "request_id", "profile", "home", "lock_after_seconds", "exists_only", "value"?, "overwrite"?}`다(저장 단계에서 10칸). `profile`과 `lock_after_seconds`는 8.2절의 `profile`, `keychain_lock_after_seconds`이고, `exists_only`는 8.2절의 `keychain_exists_only`가 `true`일 때만 참이고 그 밖에는 거짓이다(8.5절). 또 `home`은 저장 프로세스 자신의 `HERMES_HOME`(상태 파일이 있는 프로필 폴더)이다. 요청에 같은 이름의 칸이 있어도 `home`은 바뀌지 않는다. `value`, 로그인 칸, 덮어쓰기 허용(6.5절)은 `phase: "save"`일 때만 넣는다. `keychain` 칸이 `null`이면 `service`와 `account`를 `None`으로 넘긴다.
+- 저장 프로세스는 표준 입력 JSON을 그대로 넘기지 않고 저장소마다 필요한 칸만 넘긴다. `env`는 `{"env_var", "value"?, "overwrite"?}`, `hermes_vault`는 `{"label", "origin", 로그인 칸?, "overwrite_identifiers"?}`, `aside_vault`는 `{"label", "origin", "aside_vault", "lock_path", "aside_keychain", 로그인 칸?, "overwrite"?}`(`lock_path`는 8.2절의 `aside_lock`), `keychain`은 `{"service", "account", "listed", "request_id", "profile", "home", "lock_after_seconds", "exists_only", "value"?, "overwrite"?}`다(저장 단계에서 10칸). `profile`과 `lock_after_seconds`는 8.2절의 `profile`, `keychain_lock_after_seconds`이고, `exists_only`는 8.2절의 `keychain_exists_only`가 `true`일 때만 참이고 그 밖에는 거짓이다(8.5절). 또 `home`은 저장 프로세스 자신의 `HERMES_HOME`(상태 파일이 있는 프로필 폴더)이다. 요청에 같은 이름의 칸이 있어도 `home`은 바뀌지 않는다. `value`, 로그인 칸, 덮어쓰기 허용(6.5절)은 `phase: "save"`일 때만 넣는다. `keychain` 칸이 `null`이면 `service`와 `account`를 `None`으로 넘긴다.
 - 저장소 모듈은 저장소 전체 시한을 세지 않는다. 키체인 모듈이 지키는 시한은 `security` 호출 하나의 `CALL_TIMEOUT_S`(5초)뿐이다.
 
 ### 9.1 `env` (`.env`)
@@ -735,6 +822,29 @@ POST는 `Content-Type: application/json`만 받는다(`; charset=utf-8` 같은 �
 
 `save()` 한 번의 `security` 호출 수는 새 항목이면 3번(있는지 확인, 쓰기, 되읽기)이고, 이미 있는 항목이면 7번(있는지 확인, 접근 목록, 임시 쓰기, 임시 되읽기, 본 쓰기, 본 되읽기, 임시 지우기)이다. 중간에 끝나면 이보다 적다. 결과 줄의 `new_item`은 `listed`가 거짓이고 (가)에서 항목이 없었을 때만 참이다. `replaced`는 `saved`가 참이고 (가)에서 항목이 있었을 때 참이다.
 
+### 9.4 `aside_vault` (Aside 금고)
+
+로그인을 사람이 고른 Aside 금고 계정 하나에 넣거나, 같은 아이디 항목의 비밀번호를 고친다. 일은 Aside의 금고 화면(Vault 확장 popup)에서 `aside repl` 문장으로 한다(`secure_input/aside.py`). 금고는 브라우저 프로필이 아니라 프로필에 연결된 금고 계정 단위다(2절 `aside`).
+
+**점검 (`preflight`).** 금고 화면을 열지 않는다. `aside` 실행 파일(`aside_not_found`), 연결된 금고 계정(`no_vault_account`), 고른 식별자가 그 가운데 있는지(`unknown_vault`), Aside 앱이 떠 있는지(`aside_not_running`)만 본다. `exists`는 늘 `null`이다.
+
+**저장 (`save`).** 차례는 다음과 같다. 모든 금고 화면 작업은 Aside 금고 작업의 파일 잠금(`lock_path`, 최대 `aside.LOCK_WAIT_S` 30초 기다림, 넘으면 `busy`) 아래에서 한다.
+
+1. 잠김 확인과 자동 열기: 금고 화면의 잠김 상태를 읽는다(`state` 문장). 잠겨 있고 `aside_keychain`이 있으면 그 허용 목록 키체인 항목의 값으로 한 번 연다(`unlock` 문장. 값은 `aside repl`의 표준 입력으로만 간다). 그래도 잠겨 있으면 아무것도 쓰지 않고 `vault_locked`, 상태를 읽지 못하면 `vault_state_unknown`이다. 저장 프로세스 안에서는 새 링크를 내지 않는다.
+2. 같은 아이디 확인: `vault.encrypted.db`의 `url_index`에서 이 사이트 호스트(`url_index.domain`)의 항목 id를 읽는다(`aside.host_item_ids`, `mode=ro`). 0개이면 목록을 보지 않고 넣는다. 1개 이상이거나 읽지 못하면, 저장 문장이 목록 화면의 검색창(`Search items`)에 **호스트 이름만** 넣고 목록 줄(`link`)을 읽는다. Aside의 목록 필터는 검색어가 제목, 아이디(`subtitle`), 주소 가운데 어디에든 소문자 부분 일치로 들어 있으면 줄을 내므로, 목록에는 다른 사이트의 항목도 나온다. 그래서 "같은 줄"은 다음 둘을 모두 채운 줄뿐이다. (1) 줄의 접근성 글이 `' ' + <아이디>`로 끝난다(후보 줄). 부분 일치로 세지 않는다(`a@example.invalid`와 `aa@example.invalid`는 다르다). (2) 문장이 그 줄을 누르고 `Edit`으로 연 편집 폼의 `Website N` 칸에 저장된 주소 가운데 하나의 호스트가 요청한 호스트와 소문자로 글자 그대로 같다(`sub.example.invalid`는 `example.invalid`와 다르다). 주소는 편집 폼에서 읽는다. 실측에서 항목 보기 화면은 주소마다 표시용 글(호스트)만 단추 이름으로 보였고, 편집 폼의 스냅샷 줄 `textbox "Website 1" [...]: "<주소>"`은 저장된 주소 그대로였다. 편집 폼을 열면 곧바로 모든 칸에 `autocomplete=off`를 단다. 고치지 않을 후보의 편집 폼은 `Save` 없이 떠난다(실측: 감사 로그에 줄이 생기지 않았다). 첫 후보는 검색한 목록에서 바로 누르고, 그다음 후보부터는 목록으로 돌아와(금고 화면을 다시 열고 같은 호스트를 검색) 그 줄을 누른다. 후보 줄이 `aside.MAX_SAME_ID_CANDIDATES`(3개)를 넘거나, 후보 줄에 `ref`가 없거나, 어느 후보의 편집 폼에서 주소를 읽지 못했거나(`Website` 칸이 없음, 주소가 해석되지 않음, `Username` 칸이 요청한 아이디와 다름), 목록으로 돌아왔을 때 후보 줄의 수가 처음과 다르면 아무것도 쓰지 않고 멈춘다(`M_STOP:unverified`, 결과 사유 `internal_error`). 표시는 `M_CAND`(후보 줄 수)와 `M_SAME`(확인된 줄 수)이다.
+   - 같은 줄 0개: 넣기(`Add item > Login`, 칸 `Name`=이름표, `Username`, `Password`, `Website 1`=사이트 주소).
+   - 같은 줄 1개이고 덮어쓰기 허용(6.5절)이 있음: 고치기(그 항목 > `Edit` > `Password` > `Save`). 비밀번호는 호스트를 확인한 바로 그 편집 폼에 넣는다. 확인된 줄이 마지막으로 확인한 후보가 아니면 목록으로 돌아와 그 줄의 편집 폼을 다시 열고 호스트를 다시 확인한 뒤 곧바로 넣는다(다시 확인한 호스트가 다르면 `unverified`로 멈춘다). 그래서 고칠 항목은 늘 마지막에 확인한다. 줄은 그때 찍은 스냅샷 줄의 `ref`로 누른다. 이름 정규식으로는 누르지 않는다. 실측에서 줄 전체 글(머리글자, 제목, 아이디)로 만든 이름 정규식은 `^`와 `$`를 붙이면 줄을 찾지 못했고(`Role selector not found`), 떼어도 정확히 1개를 찾지 못해 고치기 3회가 모두 멈췄다. 스냅샷 줄의 글과 역할 선택자가 비교하는 이름이 다른 것으로 보이며, 정확한 차이는 확인하지 못했다.
+   - 같은 줄 1개이고 허용이 없음: 아무것도 쓰지 않고 `exists`.
+   - 같은 줄 2개 이상: 아무것도 쓰지 않고 `ambiguous`.
+3. 2차 인증 키(`otp_secret`)는 넣기에서만 넣는다(`Add new section > Add custom field > One-Time Password`로 생긴 칸). 칸을 찾지 못하면 키 없이 저장하고 `otp_saved: false`다. 고치기에서는 키를 바꾸지 않는다(`otp_saved: false`, 키를 보내지 않았으면 `null`).
+4. 문장은 `Save`를 누르기 바로 전에 자기 시한(`aside.STATEMENT_TIMEOUT_S - DEADLINE_MARGIN_S` = 40초)을 넘겼는지 보고, 넘겼으면 누르지 않는다(`deadline`). 폼의 모든 칸에는 `autocomplete=off`를 단다(프로필 `Sessions` 파일에 값이 남지 않게). 주소를 읽으려고 연 다른 후보의 편집 폼도 같다. 폼을 연 뒤에 `Save` 없이 멈추면(`exists`, `ambiguous`, `unverified`, `deadline`) 탭을 닫기 전에 금고 화면을 다시 연다. 실측에서 편집 폼을 연 채로 탭을 닫으면, `autocomplete=off`를 달았고 `Cancel`을 누른 뒤였어도, 그 폼의 아이디가 프로필 `Sessions` 폴더의 파일 2개에 UTF-16으로 남았다. 금고 화면을 다시 연 뒤 닫은 경우에는 남지 않았다.
+5. 저장 판정은 화면이 아니라 고른 금고 계정의 감사 로그(`audit-logs/<로컬 날짜>.log`, 요청 시작 시각 이후 줄, 시작 날짜와 다음 날짜 파일)로만 한다. 넣기는 `item_created`이고 `itemTitle`이 이름표와 같은 줄이 있으면 저장됨이다. 고치기는 `item_updated` 가운데 `itemId`가 2번의 호스트 항목 id 집합에 드는 것이 정확히 하나면 저장됨이다(기존 항목 이름을 꺼내 오지 않으려는 것이다). 문장이 끝난 뒤 `AUDIT_WAIT_S`(30초)까지 다시 읽는다. 문장이 `Save` 앞에서 멈췄으면(`M_STOP`) 다시 읽지 않는다. 찾지 못하면 `saved: null`, `unknown`이다. 고른 계정이 아니라 다른 금고 계정의 로그에서 찾으면 `saved: null`, `wrong_vault`다.
+6. 캐시 정리: 금고 화면을 연 모든 단계 뒤에(실패해도) 한다. `save` 문장은 두 번 정리한다. 문장(`aside.run_statement`)이 끝난 직후에 한 번(예외로 끝나도) 하고, 5번의 감사 로그 대기 뒤에 한 번 더 한다. 그래서 새 값과, 고칠 때 그 항목의 옛 비밀번호는 감사 로그를 기다리는 동안 캐시에 남지 않는다. 옛 비밀번호는 문장이 금고 목록을 여는 때 캐시에 쓰이므로 문장이 도는 동안에는 남는다. 정리는 그 금고 계정의 프로필들의 `~/Library/Caches/Aside/<profilePath>/Cache/Cache_Data/`에서, 저장을 시작한 뒤 생겼거나 바뀐 파일 가운데 키 주소가 `127.0.0.1` `/trpc/passwordManager.*`이거나 이번 비밀번호, 2차 인증 키를 담은 파일을 지운다. 1초 뒤 한 번 더 훑는다. 남은 파일이 0개면 `cache_cleaned: true`다. 프로필의 `Sessions` 폴더에서 새 값을 찾으면 `residue: true`이고 그 파일은 지우지 않는다(브라우저가 쓰고 있는 파일이다).
+
+**결과 줄.** `vault`, `profiles`, `origin`, `saved`, `replaced`(고쳤으면 참), `otp_saved`, `cache_cleaned`, `residue`, `unlocked_via`, `error`. 아이디, 이메일, 금고 계정의 실제 id, 값은 넣지 않는다. `unlocked_via`는 1번에서 잠긴 금고를 키체인 값으로 열었으면 `"keychain"`, 아니면 `null`이다. 이 칸은 저장 감사 줄(12절 `saved`의 `detail.stores`)에만 쓴다. 부모만 받는 칸이라(`stores.base.PARENT_ONLY_FIELDS`) 입력 페이지의 제출 응답에는 없다. 도구 결과(`plugin.TOOL_ROW_KEYS`에 없음)와 Slack 결과 글도 이 칸으로 문장을 만들지 않는다.
+
+**시한.** `STORE_TIMEOUT_S["aside_vault"]`는 120초다. 문장 하나 45초, 감사 로그 다시 읽기 30초, 상태 확인과 열기, 캐시 정리를 합친 예산이다. 서버는 이 줄이 오지 않으면 6.3절의 사후 판정을 한다.
+
 ## 10. 저장소 실패 사유 낱말 전체 목록
 
 이 표에 없는 사유 낱말은 쓰지 않는다. "단계"의 점검은 쓰기 전 점검이고 쓰기는 값을 쓰는 단계다. 점검 낱말이 `save()` 안의 재확인(키체인 쓰기 순서 (가)와 (나))에서 나오면 그 저장소 줄은 `saved: false`와 그 낱말이고, 요청은 6.3절의 갈림을 따른다(`store_unavailable`이 아니다). 그때는 앞 순서의 저장소(`env`)가 이미 쓰였을 수 있기 때문이다.
@@ -769,6 +879,18 @@ POST는 `Content-Type: application/json`만 받는다(`; charset=utf-8` 같은 �
 | `wrong_password` | `keychain` (함수 모듈) | `unlock`이나 `set_password`에 준 비밀번호가 틀렸다(`security`의 종료 코드 51). 8.6절의 `keychain_file` 줄에 나오고, 제출 답은 422 `wrong_password`(실패로 셈)다. 저장소 결과 줄에는 나오지 않는다. | 함수 모듈, 8.6절 | 쓰지 않음 |
 | `keychain_missing` | `keychain` (함수 모듈) | `unlock`, `set_password`, `lock`의 대상 프로필 키체인 파일이 없다. `keychain_unlock`의 제출 때 파일이 사라졌으면 8.6절의 줄에 나오고, 제출 답은 422 `store_unavailable`(`reason`)이다. 저장소 결과 줄에는 나오지 않는다(저장은 없는 파일을 만든다). | 함수 모듈, 8.6절 | 쓰지 않음 |
 | `keychain_state_changed` | `keychain_password` (8.6절) | 여는 응답 뒤에 키체인 파일의 상태가 바뀌었다(예: `initial`이었는데 `changed`가 됨, 없던 파일이 생김). 아무것도 바꾸지 않았다. 제출 답은 422 `store_unavailable`(`reason`)이고 실패로 세지 않는다. 풀이: 링크를 연 뒤 키체인 상태가 바뀜. | 8.6절의 저장 | 쓰지 않음 |
+| `aside_not_found` | `aside_vault` | `aside` 실행 파일이 없다. 풀이: 이 장비에서 Aside CLI를 찾지 못함. | 점검 또는 `save()`의 첫 단계 | 점검이면 쓰지 않음, `save()`이면 `false` |
+| `no_vault_account` | `aside_vault` | Aside에 금고가 연결된 프로필이 없다. 풀이: Aside에 연결된 금고 계정이 없음. | 점검 또는 `save()`의 첫 단계 | 점검이면 쓰지 않음, `save()`이면 `false` |
+| `unknown_vault` | `aside_vault` | 고른 금고 식별자가 연결된 금고 계정 가운데 없다(링크를 연 뒤 계정 연결이 바뀜). 풀이: 고른 Aside 금고를 찾지 못함. | 점검 또는 `save()`의 첫 단계 | 점검이면 쓰지 않음, `save()`이면 `false` |
+| `aside_not_running` | `aside_vault` | Aside 앱이 떠 있지 않다(`aside host profiles`에 연결된 프로필이 없음). 풀이: Aside 앱이 떠 있지 않음. | 점검 | 쓰지 않음 |
+| `busy` | `aside_vault` | 다른 Aside 금고 작업(금고 열기 또는 다른 저장)이 파일 잠금을 잡고 있어 기다리다 포기했다(9.4절 1번). 아무것도 쓰지 않았다. 풀이: 다른 Aside 금고 작업이 진행 중임. | 쓰기 | `false` |
+| `vault_locked` | `aside_vault` | 금고가 잠겨 있고, 허용 목록 키체인 값으로도 열리지 않았다(또는 그 항목이 없다). 문장이 Save 앞에서 잠김을 본 경우(`M_STOP:not_unlocked`)도 이 낱말이다. 아무것도 쓰지 않았다. 풀이: Aside 금고가 잠겨 있음. | 쓰기 | `false` |
+| `vault_state_unknown` | `aside_vault` | 금고 화면에서 잠김 상태를 읽지 못했다. 아무것도 쓰지 않았다. 풀이: Aside 금고 상태를 알 수 없음. | 쓰기 | `false` |
+| `exists` | `aside_vault` | 고른 금고 계정에 같은 사이트, 같은 아이디(글자 그대로)의 항목이 1개 있는데 덮어쓰기 허용이 없다(6.5절). 아무것도 쓰지 않았다. 풀이: Aside 금고에 같은 아이디 항목이 있어 쓰지 않음. | 쓰기 | `false` |
+| `ambiguous` | `aside_vault` | 같은 사이트, 같은 아이디의 항목이 2개 이상이다. 어느 것을 고칠지 정할 수 없어 아무것도 쓰지 않았다. 풀이: 같은 아이디 항목이 둘 이상이라 쓰지 않음. | 쓰기 | `false` |
+| `deadline` | `aside_vault` | 문장이 Save를 누르기 전에 스스로 시한(`STATEMENT_TIMEOUT_S - DEADLINE_MARGIN_S`)을 넘긴 것을 보고 멈췄고, 감사 로그에도 저장이 없다. 풀이: 시간이 모자라 Save를 누르지 않음. | 쓰기 | `false` |
+| `unknown` | `aside_vault` | 문장이 끝난 뒤 정한 시간(`AUDIT_WAIT_S`, 서버의 사후 판정이면 `recover_wait_s`가 정한 3~30초) 안에 감사 로그에서 이번 저장을 찾지 못했다. 저장됐는지 모른다. 풀이: 저장됐는지 알 수 없음. Aside 금고에서 직접 확인. | 쓰기 | `null` |
+| `wrong_vault` | `aside_vault` | 이번 저장의 감사 로그 줄이 고른 금고 계정이 아니라 다른 금고 계정의 폴더에서 나왔다(한 화면이 여러 금고 계정을 다룰 수 있다). 풀이: 다른 Aside 금고에 저장됐을 수 있음. | 쓰기 | `null` |
 | `keychain_verify_failed` | `keychain` | 되읽은 값이 넣은 값과 다르다. (다)이면 본 항목은 그대로다. (마)이면 본 항목에 이미 새 값을 썼다. 쓰기 전에 있던 항목이면 예전 값이 바뀌었고 `main_touched`가 참이다. 없던 항목이면 `main_touched`는 거짓이다. | 쓰기 | `false` |
 
 "다시 보낼 수 있나"는 6.3절의 갈림을 따른다. 점검 단계의 낱말은 모두 `store_unavailable`로 답하고 요청은 `opened`로 돌아가므로 같은 페이지에서 다시 보낼 수 있다(그 저장소를 끄거나 값을 고쳐서). `store_timeout`과 `no_result`로 결과를 모르게 된 요청은 `failed`로 끝나 다시 보낼 수 없다.
@@ -790,11 +912,11 @@ handle.funnel       # Funnel로 연 요청이면 참
 handle.wait(timeout: float | None = None, heartbeat: Callable[[], None] | None = None) -> Outcome
 handle.cancel(grace: float | None = None)   # None: 종류의 취소 뒤 기다리는 시간(1.1절)
 # Outcome: status ("saved"|"delivered"|"expired"|"cancelled"|"failed"), meta (dict, 값 없음),
-#          code (str | None, otp_code만)
+#          code (str | None, otp_code의 코드, bitwarden_unlock과 aside_unlock의 비밀번호만. repr에는 나오지 않는다)
 sweep_stale(hermes_root) -> int
 ```
 
-- 서버의 표준 출력은 줄마다 JSON이다. `{"event": "ready", "url", "request_id", "port"}` 한 줄과, 끝에 `{"event": "done", "status", "meta"}` 한 줄(전달된 `otp_code`이면 `"code"`도)이다. 요청 명세는 서버의 표준 입력으로 간다. uvicorn 접근 로그는 끈다(경로 토큰이 들어가기 때문이다). 서버의 표준 오류에는 값, 토큰, sid, 키가 없다.
+- 서버의 표준 출력은 줄마다 JSON이다. `{"event": "ready", "url", "request_id", "port"}` 한 줄과, 끝에 `{"event": "done", "status", "meta"}` 한 줄(전달된 `otp_code`이면 코드가, 전달된 `bitwarden_unlock`, `aside_unlock`이면 비밀번호가 `"code"` 칸에. `aside_unlock`의 고른 금고 식별자는 `meta.aside_vault`)이다. 부모는 그 값을 쓴 뒤 `Outcome.code`를 `None`으로 지운다. 요청 명세는 서버의 표준 입력으로 간다. uvicorn 접근 로그는 끈다(경로 토큰이 들어가기 때문이다). 서버의 표준 오류에는 값, 토큰, sid, 키가 없다.
 - `Outcome.meta`: `request_id`, `kind`, `label`, `target_profile`(실제로 쓴 프로필), `storage`(3.2절의 모양. `keychain_password`, `keychain_unlock`이면 `{"type": "keychain_file", ...}`이고, 저장됐으면 `keychain_file: {"name", "password_state"}`가 더 있다. vault이면 `has_otp`, `replaced`, `replace_error`가 더 있다), 저장이면 `partial`과 `stores`(저장소 결과 줄), 성공이 아니면 `reason`(`open_window_passed`, `submit_window_passed`, `window_passed_while_saving`, `window_passed_after_failed_save`, `too_many_attempts`, `user_cancelled`, `parent_gone`, `terminated`, `serve_add_failed`, `funnel_not_allowed`, `child_exited`, `store_timeout`, `no_result`). 쓰기 단계에 들어간 뒤 `expired`나 `cancelled`로 끝나도 `stores`가 있다. 그 요청의 저장이 키체인에 무언가 남겼을 수 있으면 `keychain_left`(6.3절)가 있다. `saving`은 부모에게 가지 않는다.
 - `wait(timeout)`은 시간이 지나도 요청이 열려 있으면 `TimeoutError`를 낸다(요청은 계속 돈다). `heartbeat`는 기다리는 동안 5초쯤마다 불린다.
 - `cancel()`은 서버의 표준 입력을 닫고(서버는 `parent_gone`을 기록하거나, 저장 중이면 보류한다), `grace`가 지나도 살아 있으면 SIGTERM, 그다음 SIGKILL을 보낸다. `Outcome`을 돌려준다.
@@ -847,6 +969,7 @@ sweep_stale(hermes_root) -> int
   - 인자가 틀리면 `success: false`, `stores: []`, `would_overwrite: []`이고, `note`는 `secure_input_request`가 같은 잘못에 쓰는 문장이다.
   - `keychain_file`(종류가 `api_key`, `secret`일 때만): 대상 프로필의 키체인 파일 상태다. 대상 프로필이 세션 프로필과 같으면 `{"name": "hermes-<프로필>", "exists": <bool>, "password_state": "initial" | "changed" | null, "locked": <bool> | null}`이다(`keychain_file.status`. 상태를 모르면 처음 비밀번호로 한 번 열어 본다). 다른 프로필이면 `{"name": "hermes-<프로필>", "exists": <bool>}`만 싣고(`exists`는 파일이 있는지), 그 파일을 열거나 잠김을 묻지 않는다(8.5절). 비밀번호는 어떤 형태로도 넣지 않는다.
   - 전용 키체인 항목의 `exists`는 대상 프로필의 키체인 파일에서 본다. 허용 목록 항목은 그 Mac의 기본 키체인에서 본다(8.4절).
+  - `aside_vault`(종류가 `login`일 때만): `{"available": <bool>, "reason": <낱말> | null, "vaults": [{"id", "profiles", "sync", "count"}]}`(`plugin.SecureInput.aside_check`). 이 장비가 Aside 금고를 쓸 수 없으면(2.1절) `available` 거짓, `reason`은 `aside_vault_disabled`, `aside_not_found`, `no_vault_account` 가운데 하나, `vaults`는 빈 목록이다. 쓸 수 있으면 `vaults`는 연결된 금고 계정마다 한 항목이고(같은 금고 계정을 쓰는 프로필은 한 항목의 `profiles`), `count`는 그 금고 계정에서 이 사이트의 항목 수(읽지 못하면 `null`)다. `available`과 `reason`은 그 줄의 점검(6.1절, 9.4절)이다(예: Aside 앱이 떠 있지 않으면 거짓과 `aside_not_running`). 금고 계정의 이메일과 실제 id, 아이디는 넣지 않는다. 이 장비가 Aside 금고를 쓸 수 있을 때 `stores`에도 `aside_vault` 줄(`ident`는 사이트 주소, `exists`는 `null`)이 있다.
   - 대상 프로필이 세션 프로필과 다르면 도구는 저장 프로세스에 `keychain_exists_only: true`를 넣는다(8.2절). 그 프로필의 `keychain` 줄은 속성 읽기 한 번으로 `exists`만 정하고, 파일이 잠겨 있고 비밀번호가 바뀌었어도 `available: true`, `unavailable_reason: null`이다. 그 프로필의 상태 파일은 생기거나 바뀌지 않는다. 대상 프로필이 세션 프로필이면 이 칸은 거짓이고, 점검은 8.4절대로 잠긴 `initial` 파일을 스스로 연다.
 - `note`(고정 문장, 13절): `would_overwrite`가 비지 않으면 `plugin.CHECK_OVERWRITE_NOTE`, 그렇지 않고 그 사이트에 로그인이 있으면 `plugin.CHECK_LOGIN_NOTE`(`{n}`은 그 사이트의 서로 다른 아이디 수), 둘 다 아니면 `plugin.CHECK_NONE_NOTE`다. 대상 프로필이 세션 프로필이고 `keychain_file`의 `password_state`가 `changed`, `locked`가 참이면 그 뒤에 " " + `plugin.CHECK_LOCKED_NOTE`("키체인이 잠겨 있습니다. 키체인에 저장하려면 secure_input_keychain_unlock을 먼저 부르세요.")를 붙인다.
 - `kind`는 `api_key`, `login`, `secret`만 받는다. `keychain_password`는 확인할 겹침이 없으므로 이 도구의 `kind`가 아니다.
@@ -858,7 +981,13 @@ sweep_stale(hermes_root) -> int
 - `tool_request`와 `/secure-input` 명령은 명세를 만든 뒤, 서버를 띄우기 전에 11.1절과 같은 점검을 돌린다(`plugin.SecureInput.check_rows`). 미리 켜진(`selected: true`) `env`나 `keychain` 저장소 가운데 `exists`가 참인 것이 있고 `overwrite`가 거짓이면 요청을 만들지 않는다. 서버를 띄우지 않고, Serve 경로를 더하지 않고, Slack 메시지를 올리지 않는다.
   - 도구 결과: `success: false`, `status: "failed"`, `error_code: "would_overwrite"`, `would_overwrite: [{"store": "env", "ident": "EXA_API_KEY"}]`, `note`는 `plugin.WOULD_OVERWRITE_NOTE`(13절)다. `{targets}`는 "<저장소 한국어 이름> <대상 이름>"을 ", "로 이은 것이다(예: `.env EXA_API_KEY`).
   - 미리 켜지지 않은 저장소에만 값이 있으면 요청을 만든다. 점검이 `exists`를 알아내지 못한 저장소(`null`)는 거절 사유가 아니다. 저장 직전 재확인(6.5절)이 막는다.
-  - 로그인은 이 거절의 대상이 아니다. 같은 아이디의 덮어쓰기는 화면(`target.existing_identifiers`)과 저장 직전 재확인이 막는다.
+  - 로그인은 이 거절의 대상이 아니다. 같은 아이디의 덮어쓰기는 화면(`target.existing_identifiers`)과 저장 직전 재확인이 막는다. Aside 금고도 이 거절의 대상이 아니다(6.5절. 같은 아이디는 저장 단계에서 금고 목록으로 가린다).
+- Aside 금고(`login`만). `secure_input_request`의 스키마에 `aside_vault`(string, 금고 식별자 8자)가 있다. 에이전트는 `stores`에 `{"store": "aside_vault", "reason": ...}`를 넣어 Aside 줄을 미리 켜고, `aside_vault`로 금고 계정을 미리 고를 수 있다(명세 `aside.selected`). 사람은 화면에서 둘 다 바꿀 수 있다.
+  - 이 장비가 Aside 금고를 쓸 수 없는데(2.1절) `stores`에 `aside_vault`가 있거나 `aside_vault` 인자가 있으면 요청을 만들지 않는다. 도구 결과는 `success: false`이고 `note`는 `plugin.ASIDE_VAULT_UNAVAILABLE_NOTE`(13절, `{why}`는 사유 낱말)다.
+  - `aside_vault`가 연결된 금고 계정의 식별자가 아니면 요청을 만들지 않는다. `note`는 `plugin.ASIDE_VAULT_UNKNOWN_NOTE`(13절)다.
+  - 쓸 수 없는 장비에서 Aside를 부르지 않은 로그인 요청은 그대로 만든다(Aside 줄과 칸 `aside`가 없다).
+  - 명령 `/secure-input login`에는 Aside 옵션이 없다. 저장 위치는 페이지에서 고른다.
+- 부모의 대기 시간과 취소 뒤 기다리는 시간(1.1절)은 명세에 Aside 금고 줄이 있으면 120초씩 늘어난다. 사람이 페이지에서 그 줄을 켤 수 있기 때문이다. 저장 프로세스의 시한은 사람이 켠 저장소의 합이라, Aside를 끈 제출은 늘지 않는다.
 - `overwrite`가 참이고 미리 켜진 저장소 가운데 `exists`가 참인 것이 있으면 Slack 링크 메시지에 한 줄을 더한다: "이미 있는 값을 덮어쓰는 요청입니다: <저장소 한국어 이름 목록>."(`notify.OVERWRITE_LINK_TEXT`).
 - `/secure-input key|login|secret`은 `--overwrite`를 받는다(`command.ParsedCommand.overwrite`, `USAGE`에 적혀 있다). 없으면 `overwrite`는 거짓이고 위와 같이 거절한다. 거절 글은 `plugin.WOULD_OVERWRITE_COMMAND_TEXT`(13절)다.
 
@@ -914,15 +1043,155 @@ sweep_stale(hermes_root) -> int
 - `keychain-password`는 링크를 보내고 "입력 링크를 보냈습니다(키체인 hermes-<프로필>). 결과는 링크 메시지에 표시됩니다."(`plugin.KEYCHAIN_LINK_SENT_TEXT`)로 답한다. 결과는 Slack 링크 메시지에 표시된다.
 - `keychain-unlock`은 11.5절의 2번에서 4번이면 링크 없이 그 `note`로 바로 답한다. 5번이면 링크를 보내고 위와 같은 문장으로 답한다.
 
+**`/secure-input bitwarden-unlock`, `/secure-input aside-unlock`.**
+
+- 모양: `/secure-input bitwarden-unlock [--purpose "<문구>"]`, `/secure-input aside-unlock [--purpose "<문구>"]`. 꼴은 `keychain-unlock`과 같다. `--purpose`만 받고 `--profile`, `--label`, `--overwrite`와 다른 낱말은 받지 않는다(`command.CommandError`). `USAGE`, "알 수 없는 하위 명령" 글, `args_hint`에 두 명령이 있다. `--purpose`가 없으면 도구의 기본 문구("Bitwarden 금고를 열어야 합니다", "Aside 금고를 열어야 합니다")다.
+- 두 명령은 도구와 같은 함수 `vault_unlock.tool_vault_unlock`을 `target`(`bitwarden`, `aside`)으로 부르고, 요청자 종류는 `user`다. 대상은 명령을 친 대화의 프로필이다.
+- 명령은 곧바로 `plugin.VAULT_COMMAND_STARTED_TEXT`("<이름>를 시작했습니다. ...")로 답한다. `<이름>`은 `plugin.VAULT_COMMAND_NAMES`("Bitwarden 금고 잠금 해제", "Aside 금고 잠금 해제")다. 일은 별도 스레드에서 한다. 링크가 필요하면 그 스레드가 링크를 보내고, 끝나면 도구 결과의 `note`를 `plugin.VAULT_COMMAND_RESULT_TEXT`("<이름> 결과: <note>")로 대화에 올린다(`ctx.post_message`). 값은 들어가지 않는다. 스레드가 예외로 끝나면 `note` 자리에 `plugin.VAULT_COMMAND_FAILED_NOTE`를 쓴다. `ctx.post_message`가 예외를 내거나, 돌려준 값의 `ok`가 거짓이면(본체 `PluginMessage`, 예: 대화가 없으면 `error: "no_conversation"`) Hermes 로그에 경고 한 줄 `secure-input: <명령> result could not be posted (<예외 종류 또는 error 낱말>)`을 남긴다. 글 내용은 넣지 않고, 다시 보내지 않는다.
+- 스레드는 `contextvars.copy_context()`로 명령 처리 시점의 문맥을 그대로 쓴다. 그래서 본체의 프로필 범위(`hermes_scope`, `get_hermes_home()`)와 세션 플랫폼이 명령과 같다. 명령 처리 스레드에 묶인 세션 id(`agent.vault_backends.unlock.get_current_session_id()`)도 그 스레드에 다시 묶는다.
+- 명령으로 연 Bitwarden 금고를 같은 대화의 에이전트가 쓸 수 있는가(hermes-agent `2f989f1336f`의 `agent/vault_backends/unlock.py`를 읽고 `tests/test_vault_unlock_aside.py`로 고정):
+  - 열린 토큰은 그 Hermes 프로세스의 메모리 하나에 있고, 열쇠는 (프로필 홈 `get_hermes_home()`, `"bitwarden"`)이다. 스레드마다 따로 있지 않다. 그래서 명령 스레드가 연 뒤 같은 프로필의 다른 스레드(에이전트 도구 스레드)의 `browser_vault`도 열린 것으로 본다(`is_unlocked("bitwarden")`가 참).
+  - 토큰의 owner는 연 스레드에 묶인 세션 id다. 명령 처리 스레드에 세션 id가 묶여 있으면 그 세션이 끝날 때(`release_session`) 토큰이 지워진다. 게이트웨이가 명령 처리 스레드에 세션 id를 묶지 않으면 owner는 `None`이고, 세션이 끝나도 지워지지 않는다. 그 토큰은 마지막 사용 뒤 30분(`_IDLE_TTL_S`), 명시적 잠금, 프로세스 종료로만 사라진다. 실제 게이트웨이의 명령 처리 스레드에 세션 id가 묶이는지는 이 판에서 확인하지 않았다.
+  - 물음 콜백(`set_unlock_prompt_callback`)은 스레드마다 따로 있다. 명령 스레드는 자기 스레드에 플러그인 물음을 끼우고 같은 스레드에서 `ctx.dispatch_tool`을 부르므로 에이전트 스레드의 콜백과 섞이지 않는다.
+- Aside 금고의 열린 상태는 Aside 앱 안에 있다. 명령으로 열든 도구로 열든 같은 Aside를 쓰는 모든 대화와 프로그램이 열린 금고를 본다.
+
 ### 11.7 Slack 글
 
 - 링크 메시지의 제목은 "자격증명 입력 요청: 키체인 비밀번호 바꾸기" 또는 "자격증명 입력 요청: 키체인 잠금 해제"다(`notify.KIND_KO`). 대상 줄은 "대상: 키체인 hermes-<프로필>"이고, 프로필 줄은 "프로필: <프로필> (이 대화의 프로필, 바꿀 수 없음)"이다. 저장 위치 줄은 없다.
 - 결과 메시지: "변경 완료: 키체인 hermes-<프로필>의 비밀번호를 바꿨습니다", "잠금 해제 완료: 키체인 hermes-<프로필>"(`notify.KEYCHAIN_RESULT_TEXT`). 결과를 모르면 "저장 여부를 확인하지 못했습니다. (<종류> '<이름표>')"다. 그 밖의 끝은 기존 종류와 같다.
 - 링크 메시지와 결과 메시지에 비밀번호와 그 길이는 들어가지 않는다.
 
+### 11.8 Bitwarden 잠금 해제 도구 `secure_input_vault_unlock` (`secure_input/vault_unlock.py`)
+
+Slack 같은 대화에는 본체가 마스터 비밀번호를 물을 콜백이 없다. 그래서 본체 `browser_vault action=unlock backend=bitwarden`은 그 대화에서 `unlock_unavailable`로 끝난다. 이 도구는 그 물음을 일회용 링크(`bitwarden_unlock` 요청, 2절)로 받는다. 방식은 `secure_input_enter_code`(일회용 코드)와 같다.
+
+- 인자: `target`(필수. `"bitwarden"` 또는 `"aside"`. `aside`는 11.9절), `purpose`(선택. 한국어 한 줄 1자에서 200자. 기본은 "Bitwarden 금고를 열어야 합니다", `aside`이면 "Aside 금고를 열어야 합니다"(`vault_unlock.DEFAULT_PURPOSES`). 검사는 `SecureInput.unlock_purpose`와 같은 규칙이다), `aside_vault`(선택. `target: "aside"`일 때만 받는다. 다른 `target`에 넘기면 `failed`/`aside_vault_not_for_target`).
+- `target`마다 처리 함수가 하나씩 있다(`vault_unlock.TARGETS`). 다른 값이면 `failed`/`unknown_target`이고, `purpose`가 규칙에 맞지 않으면 `failed`/`bad_purpose`다. 둘 다 링크를 만들지 않는다.
+- `target: "bitwarden"`의 처리 순서:
+  1. `bw` 실행 파일을 찾는다. 본체의 Bitwarden 백엔드 객체(`agent.vault_backends.base.enabled_backends()`에서 이름이 `bitwarden`인 것)의 `_bw()`를 쓴다. 객체를 얻지 못하면 같은 규칙(설정 `vault.bitwarden.binary_path`, 없으면 PATH의 `bw`)의 복사본을 쓴다. 없으면 `unavailable`/`bw_not_found`. `bw`는 있지만 본체가 Bitwarden 출처를 켜지 않았으면(`vault.bitwarden.enabled: false`) `unavailable`/`backend_off`이고 `bw`를 부르지 않는다.
+  2. 본체 기준으로 이미 열려 있으면(`agent.vault_backends.unlock.is_unlocked("bitwarden")`) 링크 없이 `already_unlocked`.
+  3. `bw status --nointeraction`을 돌려 JSON의 `status`(`unauthenticated`, `locked`, `unlocked`)를 읽는다. 자식 환경은 본체 백엔드의 `_env(None)`이다(본체 `_ENV_KEEP`의 변수만 남기고 `NO_COLOR=1`). 객체가 없으면 같은 목록의 복사본 `vault_unlock.BW_ENV_KEEP`을 쓴다. 표준 입력은 `DEVNULL`, 시한은 30초다. 읽지 못하면 `failed`/`bw_status_unreadable`.
+  4. `unauthenticated`이면 첫 로그인을 한다(아래 "첫 로그인"). 실패하면 거기서 끝낸다.
+  5. 이 스레드의 물음 콜백(`get_unlock_prompt_callback()`)을 기억하고, 플러그인 물음 `SecureInput.unlock_prompt`로 바꿔 끼운다. 같은 스레드에서 `ctx.dispatch_tool("browser_vault", {"action": "unlock", "backend": "bitwarden"}, task_id=...)`를 부른다. `finally`에서 원래 콜백을 되돌린다. 본체 호출이 예외를 내도, 요청을 시작하지 못해도 되돌린다. `ctx.dispatch_tool`은 `tools.registry.registry.dispatch`를 부르고 `pre_tool_call`을 거치지 않으므로(hermes-agent `hermes_cli/plugins_context.py`의 `dispatch_tool`), 이 호출은 아래 가드에 걸리지 않는다.
+  6. `unlock_prompt(backend_name, display_name)`은 `bitwarden_unlock` 요청(이름표 "Bitwarden 잠금 해제", 대화의 프로필)을 만들고, 링크를 보내고, 기다린다. `delivered`이면 비밀번호를, 아니면 `""`를 돌려준다. `Outcome.code`는 쓴 뒤 `None`으로 지운다. 요청을 시작하지 못하면 `""`를 돌려주고 로그에는 예외 종류 이름만 남긴다. 본체는 `""`를 받으면 `unlock_cancelled`로 답한다. 비밀번호를 받으면 본체가 `bw unlock --raw --nointeraction --passwordenv HERMES_BW_MASTER`를 돌리고 세션 토큰을 자기 메모리에 둔다. 플러그인은 토큰을 보지 않는다.
+  7. 본체의 답을 아래 결과로 옮긴다. 본체의 `error` 글은 결과에 옮기지 않는다.
+- 한 링크는 한 번의 시도다. 비밀번호가 틀리면 도구는 `unlock_failed`로 끝난다. 에이전트가 사용자에게 알리고 도구를 다시 불러야 새 링크가 나간다.
+- 본체는 마지막으로 쓴 뒤 30분(`agent/vault_backends/unlock.py`의 `_IDLE_TTL_S`)이 지나면 토큰을 버린다. 그 뒤에는 `browser_vault`가 다시 잠겼다고 답하고, 에이전트는 이 도구를 다시 부른다.
+
+**첫 로그인.** `bw status`가 `unauthenticated`이면 개인 API 키로 한 번 로그인한다. 새 화면 칸은 없다. 두 값은 기존 `api_key` 종류로 미리 받아 둔다.
+
+| 값 | 요청할 때의 `env_var` | `keychain_item` | 키체인 service, account |
+|---|---|---|---|
+| client_id | `BW_CLIENTID` | `bitwarden-client-id` | `hermes-secure-input.bitwarden-client-id`, `hermes-secure-input` |
+| client_secret | `BW_CLIENTSECRET` | `bitwarden-client-secret` | `hermes-secure-input.bitwarden-client-secret`, `hermes-secure-input` |
+
+- 키체인은 이 대화의 프로필 키체인 파일 `hermes-<프로필>`(8.4절)이다. 다른 프로필의 키체인은 읽지 않는다.
+- 먼저 `SecureInput.unlock_inspect()`(11.5절 1번에서 4번과 같은 점검)로 파일을 본다. 비밀번호가 처음 비밀번호이면 이 점검이 잠긴 파일을 스스로 연다. 비밀번호가 바뀌었고 잠겨 있으면 `keychain_locked`로 끝낸다. 파일이 없으면 두 값이 모두 없는 것으로 본다. 그 밖의 점검 실패는 `failed`/`keychain_unreadable`이다.
+- 읽기: `/usr/bin/security find-generic-password -s <service> -a hermes-secure-input -w <키체인 파일 경로>`. 값은 표준 출력으로만 오고 인자에는 없다. 끝 코드 44는 항목 없음이다. 그 밖의 실패와 시한(5초, `keychain_file._run`)은 `failed`/`keychain_unreadable`이다. `security`의 경로는 `vault_unlock.SECURITY_PATH`이고 시험에서 바꿔 끼운다.
+- 둘 가운데 하나라도 없으면 `needs_api_key`이고 링크를 만들지 않는다. `missing`에는 없는 것만 `{"env_var", "keychain_item"}`로 들어간다. 에이전트는 값마다 `secure_input_request`를 `kind="api_key"`, `env_var`, `keychain_item`, `stores=[{"store": "keychain", "reason": "Bitwarden CLI 첫 로그인에 씁니다"}]`로 부른다. 이 `stores`이면 키체인만 미리 켜지고 `.env` 줄은 꺼진 채로 요청이 만들어진다(`tests/test_vault_unlock_bitwarden.py`).
+- 로그인: `bw login --apikey --nointeraction`. 두 값은 자식 환경 변수 `BW_CLIENTID`, `BW_CLIENTSECRET`으로만 넘긴다. `os.environ`에는 넣지 않고, 쓴 뒤 자식 환경 사전과 값 사전을 비운다. 시한은 60초다. 실패하면 `login_failed`/`bw_login_failed`이고, `bw`의 표준 오류는 결과와 로그에 옮기지 않는다. 로그에는 끝 코드만 남긴다.
+- 플러그인은 서버 주소를 정하지 않는다(`bw config server`를 돌리지 않는다).
+
+**결과** (JSON. 비밀번호, API 키 값, 세션 토큰, `bw`나 본체의 오류 글은 없다):
+
+```json
+{"success": true, "target": "bitwarden", "status": "unlocked", "reason": null,
+ "note": "...", "secure_input": {"request_id": "<id 또는 null>"}}
+```
+
+`missing`은 `needs_api_key`일 때만 `note` 앞에 있다. `success`는 `unlocked`와 `already_unlocked`에서만 참이다. `secure_input.request_id`는 링크를 만들었으면 그 요청의 id이고, 만들지 않았으면 `null`이다.
+
+| `status` | 뜻 | `reason` |
+|---|---|---|
+| `unlocked` | 이번에 열었다. | `null` |
+| `already_unlocked` | 이미 열려 있었다. 링크를 만들지 않았다. | `null` |
+| `needs_api_key` | 로그인이 안 됐고 API 키 항목이 없다. 링크를 만들지 않았다. | `null` |
+| `keychain_locked` | API 키를 읽을 프로필 키체인이 잠겨 있고 비밀번호가 바뀌었다. | `null` |
+| `login_failed` | `bw login --apikey`가 실패했다. | `bw_login_failed` |
+| `declined` | 사용자가 거절했거나, 링크가 만료됐거나, 요청을 만들지 못했다(본체 `unlock_cancelled`). | 요청의 끝: `expired`, `cancelled`(사람의 거절과 Hermes 쪽 취소), `start_failed`, `failed`(제출 5회 실패 등) |
+| `unlock_failed` | 본체 `unlock_failed`. | 본체 `error`에 "not logged in"이 있으면 `not_logged_in`, 아니면 `bw_rejected` |
+| `unavailable` | 이 대화나 이 장비에서는 열 수 없다. | `bw_not_found`, `backend_off`(본체가 Bitwarden 출처를 껐거나 "No unlockable vault backend"), `no_prompt_here`(본체 `unlock_unavailable`: cron처럼 사람이 답할 수 없는 대화) |
+| `failed` | 그 밖. | `bw_status_unreadable`, `keychain_unreadable`, `unreadable_result`(본체 답을 읽지 못함, 본체 호출이 예외를 냄), `bad_purpose`, `unknown_target`, `aside_vault_not_for_target` |
+
+`note`의 문장은 13절에 있다. 만료(`declined`/`expired`)의 `note`는 `plugin.expired_note`(그 요청의 시한으로 만든 문장) 뒤에 13절의 "다시 필요하면 ..." 문장을 붙인 것이다. 거절은 `plugin.REJECTED_NOTE`, Hermes 쪽 취소는 `plugin.CANCELLED_NOTE`다.
+
+**감사 로그.** 도구가 끝나면 세션 프로필의 감사 로그에 `vault_unlock` 줄 하나를 쓴다(12절). `unknown_target`만 쓰지 않는다. 링크 요청의 줄(`created`부터 `delivered`까지)은 그 요청이 따로 쓰고, 금고가 열렸는지는 이 줄의 `result`가 말한다.
+
+**가드.** `pre_tool_call`은 `browser_vault`의 `action == "unlock"`이고 `backend == "bitwarden"`인 호출을 막고 13절의 `plugin.BLOCK_UNLOCK_MESSAGE`로 답한다. 설정 `intercept_core_unlock`(1.4절)이 `false`이면 막지 않는다. `backend`가 `onepassword`이거나 없으면 막지 않는다.
+
+**Slack 글.** 링크 메시지의 제목은 "자격증명 입력 요청: Bitwarden 잠금 해제"다(`notify.KIND_KO`). 대상 줄과 프로필 줄 대신 저장 줄 `notify.BITWARDEN_STORE_LINE`이 있다. 결과 메시지는 `delivered`이면 `notify.BITWARDEN_DELIVERED_TEXT`, 실패이면 `notify.BITWARDEN_FAILED_TEXT` 뒤에 ` (<종류> '<이름표>', 사유 <낱말>)`이다. 만료, 거절, 취소는 다른 종류와 같은 문장 규칙이다. 잠금 해제 성공 여부는 Slack 결과 메시지가 아니라 도구 결과로 에이전트가 알린다.
+
+**도구 설명문(Bitwarden)**은 다음을 말한다: `browser_vault`의 `list`나 `fill`이 Bitwarden이 잠겼다고 답하면(`unlock_required`, `unlock_unavailable`, `"unlock": "unavailable_in_this_session"`) 이 도구를 부른다. 사용자는 일회용 페이지에 마스터 비밀번호를 넣고, 비밀번호는 저장되지 않는다. 마지막으로 쓴 뒤 30분이 지나면 다시 잠기고 그때 다시 부른다. 결과에는 비밀번호도 세션 토큰도 없다. 채팅으로 마스터 비밀번호를 묻지 않는다. `secure_input_request`의 설명문 끝에도 잠긴 Bitwarden은 이 도구로 연다는 문장이 있다. `plugin.yaml`의 `provides_tools`에 `secure_input_vault_unlock`이 있다.
+
+### 11.9 Aside 금고 열기 `secure_input_vault_unlock(target="aside")` (`secure_input/vault_unlock.py`, `secure_input/aside.py`)
+
+Aside는 브라우저이고, 그 안에 비밀번호 금고(Aside Vault)가 있다. 금고가 잠기면 Aside 브라우저 자동화가 저장된 로그인을 자동 입력하지 못한다. 이 도구는 잠긴 Aside 금고를 먼저 키체인에 든 Aside 비밀번호(1.4절 `aside_password_keychain_item`)로 열고, 그 값이 없거나 틀리면 일회용 링크(`aside_unlock` 요청, 2절)로 Aside 비밀번호를 받아 연다.
+
+**Aside 공용 모듈 `secure_input/aside.py`.** 다음 판의 "Aside 금고에 로그인 저장" 저장 위치가 같은 모듈을 쓴다.
+
+- 실행 파일: 환경 변수 `SECURE_INPUT_ASIDE_BIN`(값이 있으면 그 경로. 실행 파일이 없으면 없는 것으로 본다), 없으면 `PATH`의 `aside`. 시험이 바꿔 끼우는 세 폴더도 환경 변수로 둔다: `SECURE_INPUT_ASIDE_HOME`(기본 `~/.aside`), `SECURE_INPUT_ASIDE_CACHE_DIR`(기본 `~/Library/Caches/Aside`), `SECURE_INPUT_ASIDE_SUPPORT_DIR`(기본 `~/Library/Application Support/Aside`).
+- 앱이 떠 있는지(`aside.app_running`): 앱 계정마다 `aside --account uN host profiles --json`을 부르고(시한 15초), 프로필 하나라도 `connected`가 참이면 떠 있다. 금고 화면은 열지 않는다. 플러그인은 Aside 앱을 띄우지 않는다.
+- 금고 계정 목록(`aside.list_vaults`, 화면 없음):
+  - `<Aside 홈>/accounts.json`의 `profileAccountBindings[<브라우저 프로필 UUID>]`에서 앱 계정 번호 `accountId`(N, CLI `--account uN`)와 `profilePath`(폴더 이름 `Default`, `Profile 1` 등)를 읽는다.
+  - `<Aside 홈>/password-manager/accounts.json`의 `connections[]`에서 `profileId`(앱 계정 id `app-account:N`. 브라우저 프로필 id가 아니다)와 `pwmAccountId`(금고 계정)를 읽는다. `accounts[]`에서 `syncEnabled`, `email`, `name`을 읽는다.
+  - 프로필 이름은 `aside --account uN host profiles --json`의 `label`이다. 이 명령은 앱 계정마다 프로필 하나만 보여 준다. 답이 없으면 폴더 이름을 쓴다.
+  - 금고 계정마다 한 항목(`aside.Vault`)이다: `id`(2절의 금고 식별자), `profiles`(연결된 프로필 이름들), `account`(이메일, 없으면 이름), `cli_account`(연결된 앱 계정 가운데 가장 작은 번호의 `uN`. 문장은 이 계정으로 돌린다), `profile_paths`(폴더 이름들), `sync`. 같은 금고 계정에 연결된 프로필은 한 항목으로 묶는다. 금고가 연결되지 않은 프로필은 빠진다. 두 파일 가운데 하나라도 없거나 읽지 못하면 빈 목록이다.
+  - 실제 `pwmAccountId`, 앱 계정 id, 프로필 UUID는 이 모듈 밖으로 나가지 않는다. 도구 결과, Slack 글, 로그, 감사 로그에는 `id`와 `profiles`만(`Vault.public()`), 입력 페이지의 여는 응답에는 `account`와 `sync`까지(`Vault.choice()`) 나간다.
+- 금고 화면 문장(`aside.build_statement`, `aside.run_statement`):
+  - CLI에는 금고 명령이 없다. `aside --account uN repl`을 띄우고, 한 줄 문장과 `exit`를 표준 입력으로 넘긴 뒤 닫는다. 파이프로 띄운 `repl`은 표준 입력이 닫히기 전에는 문장을 돌리지 않는다. 값(비밀번호)은 그 줄에만 있고 인자와 환경 변수에는 넣지 않는다.
+  - 문장의 머리는 `/*hsi:{"op": "<동작>"}*/`다(가짜 `aside`가 읽는다). 값은 `const __v = <JSON 문자열>;`에만 있고, 오류 글은 출력하기 전에 값 문자열을 `<v>`로 바꾼다.
+  - 문장은 먼저 새 탭(`about:blank`)에서 금고 화면 주소(`aside.POPUP_URL`)의 남은 탭을 모두 닫고(`Target.closeTarget`, `M_CLOSED:<수>`), 그 탭에서 금고 화면을 연다. 자기가 연 탭은 `try { ... } finally { 탭 닫기 }`로 닫는다.
+  - 출력에서는 `M_<키>:<낱말>` 줄만 읽는다. 낱말은 `[a-z0-9_]{1,40}`일 때만 그대로 받고, `M_ERR`은 글을 버리고 있다는 사실만 받는다. 그 밖의 출력은 버린다.
+  - 동작: `state`(잠금 화면 접근성 트리에 `Unlock password` 또는 `Enter account password`가 있으면 `locked`, `Search items`가 있으면 `unlocked`, 그 밖은 `unknown`), `unlock`(잠겨 있으면 모든 칸에 `autocomplete=off`를 단 뒤 `input[type=password]`에 값을 넣고 Enter, 6초 기다린 뒤 새 금고 화면에서 상태를 다시 읽는다).
+  - 문장 한 개의 시한은 45초(`aside.STATEMENT_TIMEOUT_S`)다. 넘기면 CLI를 끝낸다. Aside 안에서는 문장이 끝까지 돌 수 있다. 그때 상태는 `unknown`이다.
+- 캐시 정리(`aside.clean_cache`): 금고 화면을 연 모든 동작(상태 확인 포함) 뒤에 반드시 돈다. 문장이 예외로 끝나거나 시한을 넘겨도 돈다.
+  - 대상 폴더는 그 금고 계정에 연결된 프로필의 `<캐시 폴더>/<profilePath>/Cache/Cache_Data/`다.
+  - 동작을 시작한 시각 이후에 바뀐 파일(수정 시각 >= 시작 시각) 가운데, 파일 앞 4,096바이트의 캐시 키 주소가 `http://127.0.0.1[:포트]/trpc/passwordManager.`로 시작하는 파일을 지운다. 동작이 값을 넘겼으면 같은 범위에서 그 값(원문, 퍼센트 인코딩 대문자와 소문자, `quote_plus`, UTF-16LE)이 든 파일도 지운다. 수정 시각이 시작보다 이른 파일은 건드리지 않는다. 다른 프로필의 캐시 폴더도 건드리지 않는다.
+  - 순서: 지우기, `aside.CACHE_SETTLE_S`(1초) 기다리기, 한 번 더 지우기, 남은 것 세기. 금고 확장의 service worker가 캐시를 늦게 쓸 수 있기 때문이다. 결과는 `{"cache_cleaned": <남은 것이 0인가>, "removed": <지운 수>}`뿐이다. 파일 이름과 내용은 로그에 넣지 않는다. 로그 줄: `secure-input: Aside <동작> of vault <id>: <상태> (cache_cleaned <참/거짓>, removed <수>)`.
+- 한 번에 하나: 금고 화면 동작은 파일 잠금 `<hermes_root>/secure-input/aside.lock`(0600, `fcntl.flock`)으로 한 번에 하나만 돈다. 모든 프로필이 같은 기본 홈의 파일을 쓴다. 30초(`aside.LOCK_WAIT_S`) 안에 잠금을 얻지 못하면 `aside.AsideBusy`이고 도구는 `unavailable`/`busy`로 끝난다. 사람의 입력을 기다리는 동안에는 잠금을 쥐지 않는다.
+- `aside.ensure_unlocked(vault, lock_path=..., keychain_value=...)`: 링크와 관계없는 "상태 확인, 잠겨 있으면 키체인 값으로 1회 열기"다. `unlocked`, `locked`, `unknown` 가운데 하나를 돌려준다. 다음 판의 저장 직전 자동 열기가 그대로 부른다.
+
+**처리 순서** (`vault_unlock.unlock_aside`):
+
+1. `aside` 실행 파일이 없으면 `unavailable`/`aside_not_found`. `aside_vault`가 8자리 16진수가 아니면 `failed`/`unknown_vault`. Aside 앱이 떠 있지 않으면 `unavailable`/`aside_not_running`. 금고가 연결된 프로필이 없으면 `unavailable`/`no_vault_account`. `aside_vault`가 목록에 없으면 `failed`/`unknown_vault`. 여기까지는 금고 화면을 열지 않는다.
+2. 대상 금고 계정(`aside_vault`가 있으면 그 하나, 없으면 전부)마다 금고 화면으로 잠김을 확인하고 캐시를 정리한다. 잠긴 계정이 없고 모두 열려 있으면 링크 없이 `already_unlocked`. 잠긴 계정이 없는데 `unknown`이 있으면 `failed`/`aside_state_unknown`.
+3. 잠긴 계정마다 1.4절의 키체인 항목이 있으면 그 값으로 1회 열기를 시도하고 다시 확인한다. 그 뒤 잠긴 계정이 없으면 `unlocked`, `via: "keychain"`.
+4. 아직 잠긴 계정이 있으면 `aside_unlock` 요청(`choices`는 아직 잠긴 계정들, 이름표 "Aside 금고 잠금 해제")을 만들어 링크를 보내고 기다린다(`SecureInput.aside_unlock_prompt`). 받은 비밀번호로 사람이 고른 계정(`Outcome.meta["aside_vault"]`)에 1회 열기를 시도하고 다시 확인한다. 열렸으면 `unlocked`, `via: "link"`.
+5. 링크로 받은 값이 틀려 여전히 잠겨 있으면 `unlock_failed`/`aside_rejected`. 한 번 부를 때 계정마다 키체인 값 1회, 링크 값 1회만 시도한다. 상태를 읽지 못하면 `failed`/`aside_state_unknown`.
+6. 사용자가 거절했거나 링크가 만료됐거나 요청을 만들지 못했으면 `declined`와 Bitwarden과 같은 `reason`(`expired`, `cancelled`, `start_failed`, `failed`)이다.
+
+- 받은 비밀번호와 키체인에서 읽은 값은 저장하지 않고, 쓴 뒤 변수를 지운다. 링크로 받은 값을 키체인에 쓰지 않는다.
+- 감사 로그: 도구가 끝나면(키체인 값으로 열었든, 링크로 열었든, 이미 열려 있었든, 실패했든) 세션 프로필의 감사 로그에 `vault_unlock` 줄 하나를 쓴다(12절). 키체인 값으로만 열어 링크가 없던 때도 이 줄이 남는다. Hermes 로그의 `secure-input: Aside <동작> of vault <id>` 줄은 그대로 남는다.
+
+**결과** (JSON. 비밀번호, 금고 계정 이메일, 실제 id는 없다):
+
+```json
+{"success": true, "target": "aside", "status": "unlocked", "reason": null, "via": "link",
+ "vaults": [{"id": "1a2b3c4d", "profiles": ["example-profile"], "state": "unlocked"}],
+ "note": "...", "secure_input": {"request_id": "<id 또는 null>"}}
+```
+
+- `via`는 `"keychain"`(키체인 값으로 열었다), `"link"`(링크를 썼다), `null`(열기를 시도하지 않았다)이다. `target: "aside"`의 모든 결과에 `via`와 `vaults`가 있다.
+- `vaults`는 확인한 금고 계정마다 `{"id", "profiles", "state"}`이고 `state`는 `unlocked`, `locked`, `unknown`이다. 1번에서 끝나면 빈 목록이다.
+
+| `status` | 뜻 | `reason` |
+|---|---|---|
+| `unlocked` | 이번에 열었다. | `null` |
+| `already_unlocked` | 이미 열려 있었다. 링크를 만들지 않았다. | `null` |
+| `declined` | 사용자가 거절했거나, 링크가 만료됐거나, 요청을 만들지 못했다. | `expired`, `cancelled`, `start_failed`, `failed` |
+| `unlock_failed` | 링크로 받은 비밀번호를 Aside가 받아들이지 않았다. | `aside_rejected` |
+| `unavailable` | 이 장비에서는 지금 열 수 없다. | `aside_not_found`, `aside_not_running`, `no_vault_account`, `busy` |
+| `failed` | 그 밖. | `unknown_vault`, `aside_state_unknown`, `bad_purpose` |
+
+`note`의 문장은 13절에 있다. 열린 뒤의 `note`에는 "Aside 금고가 스스로 다시 잠기는 시간은 Aside 설정을 따릅니다."가 들어간다. 이 플러그인이 정하는 값이 아니다.
+
+**Slack 글.** 링크 메시지의 제목은 "자격증명 입력 요청: Aside 금고 잠금 해제"다(`notify.KIND_KO`). 대상 줄과 프로필 줄 대신 저장 줄 `notify.ASIDE_STORE_LINE`이 있다. 결과 메시지는 `delivered`이면 `notify.ASIDE_DELIVERED_TEXT`, 실패이면 `notify.BITWARDEN_FAILED_TEXT` 뒤에 ` (<종류> '<이름표>', 사유 <낱말>)`이다. 만료, 거절, 취소는 다른 종류와 같은 문장 규칙이다. Slack 글에는 금고 계정 이메일이 들어가지 않는다(`LinkCard`에 `aside` 칸이 없다).
+
+**도구 설명문(Aside)**은 다음을 말한다: Aside 브라우저 자동화가 금고가 잠겨 자동 입력을 못 하면 이 도구를 `target="aside"`로 부른다. 키체인 항목을 먼저 쓰고 그다음 링크 하나를 보낸다. `aside_vault`로 금고 하나만 고를 수 있다. 결과에는 `via`와 금고마다의 상태가 있고 비밀번호는 없다. 채팅으로 Aside 비밀번호를 묻지 않는다.
+
 ## 12. 로그 (`<대상 프로필 폴더>/logs/secure-input.jsonl`, 0600)
 
-모든 줄의 칸: `ts`(시간대 있는 ISO 8601), `event`, `request_id`, `path_fp`(토큰 sha256의 앞 16진수 8자), `requester`(다섯 칸 모두), `purpose`, `kind`, `label`, `target_profile`, `storage`(`{"type": "env", "env_var"}`, `{"type": "vault", "origin"}`, `{"type": "keychain", "service", "account"}`, `{"type": "browser_page", "site"}`, `{"type": "keychain_file", "keychain_file": "hermes-<프로필>"}` 가운데 하나. 마지막은 `keychain_password`와 `keychain_unlock`이다), `stores`(요청 명세의 저장소 줄마다 `store`, `selected`, `by`, `reason`, `needed`와 이름 칸: 변수 이름, 사이트 주소, 또는 service와 account), `detail`.
+모든 줄의 칸: `ts`(시간대 있는 ISO 8601), `event`, `request_id`, `path_fp`(토큰 sha256의 앞 16진수 8자), `requester`(다섯 칸 모두), `purpose`, `kind`, `label`, `target_profile`, `storage`(`{"type": "env", "env_var"}`, `{"type": "vault", "origin"}`, `{"type": "keychain", "service", "account"}`, `{"type": "browser_page", "site"}`, `{"type": "keychain_file", "keychain_file": "hermes-<프로필>"}`, `{"type": "bitwarden"}`, `{"type": "aside"}` 가운데 하나. `keychain_file`은 `keychain_password`와 `keychain_unlock`이고, `bitwarden`은 `bitwarden_unlock`, `aside`는 `aside_unlock`이다. `aside`에는 금고 계정 이메일과 식별자를 넣지 않는다), `stores`(요청 명세의 저장소 줄마다 `store`, `selected`, `by`, `reason`, `needed`와 이름 칸: 변수 이름, 사이트 주소, 또는 service와 account), `detail`.
 
 | 줄 | `detail` |
 |---|---|
@@ -936,6 +1205,16 @@ sweep_stale(hermes_root) -> int
 | `expired` | `reason`. 쓰기 단계에 들어간 뒤이면 `stores`. |
 | `cancelled` | `reason`(`user_cancelled`, `parent_gone`, `terminated`). 쓰기 단계에 들어간 뒤이면 `stores`. |
 | `cleanup` | `by`(`server` 또는 `launcher`), `serve_removed` |
+| `vault_unlock` | `target`(`bitwarden` 또는 `aside`), `vault`(Aside 금고 식별자 8자, Bitwarden이거나 정할 수 없으면 `null`), `via`(`keychain`, `link`, `null`), `result`(도구 결과의 `status`), `reason`(도구 결과의 `reason`, 없으면 `null`). 이 다섯 칸뿐이다. |
+
+`saved` 줄 `detail.stores`의 Aside 금고 줄(`store: "aside_vault"`)에는 `unlocked_via`가 더 있다. 그 저장이 9.4절 1번에서 잠긴 금고를 키체인 값으로 열었으면 `"keychain"`, 아니면 `null`이다.
+
+**`vault_unlock` 줄** (`secure_input/vault_unlock.py`의 `_audit_unlock`, `secure_input/audit.py`의 `write_unbound`). 도구 `secure_input_vault_unlock`이 끝날 때마다 한 줄이다. 두 `target` 모두이고, 명령 `bitwarden-unlock`, `aside-unlock`으로 부른 때도 같다. `target`이 `bitwarden`, `aside`가 아니면(`unknown_target`) 쓰지 않는다. 줄은 세션 프로필의 로그에 간다. 칸은 위의 모든 줄과 같고 값은 다음과 같다. `request_id`는 링크를 보냈으면 그 요청(`bitwarden_unlock` 또는 `aside_unlock`)의 id이고 아니면 `null`이다. `path_fp`는 `null`, `requester`는 도구를 부른 쪽(명령이면 사용자), `purpose`는 쓴 목적 문구(정하지 못했으면 `null`), `kind`는 `bitwarden_unlock` 또는 `aside_unlock`, `label`은 "Bitwarden 잠금 해제" 또는 "Aside 금고 잠금 해제", `target_profile`은 세션 프로필, `storage`는 `{"type": "bitwarden"}` 또는 `{"type": "aside"}`, `stores`는 빈 목록이다.
+
+- `via`: Aside는 도구 결과의 `via` 그대로다(11.9절). Bitwarden은 링크를 보냈으면 `link`, 아니면 `null`이다.
+- `vault`(Aside): 링크로 사람이 고른 금고, 그렇지 않으면 이번에 키체인 값으로 연 금고가 하나일 때 그 금고, 그렇지 않으면 대상 금고 계정이 하나일 때 그 금고다. 그 밖(대상이 여럿이고 하나로 정할 수 없음, 1번에서 끝남)은 `null`이다.
+- 비밀번호, API 키, 세션 토큰, 금고 계정 이메일과 실제 id, 키체인 항목 이름(service, account, 허용 목록 id)은 쓰지 않는다.
+- 줄을 쓰지 못해도(I/O 실패, 그 밖의 예외) 도구 결과는 바뀌지 않는다. Hermes 로그에 경고 한 줄(사유의 종류만)이 남는다.
 
 `keychain_password`와 `keychain_unlock`의 줄은 같은 칸을 쓰고 `stores`는 빈 목록이다. 비밀번호와 그 길이는 쓰지 않는다. 틀린 비밀번호는 `failed` 줄에 `error_code: "wrong_password"`로 남는다. `keychain_state_changed`와 `keychain_missing`은 `failed` 줄에 `error_code: "store_unavailable"`, `reason`으로 남는다. `saved` 줄의 `detail`에는 `action`이 더 있다.
 
@@ -948,6 +1227,8 @@ sweep_stale(hermes_root) -> int
 ## 13. 고정 문장
 
 여러 곳이 글자 그대로 써야 하는 문장이다. 그 밖의 문장은 화면(`ui/src/lib/copy.ts`)과 도구(`secure_input/plugin.py`)가 정한다.
+
+**Slack 결과 메시지의 구분.** 결과 문장("저장 완료: ...", "일부만 저장: ...", "만료: ... (<종류> '<이름표>')" 등) 뒤에 이 절의 메모 문장(키체인 문장, 임시 항목 문장, Aside 금고 줄의 문장)이 이어지면, 결과 문장이 마침표로 끝나지 않았을 때 마침표를 하나 찍고 한 칸 띄운 뒤 메모 문장을 붙인다(`notify._then`). 저장 위치(.env, Hermes vault, Aside 금고, Mac 키체인)에 관계없이 같은 규칙이다. 메모가 없으면 결과 문장은 그대로다. 예: `저장 완료: https://admin.example.invalid 로그인, 프로필 default; https://admin.example.invalid 로그인, Aside 금고 1a2b3c4d. Aside 금고 1a2b3c4d(example-profile)에 로그인을 넣었습니다.`
 
 | 쓰는 곳 | 문장 |
 |---|---|
@@ -963,6 +1244,19 @@ sweep_stale(hermes_root) -> int
 | 도구 결과: 저장된 줄의 `replaced`가 참 (`plugin.OVERWRITTEN_NOTE`) | {저장소 한국어 이름}의 기존 값을 덮어썼습니다. |
 | Slack 결과 메시지: 저장된 줄의 `replaced`가 참, 저장 위치 글 뒤 (`notify.REPLACED_SUFFIX`) | (기존 값 덮어씀) |
 | 도구 결과: `otp_kept`가 참 (`plugin.OTP_KEPT_NOTE`) | 2차 인증 키 칸이 비어 있어 예전 로그인의 2차 인증 키를 그대로 두었습니다. |
+| 도구 결과와 Slack 결과: Aside 금고 줄이 저장됨, 넣기 (`notify.ASIDE_SAVED_NOTE`) | Aside 금고 {vault}({profiles})에 로그인을 넣었습니다. |
+| 도구 결과와 Slack 결과: Aside 금고 줄이 저장됨, 고치기 (`notify.ASIDE_REPLACED_NOTE`) | Aside 금고 {vault}({profiles})에서 같은 아이디 항목의 비밀번호를 고쳤습니다(덮어씀). |
+| 도구 결과와 Slack 결과: Aside 금고 줄의 `otp_saved`가 거짓 (`notify.ASIDE_OTP_NOT_SAVED_NOTE`) | Aside 금고에는 2차 인증 키를 넣지 않았습니다. |
+| 도구 결과와 Slack 결과: Aside 금고 줄 `exists` (`notify.ASIDE_EXISTS_NOTE`) | Aside 금고 {vault}에 같은 아이디의 항목이 있어 쓰지 않았습니다. 덮어쓰려면 overwrite=true 로 다시 요청하세요. |
+| 도구 결과와 Slack 결과: Aside 금고 줄 `ambiguous` (`notify.ASIDE_AMBIGUOUS_NOTE`) | Aside 금고 {vault}에 같은 아이디의 항목이 둘 이상이라 쓰지 않았습니다. Aside 금고에서 정리하세요. |
+| 도구 결과와 Slack 결과: Aside 금고 줄 `vault_locked` (`notify.ASIDE_LOCKED_NOTE`) | Aside 금고 {vault}가 잠겨 있어 쓰지 않았습니다. secure_input_vault_unlock 을 target="aside" 로 먼저 부른 뒤 다시 요청하세요. |
+| 도구 결과와 Slack 결과: Aside 금고 줄 `unknown` (`notify.ASIDE_UNKNOWN_NOTE`) | Aside 금고 {vault}에 저장됐는지 알 수 없습니다. Aside 금고에서 직접 확인하세요. |
+| 도구 결과와 Slack 결과: Aside 금고 줄 `wrong_vault` (`notify.ASIDE_WRONG_VAULT_NOTE`) | 고른 Aside 금고 {vault}가 아닌 다른 금고 계정에 저장된 기록이 있습니다. Aside 금고에서 직접 확인하세요. |
+| 도구 결과와 Slack 결과: Aside 금고 줄의 그 밖의 실패 (`notify.ASIDE_FAILED_NOTE`) | Aside 금고 {vault}에 저장하지 못했습니다(사유 {why}). |
+| 도구 결과와 Slack 결과: Aside 금고 줄의 `cache_cleaned`가 거짓 (`notify.ASIDE_CACHE_NOTE`) | Aside 브라우저 캐시에서 이번 저장이 남긴 파일을 지우지 못했습니다. |
+| 도구 결과와 Slack 결과: Aside 금고 줄의 `residue`가 참 (`notify.ASIDE_RESIDUE_NOTE`) | Aside 브라우저의 세션 파일에 이번에 넣은 값이 남아 있을 수 있습니다. |
+| 도구 결과: Aside 금고를 쓸 수 없는 장비에서 Aside를 부름 (`plugin.ASIDE_VAULT_UNAVAILABLE_NOTE`) | 이 장비에서는 Aside 금고에 저장할 수 없어 요청을 만들지 않았습니다(사유 {why}). |
+| 도구 결과: `aside_vault`가 연결된 금고 식별자가 아님 (`plugin.ASIDE_VAULT_UNKNOWN_NOTE`) | aside_vault 가 연결된 Aside 금고 식별자가 아니라 요청을 만들지 않았습니다(사유 unknown_vault). secure_input_check 의 aside_vault.vaults 에서 id 를 고르세요. |
 | 도구 결과: 전용 키체인 항목을 저장함 (`plugin.KEYCHAIN_FILE_SAVED_NOTE`) | 값은 Mac 키체인 \`{keychain_file}\`의 항목(service \`{service}\`, account \`{account}\`)에 저장했습니다. 이 항목을 읽는 명령은 \`security find-generic-password -s {service} -a {account} -w ~/Library/Keychains/{keychain_file}.keychain-db\`입니다. |
 | 도구 결과: 저장이 키체인 파일을 새로 만듦 (`plugin.KEYCHAIN_CREATED_NOTE`) | 키체인 \`{keychain_file}\`을 새로 만들었습니다. 처음 비밀번호는 프로필 이름입니다. 이 장비를 여러 사람이 쓰면 비밀번호를 바꾸라고 사용자에게 알리세요. |
 | 도구 결과: `keychain_locked`, 세션 프로필 (`plugin.KEYCHAIN_LOCKED_NOTE`) | 키체인 \`{keychain_file}\`이 잠겨 있고 비밀번호가 바뀌어 스스로 열 수 없습니다. secure_input_keychain_unlock을 먼저 불러 사용자에게 비밀번호를 받아 연 뒤 다시 요청하세요. |
@@ -1005,6 +1299,44 @@ sweep_stale(hermes_root) -> int
 | 도구 결과: Funnel로 연 요청의 `note` 끝 (`plugin.FUNNEL_NOTE`) | 이 링크는 인터넷에서 열 수 있었습니다(Tailscale Funnel). |
 | 도구 결과: 마지막 Funnel 요청이 끝난 뒤에도 443번에 Funnel이 켜져 있을 때 `note` 맨 끝 (`plugin.FUNNEL_LEFT_ON_NOTE`) | 이 기기의 443번 포트에 다른 Tailscale Serve 경로가 남아 있어 Funnel이 꺼지지 않았습니다. 그 경로는 인터넷에서 열립니다. 사용자에게 알리세요. |
 | 도구 결과, `/secure-input` 명령의 답: `StartError` `funnel_port_in_use` (`plugin.START_ERROR_NOTES`) | 입력 페이지를 띄우지 못했습니다(사유 funnel_port_in_use). 이 기기의 443번 포트에 이 플러그인이 만들지 않은 Tailscale Serve 경로가 있어 Funnel로 열지 않았습니다. Funnel은 포트 전체를 인터넷에 열기 때문에 그 경로도 함께 공개됩니다. 요청을 만들지 않았습니다. |
+| Slack 링크 메시지: `bitwarden_unlock`의 저장 줄 (`notify.BITWARDEN_STORE_LINE`) | 저장: 하지 않음(비밀번호는 Bitwarden 잠금 해제에만 쓰입니다) |
+| Slack 결과 메시지: `bitwarden_unlock` 전달됨 (`notify.BITWARDEN_DELIVERED_TEXT`) | 전달 완료: Bitwarden 마스터 비밀번호를 받았습니다. 잠금 해제 결과는 대화에서 알려 드립니다. |
+| Slack 결과 메시지: `bitwarden_unlock` 실패 (`notify.BITWARDEN_FAILED_TEXT`, 뒤에 ` (<종류> '<이름표>', 사유 <낱말>)`) | 실패: 비밀번호를 넘기지 못했습니다 |
+| 도구 결과: `secure_input_vault_unlock` `unlocked` (`vault_unlock.UNLOCKED_NOTE`) | Bitwarden 금고를 열었습니다. browser_vault list와 fill로 로그인 항목을 쓸 수 있습니다. 마지막으로 쓴 뒤 30분이 지나면 다시 잠깁니다. 그때는 이 도구를 다시 부르세요. |
+| 도구 결과: `already_unlocked` (`vault_unlock.ALREADY_UNLOCKED_NOTE`) | Bitwarden 금고가 이미 열려 있어 링크를 만들지 않았습니다. 마지막으로 쓴 뒤 30분이 지나면 다시 잠깁니다. 그때는 이 도구를 다시 부르세요. |
+| 도구 결과: `needs_api_key` (`vault_unlock.NEEDS_API_KEY_NOTE`) | Bitwarden CLI가 아직 로그인되어 있지 않고, 첫 로그인에 쓸 개인 API 키가 이 프로필의 키체인에 없습니다. 개인 API 키는 Bitwarden 웹 금고의 계정 설정 > 보안 > 키에서 만들 수 있습니다. missing의 값마다 secure_input_request를 kind="api_key", env_var=<missing의 env_var>, keychain_item=<missing의 keychain_item>, stores=[{"store": "keychain", "reason": "Bitwarden CLI 첫 로그인에 씁니다"}]로 부르고, purpose와 label은 한국어로 적으세요. 두 값이 저장된 뒤 이 도구를 다시 부르세요. |
+| 도구 결과: `keychain_locked` (`vault_unlock.KEYCHAIN_LOCKED_NOTE`) | 첫 로그인에 쓸 API 키가 있는 이 프로필의 키체인이 잠겨 있고 비밀번호가 바뀌어 스스로 열 수 없습니다. secure_input_keychain_unlock을 먼저 부른 뒤 이 도구를 다시 부르세요. |
+| 도구 결과: `failed`/`keychain_unreadable` (`vault_unlock.KEYCHAIN_UNREADABLE_NOTE`) | 첫 로그인에 쓸 API 키를 이 프로필의 키체인에서 읽지 못했습니다. |
+| 도구 결과: `login_failed` (`vault_unlock.LOGIN_FAILED_NOTE`) | API 키로 로그인하지 못했습니다. 키 값이 맞는지, Bitwarden 서버 주소가 맞는지 확인이 필요합니다. |
+| 도구 결과: `unlock_failed`/`bw_rejected` (`vault_unlock.BW_REJECTED_NOTE`) | Bitwarden이 잠금 해제를 받아들이지 않았습니다. 마스터 비밀번호가 맞는지 사용자에게 확인하세요. |
+| 도구 결과: `unlock_failed`/`not_logged_in` (`vault_unlock.NOT_LOGGED_IN_NOTE`) | Bitwarden CLI가 로그인되어 있지 않아 잠금을 풀지 못했습니다. 이 도구를 다시 부르면 API 키로 먼저 로그인합니다. |
+| 도구 결과: `declined`/`start_failed` (`vault_unlock.START_FAILED_NOTE`) | 입력 페이지를 띄우지 못해 링크를 보내지 못했습니다. 같은 턴에 다시 요청하지 마세요. |
+| 도구 결과: `declined`/`failed` (`vault_unlock.REQUEST_FAILED_NOTE`) | 입력 페이지 요청이 실패해 비밀번호를 받지 못했습니다. 같은 턴에 다시 요청하지 마세요. |
+| 도구 결과: `declined`/`expired`, `plugin.expired_note` 뒤 (`vault_unlock.EXPIRED_SUFFIX`) | 다시 필요하면 사용자에게 알리고 이 도구를 다시 부르세요. |
+| 도구 결과: `unavailable`/`bw_not_found` (`vault_unlock.BW_NOT_FOUND_NOTE`) | 이 장비에서 Bitwarden CLI(bw)를 찾지 못했습니다. bw를 설치하거나 본체 설정 vault.bitwarden.binary_path를 정해야 합니다. |
+| 도구 결과: `unavailable`/`backend_off` (`vault_unlock.BACKEND_OFF_NOTE`) | 본체 설정에서 Bitwarden 로그인 출처가 꺼져 있습니다(vault.bitwarden.enabled: false). |
+| 도구 결과: `unavailable`/`no_prompt_here` (`vault_unlock.NO_PROMPT_HERE_NOTE`) | 이 대화는 사람이 답할 수 없는 곳(cron 등)이라 마스터 비밀번호를 받을 수 없습니다. |
+| 도구 결과: `failed`/`bw_status_unreadable` (`vault_unlock.STATUS_UNREADABLE_NOTE`) | bw status의 결과를 읽지 못했습니다. |
+| 도구 결과: `failed`/`unreadable_result` (`vault_unlock.RESULT_UNREADABLE_NOTE`) | Bitwarden 잠금 해제 결과를 읽지 못했습니다. |
+| 도구 결과: `failed`/`unknown_target` (`vault_unlock.UNKNOWN_TARGET_NOTE`) | target은 bitwarden 또는 aside여야 합니다. 요청을 만들지 않았습니다. |
+| 도구 결과: `failed`/`bad_purpose` (`plugin.UNLOCK_PURPOSE_NOTE`) | purpose는 한 줄 1자에서 200자로 적습니다. 요청을 만들지 않았습니다. |
+| 도구 결과: `target: "aside"`의 `purpose` 기본값 (`vault_unlock.ASIDE_DEFAULT_PURPOSE`) | Aside 금고를 열어야 합니다 |
+| 도구 결과: `unlocked`, `target: "aside"` (`vault_unlock.ASIDE_UNLOCKED_NOTE`) | Aside 금고를 열었습니다. Aside 브라우저 자동화가 금고의 로그인을 자동 입력할 수 있습니다. Aside 금고가 스스로 다시 잠기는 시간은 Aside 설정을 따릅니다. |
+| 도구 결과: `already_unlocked`, `target: "aside"` (`vault_unlock.ASIDE_ALREADY_UNLOCKED_NOTE`) | Aside 금고가 이미 열려 있어 링크를 만들지 않았습니다. Aside 금고가 스스로 다시 잠기는 시간은 Aside 설정을 따릅니다. |
+| 도구 결과: `unavailable`/`aside_not_found` (`vault_unlock.ASIDE_NOT_FOUND_NOTE`) | 이 장비에서 Aside CLI(aside)를 찾지 못했습니다. |
+| 도구 결과: `unavailable`/`aside_not_running` (`vault_unlock.ASIDE_NOT_RUNNING_NOTE`) | Aside 앱이 떠 있지 않아 금고를 확인하지 못했습니다. 플러그인은 Aside 앱을 띄우지 않습니다. 사용자에게 Aside 앱을 열어 달라고 알리세요. |
+| 도구 결과: `unavailable`/`no_vault_account` (`vault_unlock.NO_VAULT_ACCOUNT_NOTE`) | 이 장비의 Aside에는 금고가 연결된 브라우저 프로필이 없습니다. |
+| 도구 결과: `unavailable`/`busy` (`vault_unlock.ASIDE_BUSY_NOTE`) | 다른 Aside 금고 작업이 30초 안에 끝나지 않아 멈췄습니다. 잠시 뒤 이 도구를 다시 부르세요. |
+| 도구 결과: `failed`/`unknown_vault` (`vault_unlock.UNKNOWN_VAULT_NOTE`) | aside_vault가 이 장비의 Aside 금고 식별자가 아닙니다. 요청을 만들지 않았습니다. |
+| 도구 결과: `failed`/`aside_vault_not_for_target` (`vault_unlock.ASIDE_VAULT_ARG_NOTE`) | aside_vault는 target이 aside일 때만 받습니다. 요청을 만들지 않았습니다. |
+| 도구 결과: `unlock_failed`/`aside_rejected` (`vault_unlock.ASIDE_REJECTED_NOTE`) | Aside가 잠금 해제를 받아들이지 않았습니다. Aside 비밀번호가 맞는지 사용자에게 확인하세요. |
+| 도구 결과: `failed`/`aside_state_unknown` (`vault_unlock.ASIDE_STATE_UNKNOWN_NOTE`) | Aside 금고 화면에서 잠김 여부를 읽지 못했습니다. |
+| Slack 링크 메시지: `aside_unlock`의 저장 줄 (`notify.ASIDE_STORE_LINE`) | 저장: 하지 않음(비밀번호는 Aside 금고 잠금 해제에만 쓰입니다) |
+| Slack 결과 메시지: `aside_unlock` `delivered` (`notify.ASIDE_DELIVERED_TEXT`) | 전달 완료: Aside 비밀번호를 받았습니다. 잠금 해제 결과는 대화에서 알려 드립니다. |
+| 명령 `bitwarden-unlock`, `aside-unlock`의 바로 답 (`plugin.VAULT_COMMAND_STARTED_TEXT`) | {name}를 시작했습니다. 비밀번호가 필요하면 이 대화에 입력 링크를 보내고, 결과는 이 대화에 알려 드립니다. |
+| 명령의 결과 글 (`plugin.VAULT_COMMAND_RESULT_TEXT`) | {name} 결과: {note} |
+| 명령의 결과 글: 스레드 예외 (`plugin.VAULT_COMMAND_FAILED_NOTE`) | 잠금 해제 도중 오류가 나 결과를 알 수 없습니다. |
+| `pre_tool_call` 가드: `browser_vault` `unlock`, `backend: "bitwarden"` (`plugin.BLOCK_UNLOCK_MESSAGE`) | secure-input: browser_vault unlock for Bitwarden is blocked here because this conversation cannot ask for the master password. Call secure_input_vault_unlock with target="bitwarden" instead (the user types the master password on a one-time secure page). Do not ask the user for the master password in chat. |
 
 ## 14. 실측
 
@@ -1037,6 +1369,16 @@ sweep_stale(hermes_root) -> int
 
 `security`는 사용자 검색 목록을 `$HOME` 아래에서 읽는다. 시험(conftest)은 `HOME`을 임시 폴더로 바꾸므로, 실제 `security` 시험은 진짜 홈으로 검색 목록을 비교한다.
 
+### 14.4 프로필마다 Bitwarden 로그인 상태를 나눌 수 있는가 (2026-12-03, hermes-agent `2f989f1336f`, 가짜 `bw`)
+
+물음: 프로필의 `.env`에 `BITWARDENCLI_APPDATA_DIR`를 두면, 본체 `browser_vault`의 `bw` 자식과 플러그인의 `bw` 자식이 그 값을 물려받는가. `bw`는 이 변수가 가리키는 폴더에 로그인 상태를 둔다.
+
+방법: 실제 `bw`와 Bitwarden 서버는 쓰지 않았다. 자기 환경의 `BITWARDENCLI_APPDATA_DIR` 값을 파일에 적는 셸 스크립트를 `bw`라는 이름으로 PATH 앞에 두었다. 임시 `HOME` 아래에 프로필 셋(`example-a`, `example-b`, `example-none`)을 만들고, 앞의 둘의 `.env`에만 서로 다른 폴더를 적었다. 프로필마다 프로세스 하나를 `HERMES_HOME=<그 프로필 폴더>`로 띄워 게이트웨이와 같은 함수(`hermes_cli.env_loader.load_hermes_dotenv`)로 `.env`를 읽었다. 그다음 가짜 `bw`를 세 가지 환경으로 돌렸다: 본체 Bitwarden 백엔드의 `_env(None)`(본체 `bw unlock`이 쓰는 환경), 플러그인의 `vault_unlock.bw_env(backend)`(플러그인의 `bw status`와 `bw login`이 쓰는 환경), 플러그인의 복사본 `vault_unlock.bw_env(None)`.
+
+결과: 세 환경 모두 그 프로필의 `.env`에 적은 폴더를 받았다(`example-a`는 a 폴더, `example-b`는 b 폴더). `.env`에 적지 않은 `example-none`은 셋 다 변수가 없었다. 본체와 플러그인이 찾은 `bw` 경로도 같았다.
+
+결론: 나눌 수 있다. 프로필마다 게이트웨이를 따로 띄우고 그 프로필의 `.env`에 `BITWARDENCLI_APPDATA_DIR=<그 프로필 전용 폴더>`를 두면, 본체와 플러그인의 `bw`가 같은 프로필 폴더를 본다. 한 게이트웨이 프로세스가 여러 프로필을 함께 도는 방식(multiplex)은 측정하지 않았다. 본체 `load_hermes_dotenv`의 주석은 그 방식에서 다른 프로필의 `.env`를 프로세스 환경에 넣지 않는다고 적으므로, 그때는 띄운 프로필의 값 하나를 모두가 쓸 것으로 보이지만 확인하지 못했다.
+
 ## 계획서 부록 A와 다른 점
 
 구현이 계획서 부록 A와 다른 곳은 다음 일곱 가지다. 1번부터 5번은 앞 구현 리뷰가 받아들였고, 6번은 보안 확인 3차의 지적(R3-1)으로, 7번은 그 재확인의 지적(RC-2)으로 고쳤다. 이 문서는 위의 해당 절에 구현대로 적었다.
@@ -1051,7 +1393,7 @@ sweep_stale(hermes_root) -> int
 
 ## 화면이 보여 줄 것
 
-이 절은 입력 화면(`ui/`)이 덮어쓰기, 요청 거절, 2차 인증 키, 값 규칙, 프로필 키체인 파일, 그리고 새 화면 두 개(키체인 비밀번호 바꾸기, 키체인 잠금 해제)에 관해 보여 줄 것을 모은 표다. 서버는 이미 이대로 동작한다. 새 화면 두 개는 아직 화면에 없다(`ui/`의 종류 목록에 `keychain_password`, `keychain_unlock`이 없다). 화면은 아직 옛 글을 쓰고 있다(`ui/src/lib/copy.ts`의 `overwrite`, `envExists`, `cancel`, `cancelConfirm`, `cancelYes`, `cancelled`, `otpSecretToggle`, `otpSecretLabel`). 화면 카드는 이 표대로 바꾼다. "응답"은 여는 응답(3.1절)이고, "제출 답"은 3.2절의 답이다.
+이 절은 입력 화면(`ui/`)이 덮어쓰기, 요청 거절, 2차 인증 키, 값 규칙, 프로필 키체인 파일, 그리고 새 화면 두 개(키체인 비밀번호 바꾸기, 키체인 잠금 해제)에 관해 보여 줄 것을 모은 표다. 서버는 이미 이대로 동작하고, 화면(`ui/`)도 이 표대로 보인다. 아래쪽 행은 Bitwarden 잠금 해제, Aside 금고 잠금 해제, 로그인의 Aside 금고 줄이다. "응답"은 여는 응답(3.1절)이고, "제출 답"은 3.2절의 답이다.
 
 | 화면 | 조건 | 화면이 할 일 |
 |---|---|---|
@@ -1082,6 +1424,16 @@ sweep_stale(hermes_root) -> int
 | 키체인 비밀번호 바꾸기, 키체인 잠금 해제 | 저장 중 | 다른 저장 화면과 같다: 13절의 "저장 중입니다. 이 창을 닫지 마세요."이고, 저장 중의 두 번째 보내기와 거절은 409 `saving_in_progress`다. |
 | 키체인 비밀번호 바꾸기, 키체인 잠금 해제 | 완료(`status` `saved`) | `storage.action`이 `password_changed`이면 "비밀번호를 바꿨습니다", `unlocked`이면 "잠금을 풀었습니다"를 보이고, 키체인 이름 `storage.keychain_file`을 보인다. 저장소 줄은 없다(`stores`가 빈 목록). |
 | 키체인 비밀번호 바꾸기, 키체인 잠금 해제 | 422 `storage_failed`이고 `result_unknown`이 참 | 다른 저장 화면과 같은 "저장했는지 알 수 없습니다" 끝 화면이다. `result_unknown`이 거짓이면 실패 알림을 보이고 다시 보낼 수 있게 한다. |
+| `bitwarden_unlock` | 여는 응답의 `kind`가 `bitwarden_unlock` | 제목은 "Bitwarden 잠금 해제"이고, 그 아래에 목적 한 줄(`purpose`)을 보인다. 마스터 비밀번호 칸 하나(가려진 입력, 확인 칸 없음), 보내기 버튼, "요청 거절" 버튼이 있다. "비밀번호는 저장하지 않고 Bitwarden 잠금 해제에만 씁니다"는 뜻의 한 줄을 보인다. 저장 위치 줄과 프로필 선택은 없다. 비밀번호 칸에는 글자 규칙 안내가 없다(1.3절: 앞뒤 공백도 그대로 보낸다). 보내는 평문은 `{"kind": "bitwarden_unlock", "password": "..."}` 둘뿐이다(4절). |
+| `bitwarden_unlock` | 제출 답 200 `delivered` | "비밀번호를 Hermes에 넘겼습니다. 잠금 해제 결과는 Slack 대화에서 알려 드립니다"는 뜻의 끝 화면이다. 잠금이 풀렸다고 말하지 않는다. 화면은 그 결과를 모른다(3.2절). |
+| `bitwarden_unlock` | 제출 답 400 `invalid_payload` | 서버는 1,024자를 넘었거나 줄바꿈이 들어간 비밀번호에 이 답을 준다. 화면은 비밀번호 칸 옆에 "비밀번호는 1,024자까지 넣을 수 있습니다."를 보이고 다시 넣게 한다. 가려진 칸은 줄바꿈을 받지 않으므로 화면은 줄바꿈을 따로 막거나 말하지 않는다. 실패로 센다(5번째이면 429 `too_many_attempts`). |
+| `aside_unlock` | 여는 응답의 `kind`가 `aside_unlock` | 제목은 "Aside 금고 잠금 해제"이고, 그 아래에 목적 한 줄(`purpose`)을 보인다. 잠긴 금고 계정(`target.aside.choices`)이 둘 이상이면 금고 계정마다 프로필 이름들(`profiles`)과 그 뒤 괄호 안의 계정(`account`, 보통 이메일)을 보이고 하나를 고르게 한다. `selected`가 있으면 처음부터 그것이 골라져 있다. 하나뿐이면 고르는 칸 없이 제목 바로 아래, 목적 줄 위에 "Aside 금고"와 그 프로필 이름과 계정을 보인다(키체인 잠금 해제의 제목, 키체인 이름, 목적 순서와 같다). Aside 비밀번호 칸 하나(가려진 입력, 확인 칸 없음), 보내기 버튼, "요청 거절" 버튼이 있다. "비밀번호는 저장하지 않고 Aside 금고 잠금 해제에만 씁니다"는 뜻의 한 줄을 보인다. 보내는 평문은 `{"kind": "aside_unlock", "password": "...", "aside_vault": "<고른 id>"}` 셋뿐이다(4절). 금고 계정을 고르지 않고 보내면 보내지 않고 선택 칸 아래에 "Aside 금고를 고르세요."를 보인다. |
+| 사이트 로그인 | `target.stores`에 `aside_vault` 줄이 있음(2.1절) | 저장 위치 줄 "Aside 금고"를 Hermes vault 줄 아래에 보인다. 두 줄 모두 켜고 끌 수 있고, 적어도 하나는 켜져 있어야 보낼 수 있다. 줄이 `available` 거짓이면 그 줄을 켤 수 없게 하고 사유(예: `aside_not_running`이면 "Aside 앱이 떠 있지 않습니다")를 보인다. |
+| 사이트 로그인 | Aside 금고 줄이 켜져 있고 `target.aside.choices`가 둘 이상 | 금고 계정마다 프로필 이름들(`profiles`)과 그 뒤 괄호 안의 계정(`account`)을 한 항목으로 보이고 하나를 고르게 한다. 같은 금고 계정을 쓰는 프로필은 이미 한 항목으로 묶여 있다. `selected`가 있으면 처음부터 골라져 있다. 고르지 않고 보내면 보내지 않고 선택 칸 아래에 "Aside 금고를 고르세요."를 보인다. 고른 `id`를 제출의 `aside_vault`로 보낸다(4절). 하나뿐이면 고르는 칸 없이 그 `id`를 보낸다. 줄이 꺼져 있으면 `aside_vault`를 보내지 않는다. |
+| 사이트 로그인 | Aside 금고 줄이 켜져 있고, `target.aside.overwrite`가 참이고, 고른 금고 계정의 `count`가 1 이상 | 보내기 버튼 바로 위에 "Aside 금고: 같은 아이디의 로그인이 있으면 덮어씁니다."를 보인다. 서버도 이때만 고치기를 허락한다(6.5절). 그 밖에는 이 글이 없다. |
+| 사이트 로그인 | 저장 완료, Aside 금고 줄 | `saved` 참이면 넣었는지 고쳤는지(`replaced`)를 보이고, `saved`가 `null`이면 "Aside 금고에 저장됐는지 알 수 없습니다. Aside 금고에서 직접 확인하세요"를 보인다. `saved` 거짓이면 10절 풀이의 뜻을 보인다. |
+| `aside_unlock` | 제출 답 200 `delivered` | "비밀번호를 Hermes에 넘겼습니다. 잠금 해제 결과는 Slack 대화에서 알려 드립니다"는 뜻의 끝 화면이다. 잠금이 풀렸다고 말하지 않는다. |
+| `aside_unlock` | 제출 답 400 `invalid_payload` | `bitwarden_unlock`의 같은 답과 같다: 비밀번호 칸 옆에 "비밀번호는 1,024자까지 넣을 수 있습니다."를 보이고 다시 넣게 한다. 실패로 센다(5번째이면 429 `too_many_attempts`). |
 
 
 ## README에 들어갈 사실
@@ -1103,3 +1455,32 @@ README 카드는 이 목록만 보고 설치 절과 키체인 절을 쓴다. 근
 13. 에이전트는 키체인 값을 쓰는 명령을 돌리기 전에 잠금 해제 도구 `secure_input_keychain_unlock`을 먼저 부른다. 처음 비밀번호인 동안에는 이 도구가 사람에게 묻지 않고 연다. 도구 결과에는 값과 비밀번호가 없다.
 14. 비밀번호를 프로필 이름으로 되돌리면 처음 상태로 돌아간다(상태 `initial`). 그 뒤에는 잠겨도 플러그인이 다시 스스로 연다.
 15. 새 도구 이름은 `secure_input_request`의 `kind="keychain_password"`와 `secure_input_keychain_unlock` 둘이고, 새 명령은 `/secure-input keychain-password`와 `/secure-input keychain-unlock` 둘이다. 두 명령은 `--purpose`만 받는다.
+
+Bitwarden 잠금 해제(11.8절, 14.4절)에 관한 사실:
+
+16. Slack 같은 대화에서는 Hermes 본체가 Bitwarden 마스터 비밀번호를 물을 수 없다. 에이전트가 `secure_input_vault_unlock`(`target="bitwarden"`)을 부르면 사용자는 일회용 링크에서 마스터 비밀번호를 넣는다. 비밀번호는 Hermes가 Bitwarden CLI(`bw unlock`)에 한 번 넘기고 어디에도 저장하지 않는다. 잠금이 풀린 상태는 그 Hermes 프로세스의 메모리에만 있고, 마지막으로 쓴 뒤 30분이 지나면 다시 잠긴다.
+17. 이 장비에 Bitwarden CLI `bw`가 있어야 한다(예: `brew install bitwarden-cli`). 다른 곳에 있으면 본체 설정 `vault.bitwarden.binary_path`에 경로를 둔다.
+18. 처음 한 번은 `bw`가 Bitwarden 계정에 로그인해야 한다. 플러그인은 개인 API 키로 로그인한다. API 키는 Bitwarden 웹 금고의 계정 설정 > 보안 > 키에서 만든다. client_id와 client_secret을 플러그인 키체인 항목 `bitwarden-client-id`, `bitwarden-client-secret`(프로필 키체인 `hermes-<프로필>`)에 넣어 두면 된다. 에이전트가 없는 값을 `secure_input_request(kind="api_key", stores=[키체인만])`로 받아 간다. 두 값은 `bw login`의 자식 환경에만 들어간다.
+19. 기본 서버(bitwarden.com, 미국)가 아니면 첫 로그인 전에 `bw config server <주소>`를 한 번 돌린다(예: 유럽 `https://vault.bitwarden.eu`, 자체 서버 주소). 플러그인은 서버 주소를 정하지 않는다.
+20. 프로필마다 Bitwarden 로그인 상태를 나눌 수 있다(14.4절 측정). 방법은 프로필마다 게이트웨이를 따로 띄우고, 그 프로필의 `.env`에 `BITWARDENCLI_APPDATA_DIR=<그 프로필 전용 폴더>`를 두는 것이다. 본체의 `bw` 자식과 플러그인의 `bw` 자식이 둘 다 그 값을 물려받는다. 두지 않으면 같은 macOS 사용자의 모든 프로필이 `~/Library/Application Support/Bitwarden CLI/`의 한 로그인 상태를 쓴다. 한 게이트웨이 프로세스가 여러 프로필을 함께 도는 방식(multiplex)에서는 나눠지는지 측정하지 않았다(확인 못함).
+21. 설정 `intercept_core_unlock`(기본 켜짐)은 본체 `browser_vault action=unlock backend=bitwarden` 호출을 막고 에이전트에게 `secure_input_vault_unlock`을 쓰라고 알린다. 끄려면 `hermes config set plugins.entries.secure-input.settings.intercept_core_unlock false`.
+
+Aside 금고 잠금 해제(11.9절)와 명령 두 개(11.6절)에 관한 사실:
+
+22. Aside 브라우저의 금고(Aside Vault)가 잠기면 Aside 브라우저 자동화가 저장된 로그인을 자동 입력하지 못한다. 에이전트가 `secure_input_vault_unlock`(`target="aside"`)을 부르면 플러그인은 먼저 키체인에 든 Aside 비밀번호로 열기를 한 번 해 보고, 없거나 틀리면 일회용 링크를 보낸다. 사용자는 그 링크에서 Aside 비밀번호를 넣는다. 비밀번호는 저장하지 않는다.
+23. 키체인 값을 먼저 쓰려면 Aside 비밀번호가 든 기존 로그인 키체인 항목을 허용 목록 `keychain_items`에 올리고, 그 `id`를 설정 `aside_password_keychain_item`에 둔다(`hermes config set plugins.entries.secure-input.settings.aside_password_keychain_item <허용 목록 id>`). Aside 프로필이 금고 계정 여럿에 연결돼 있으면 `{"<금고 식별자>": "<허용 목록 id>"}` 표로 둔다. 금고 식별자는 도구 결과의 `vaults[].id`(8자)다. 링크로 받은 값은 키체인에 쓰지 않는다.
+24. Aside 앱이 떠 있어야 한다. 플러그인은 Aside 앱을 띄우지 않는다. 앱이 떠 있지 않으면 도구는 `unavailable`/`aside_not_running`으로 끝난다.
+25. 금고 화면을 열면 Aside가 그 화면에 보인 항목의 비밀번호를 `~/Library/Caches/Aside/<프로필 폴더>/Cache/Cache_Data/`에 평문으로 남긴다. 플러그인은 금고 화면을 연 동작마다 그 동작이 만든 금고 캐시 파일만 지운다. 그 전부터 있던 캐시 파일은 건드리지 않는다.
+26. Aside 금고가 스스로 다시 잠기는 시간은 Aside 설정을 따른다. 플러그인이 정하지 않는다. 열린 상태는 Aside 앱 안에 있어 같은 Aside를 쓰는 모든 대화와 프로그램이 함께 쓴다.
+27. 사람이 직접 링크를 띄우는 명령은 `/secure-input bitwarden-unlock`과 `/secure-input aside-unlock`이다(Slack에서는 `!secure-input bitwarden-unlock`, `!secure-input aside-unlock`). 두 명령은 `--purpose`만 받는다. 명령은 곧바로 시작했다고 답하고, 비밀번호가 필요하면 링크를 보내고, 끝나면 결과를 그 대화에 알린다.
+28. 명령으로 연 Bitwarden 금고는 같은 Hermes 프로세스의 같은 프로필에서 에이전트도 쓴다. 마지막으로 쓴 뒤 30분이 지나면 다시 잠긴다. 명령을 친 대화의 세션이 끝날 때 함께 잠기는지는 게이트웨이가 명령 처리에 세션을 묶는지에 달려 있다(11.6절).
+
+로그인을 Aside 금고에 저장하기(2.1절, 9.4절)에 관한 사실:
+
+29. 이 장비에 Aside가 있고 금고가 연결된 프로필이 있으면, 사이트 로그인 입력 페이지에 저장 위치 "Aside 금고"가 Hermes vault 아래에 하나 더 보인다. 기본으로는 Hermes vault만 켜져 있고, 사람이 둘 다 켜면 한 번 넣은 로그인이 두 곳에 함께 저장된다. 끄려면 `hermes config set plugins.entries.secure-input.settings.aside_vault_enabled false`.
+30. Aside 금고는 브라우저 프로필이 아니라 프로필에 연결된 금고 계정 단위다. 금고 계정이 둘 이상이면 페이지에서 고른다. 같은 금고 계정을 쓰는 프로필은 한 항목으로 묶여 보인다.
+31. 고른 금고 계정에 같은 사이트, 같은 아이디의 항목이 있으면 플러그인은 쓰지 않는다. 덮어쓰려면 에이전트가 `overwrite=true`로 요청해야 하고, 그때는 그 항목의 비밀번호만 고친다(2차 인증 키는 고치지 않는다). 같은 아이디 항목이 둘 이상이면 고치지 않는다.
+32. 금고가 잠겨 있으면 플러그인은 설정 `aside_password_keychain_item`의 키체인 값으로 한 번 연다. 그 설정이 없거나 값이 틀리면 저장하지 않고, 결과 글이 `secure_input_vault_unlock`을 먼저 부르라고 알린다.
+33. 저장 여부는 Aside 금고의 감사 로그로만 판단한다. 정한 시간 안에 기록이 없으면 "저장됐는지 알 수 없음"으로 알린다. 실패로 단정하지 않는다. Aside는 명령이 끝난 뒤에도 저장을 마칠 수 있기 때문이다.
+34. 저장할 때 Aside가 브라우저 캐시에 평문으로 남기는 파일(금고 항목 응답, 비밀번호 노출 확인 주소)은 그 저장이 만든 것만 지운다. 지우지 못하면 결과 글이 알린다.
+35. 동기화가 켜진 금고 계정(`sync` 참)에 저장하면 그 항목의 암호화된 사본이 Aside 서버로 간다. 이것은 Aside 금고 자체의 동작이고 플러그인이 끌 수 없다. `secure_input_check`는 금고 계정마다 `sync`를 보인다(입력 페이지는 보이지 않는다).

@@ -4,7 +4,7 @@
 import type { SubmitBody } from './crypto'
 import { isKeychainFileKind, type Kind, type OpenResponse, type SubmitResult } from './types'
 
-const KINDS: Kind[] = ['api_key', 'login', 'otp_code', 'secret', 'keychain_password', 'keychain_unlock']
+const KINDS: Kind[] = ['api_key', 'login', 'otp_code', 'secret', 'keychain_password', 'keychain_unlock', 'bitwarden_unlock', 'aside_unlock']
 
 export class ApiError extends Error {
   readonly status: number
@@ -50,6 +50,23 @@ function toError(status: number, data: Record<string, unknown> | null): ApiError
   return new ApiError(status, code, message, data)
 }
 
+/**
+ * target.aside (protocol 2, 3.1): 1-20 vault accounts, each with a string id, a list of profile names and an account.
+ * The page needs it for aside_unlock and for a login whose stores have the aside_vault row, and only then.
+ */
+function asideOk(a: unknown): boolean {
+  const aside = a as Record<string, unknown> | undefined
+  if (!aside || !Array.isArray(aside.choices) || aside.choices.length < 1) return false
+  return (aside.choices as Record<string, unknown>[]).every(
+    (c) =>
+      !!c &&
+      typeof c.id === 'string' &&
+      Array.isArray(c.profiles) &&
+      (c.profiles as unknown[]).every((p) => typeof p === 'string') &&
+      typeof c.account === 'string',
+  )
+}
+
 export function isOpenResponse(d: unknown): d is OpenResponse {
   if (!d || typeof d !== 'object') return false
   const o = d as Record<string, unknown>
@@ -73,6 +90,8 @@ export function isOpenResponse(d: unknown): d is OpenResponse {
     typeof t.profile === 'string' &&
     Array.isArray(t.profiles) &&
     Array.isArray(t.stores) &&
+    // aside_unlock, and a login with the Aside vault row, name their vault accounts (protocol 2).
+    (!(o.kind === 'aside_unlock' || (t.stores as Record<string, unknown>[]).some((r) => r?.store === 'aside_vault')) || asideOk(t.aside)) &&
     (defaultKeychain === undefined || defaultKeychain === null || typeof defaultKeychain === 'string') &&
     typeof o.server_public_key === 'string' &&
     typeof o.sid === 'string' &&

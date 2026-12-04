@@ -90,7 +90,8 @@ class BrowserClient:
         dict as given."""
         assert self.opened is not None, "open() first"
         if (auto_stores and isinstance(plaintext, dict) and "stores" not in plaintext
-                and plaintext.get("kind") not in ("otp_code", "keychain_password", "keychain_unlock")):
+                and plaintext.get("kind") not in ("otp_code", "keychain_password", "keychain_unlock",
+                                                  "bitwarden_unlock", "aside_unlock")):
             plaintext = dict(plaintext, stores=selected_stores(self.opened))
         return encrypt_submission(self.opened, plaintext)
 

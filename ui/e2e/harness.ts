@@ -131,7 +131,8 @@ export async function mockServer(page: Page, scenario: Scenario, opts: MockOptio
     if (next) return route.fulfill(json(next.status, next.body))
     if (!plaintext) return route.fulfill(json(400, { ok: false, error_code: 'decrypt_failed', message: '복호화하지 못했습니다.' }))
     const stores = Array.isArray(plaintext.stores) ? (plaintext.stores as string[]) : []
-    return route.fulfill(json(200, successFor(s, stores, String(plaintext.target_profile ?? ''), opts.successLines)))
+    const vault = typeof plaintext.aside_vault === 'string' ? plaintext.aside_vault : null
+    return route.fulfill(json(200, successFor(s, stores, String(plaintext.target_profile ?? ''), opts.successLines, vault)))
   })
 
   await page.route(`**${PAGE_PATH}api/cancel`, async (route) => {

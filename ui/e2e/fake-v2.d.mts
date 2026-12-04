@@ -1,7 +1,7 @@
 // Types for fake-v2.mjs (the module is plain JavaScript so e2e/server.mjs can run it under node).
 
 export type ScenarioBody = {
-  kind: 'api_key' | 'login' | 'otp_code' | 'secret' | 'keychain_password' | 'keychain_unlock'
+  kind: 'api_key' | 'login' | 'otp_code' | 'secret' | 'keychain_password' | 'keychain_unlock' | 'bitwarden_unlock' | 'aside_unlock'
   purpose: string
   label: string
   requester: { type: 'agent' | 'user'; profile: string }
@@ -15,8 +15,13 @@ export type ScenarioBody = {
     overwrite?: boolean
     existing_identifiers?: string[]
     keychain_file?: { name: string; exists: boolean; needs_current: boolean }
+    aside?: {
+      choices: { id: string; profiles: string[]; account: string; sync: boolean; count?: number | null }[]
+      selected: string | null
+      overwrite?: boolean
+    }
     stores: {
-      store: 'env' | 'hermes_vault' | 'keychain'
+      store: 'env' | 'hermes_vault' | 'aside_vault' | 'keychain'
       selected: boolean
       fixed: boolean
       by: 'agent' | 'history' | 'default' | null
@@ -42,7 +47,8 @@ export type ScenarioBody = {
   }
 }
 
-export type ScenarioName = 'A' | 'A2' | 'A3' | 'B' | 'B2' | 'B3' | 'C' | 'D' | 'D2' | 'D3' | 'E' | 'E2' | 'F'
+export type ScenarioName =
+  | 'A' | 'A2' | 'A3' | 'B' | 'B2' | 'B3' | 'B4' | 'B5' | 'B6' | 'C' | 'D' | 'D2' | 'D3' | 'E' | 'E2' | 'F' | 'G' | 'H' | 'H2'
 export const SCENARIOS: Record<ScenarioName, ScenarioBody>
 export function savedLine(s: ScenarioBody, store: string, profile: string): Record<string, unknown>
 export function storageFor(s: ScenarioBody, lines: Record<string, unknown>[]): Record<string, unknown>
@@ -51,4 +57,5 @@ export function successFor(
   stores: string[],
   profile: string,
   lines?: Record<string, Record<string, unknown>>,
+  vault?: string | null,
 ): { ok: true; result: Record<string, unknown> }

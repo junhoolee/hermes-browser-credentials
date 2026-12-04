@@ -159,6 +159,10 @@ def _isolated_home(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("HERMES_HOME", str(home / ".hermes-not-used"))
     monkeypatch.setenv("PYTHONDONTWRITEBYTECODE", "1")
     monkeypatch.delenv("SECURE_INPUT_TAILSCALE_BIN", raising=False)
+    # Never the real Aside: no executable unless a test sets the fake (tests/helpers/fake_aside.py).
+    monkeypatch.setenv("SECURE_INPUT_ASIDE_BIN", str(home / "no-aside"))
+    for name in ("SECURE_INPUT_ASIDE_HOME", "SECURE_INPUT_ASIDE_CACHE_DIR", "SECURE_INPUT_ASIDE_SUPPORT_DIR"):
+        monkeypatch.delenv(name, raising=False)
     # The check tool's keychain_file looks at a keychain folder: never the real ~/Library/Keychains in a test.
     from secure_input import plugin as _plugin
     monkeypatch.setattr(_plugin, "KEYCHAIN_DIR", str(home / "no-keychains"))

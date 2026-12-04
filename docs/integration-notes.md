@@ -76,7 +76,7 @@ Slack으로 나가는 내용: 링크, 목적 문구, 종류, 이름표, 대상 �
      목록을 따른다(`~/.hermes/plugins/kanban-bgwait/__init__.py:108-112` 주석).
   4. 다른 프로필(예: worker)에서도 쓰려면 그 프로필 설정에서도 2를 한다.
 - 선택 설정(기본 true): `plugins.entries.secure-input.settings.intercept_core_code_prompt`,
-  `plugins.entries.secure-input.settings.intercept_core_save_login`. `ctx.get_config`가 `settings` 아래를 읽고
+  `plugins.entries.secure-input.settings.intercept_core_save_login`, `plugins.entries.secure-input.settings.intercept_core_unlock`. `ctx.get_config`가 `settings` 아래를 읽고
   (`hermes_cli/plugins_context.py:75`), 같은 이름을 `plugins.entries.secure-input.<key>`에 직접 써도 읽는다.
 
 로드 확인: `scripts/plugin_load_check.py`(임시 HOME/HERMES_HOME, 본체 로더 `discover_plugins`)가 도구 2개, 명령,
@@ -103,6 +103,36 @@ Slack으로 나가는 내용: 링크, 목적 문구, 종류, 이름표, 대상 �
   적었다(`tests/test_plugin.py::test_request_description_names_three_blocked_cases_and_no_chat`).
 - 테스트: `tests/test_blocked_path.py`(Slack 턴 조건에서 본체 `save_login`은 `prompt_unavailable`과 `hermes vault add`
   안내를 돌려주고, 우리 훅은 막고 안내하며, 설정을 끄면 개입하지 않는다), `tests/test_plugin_load.py`(본체 지시 경로).
+
+## 4.1 Bitwarden 잠금 해제 (`secure_input_vault_unlock`, 2026-12-03, hermes-agent HEAD `2f989f1336f`)
+
+본체 `tools/browser_vault_tool.py:312` `browser_vault_unlock`은 물음 콜백(`agent/vault_backends/unlock.py:39-45`의
+`set_unlock_prompt_callback`, `get_unlock_prompt_callback`, 스레드별 자리)으로 마스터 비밀번호를 받는다. 메시징 대화에는
+이 콜백이 설치되지 않는다(`gateway/session_vault_prompt.py`는 일회용 코드 물음만 설치한다). 그래서 Slack에서는
+`unlock_unavailable`로 끝난다. 플러그인은 `secure_input_enter_code`와 같은 방식으로 그 자리에 자기 링크 물음을 끼운다
+(`secure_input/vault_unlock.py`, `docs/protocol.md` 11.8절).
+
+- 공개 이름: `agent.vault_backends.base.enabled_backends`(`base.py:138`), `agent.vault_backends.unlock.is_unlocked`(`:243`),
+  `set_unlock_prompt_callback`, `get_unlock_prompt_callback`, `ctx.dispatch_tool`(`hermes_cli/plugins_context.py:485`).
+  `dispatch_tool`은 `tools.registry.registry.dispatch`를 부르고 `pre_tool_call`을 거치지 않는다. 그래서 플러그인의 가드
+  (`intercept_core_unlock`)가 플러그인 자신의 호출은 막지 않는다(`tests/test_vault_unlock_bitwarden.py::test_dispatch_tool_does_not_run_pre_tool_call`).
+- 기대는 본체 비공개 이름:
+  - `agent/vault_backends/bitwarden.py:41` `BitwardenLoginBackend._bw()`: 플러그인이 `bw status`, `bw login`에 쓰는
+    실행 파일. 없거나 깨지면 같은 규칙(설정 `vault.bitwarden.binary_path`, 없으면 PATH의 `bw`)의 복사본을 쓴다.
+  - `agent/vault_backends/bitwarden.py:48` `BitwardenLoginBackend._env(None)`: 플러그인의 `bw` 자식 환경. 깨지면 복사본
+    `secure_input.vault_unlock.BW_ENV_KEEP`을 쓴다. 본체와 같은 데이터 폴더(`BITWARDENCLI_APPDATA_DIR`, `HOME`)를 봐야
+    본체의 `bw unlock`이 플러그인이 로그인시킨 상태를 쓴다.
+  - `agent/vault_backends/bitwarden.py:28` `_ENV_KEEP`: 시험만 읽는다(복사본과 같은지 비교,
+    `test_env_keep_copy_matches_core`).
+  - `tools/approval_context.py:229` `_no_user_can_answer`: 시험만 바꿔 끼운다(사람이 답할 수 없는 대화의 흉내).
+- 본체 답의 읽기: `success`, `already_unlocked`, `error_type`(`unlock_cancelled`, `unlock_failed`, `unlock_unavailable`),
+  `error`가 "No unlockable vault backend"로 시작하는지, `error`에 "not logged in"이 있는지(`bitwarden.py:66-69`).
+  본체의 `error` 글은 도구 결과에 옮기지 않는다.
+- 토큰과 시간: 세션 토큰은 본체 프로세스 메모리에만 있고(`unlock.py` 머리 주석), 마지막 사용 뒤 30분(`unlock.py:29`
+  `_IDLE_TTL_S`)에 버려진다. 플러그인은 토큰을 보지 않는다.
+- 프로필별 로그인 상태: 게이트웨이가 `.env`를 읽는 함수는 `hermes_cli/env_loader.py:748` `load_hermes_dotenv`다. 프로필마다
+  게이트웨이를 따로 띄우면 그 프로필 `.env`의 `BITWARDENCLI_APPDATA_DIR`이 본체와 플러그인의 `bw` 자식에 모두 간다
+  (`docs/protocol.md` 14.4절 측정). multiplex 게이트웨이는 측정하지 않았다.
 
 ## 5. 그 밖의 결정
 

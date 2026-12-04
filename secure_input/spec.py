@@ -9,7 +9,7 @@ from typing import Any, Optional
 from urllib.parse import urlsplit
 
 from .config import (KEYCHAIN_FILE_KINDS, KEYCHAIN_ID_RE, KEYCHAIN_NAME_RE, KIND_DEFAULT_STORES, KIND_STORES, KINDS,
-                     MAX_KEYCHAIN_ITEMS, STORE_NAMES)
+                     MAX_KEYCHAIN_ITEMS, OPTIONAL_STORES, STORE_NAMES)
 from .profiles import PROFILE_NAME_RE
 from .validation import ENV_VAR_RE, check_env_var_name, has_format_char, is_clean_single_line, is_reason_text
 HOSTNAME_RE = re.compile(r"^(?=.{1,253}$)([A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)(\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$")
@@ -46,16 +46,23 @@ class KeychainItemError(SpecError):
 
 # --- store rows (plan 2.3, appendix A.5, A.6) -----------------------------------------------------------------
 
-def build_store_rows(kind: str, stores: Optional[list] = None, *, history=()) -> list[dict]:
+def offered_stores(kind: str, *, aside: bool = False) -> tuple:
+    """The stores a request of ``kind`` offers: the kind's stores, the optional ones (``OPTIONAL_STORES``, the
+    login's ``aside_vault``) only when ``aside`` (this machine can use the Aside vault, docs/protocol.md 2.1)."""
+    return tuple(s for s in KIND_STORES[kind] if s not in OPTIONAL_STORES or aside)
+
+
+def build_store_rows(kind: str, stores: Optional[list] = None, *, history=(), aside: bool = False) -> list[dict]:
     """The ``RequestSpec.stores`` rows of ``kind`` from the agent's ``stores`` argument (``None`` = omitted).
 
     Refused (``SpecError("stores", ...)``): a non-list, an empty list, an unknown store name, a store the kind
     cannot use, a store named twice, an item with other keys than ``store``, ``reason``, ``needed``, a ``reason``
     that is not one clean line of 1-120 characters, a non-boolean ``needed``. ``history`` lists the stores this
-    credential was saved to before (``placements``); it preselects rows for ``api_key`` only."""
+    credential was saved to before (``placements``); it preselects rows for ``api_key`` only. ``aside``: the login's
+    ``aside_vault`` row is offered (:func:`offered_stores`); without it naming ``aside_vault`` is refused."""
     if kind not in KIND_STORES:
         raise SpecError("kind", "must be api_key, login, secret or otp_code")
-    allowed = KIND_STORES[kind]
+    allowed = offered_stores(kind, aside=aside)
     agent: dict[str, tuple] = {}
     if stores is not None:
         if not isinstance(stores, (list, tuple)):
@@ -68,8 +75,10 @@ def build_store_rows(kind: str, stores: Optional[list] = None, *, history=()) ->
             name = item["store"]
             if not isinstance(name, str) or name not in STORE_NAMES:
                 raise SpecError("stores", "unknown store")
-            if name not in allowed:
+            if name not in KIND_STORES[kind]:
                 raise SpecError("stores", "this kind cannot use that store")
+            if name not in allowed:
+                raise SpecError("stores", "this machine cannot use that store")
             if name in agent:
                 raise SpecError("stores", "a store is named twice")
             reason, needed = item.get("reason"), item.get("needed", False)
@@ -97,8 +106,8 @@ def build_store_rows(kind: str, stores: Optional[list] = None, *, history=()) ->
     return rows
 
 
-def _check_store_rows(kind: str, rows) -> None:
-    allowed = KIND_STORES[kind]
+def _check_store_rows(kind: str, rows, *, aside: bool = False) -> None:
+    allowed = offered_stores(kind, aside=aside)
     if not isinstance(rows, list) or len(rows) != len(allowed):
         raise SpecError("stores", "must list every store of the kind")
     for name, row in zip(allowed, rows):
@@ -227,6 +236,53 @@ def _check_keychain(kind: str, kc) -> None:
         raise SpecError("keychain", "not a name plan 3.2 allows")
 
 
+# --- the Aside vault field (docs/protocol.md 2) ---------------------------------------------------------------
+
+ASIDE_FIELD_KINDS = ("aside_unlock", "login")  # kinds whose spec carries ``aside`` (login: with its aside_vault row)
+ASIDE_CHOICE_KEYS = ("id", "profiles", "account", "sync")
+# login: each choice also says how many items of that vault account are for the site's host (``count``, or null).
+ASIDE_LOGIN_CHOICE_KEYS = ASIDE_CHOICE_KEYS + ("count",)
+ASIDE_ID_RE = re.compile(r"^[0-9a-f]{8}$")
+ASIDE_MAX_CHOICES = 20
+ASIDE_MAX_PROFILES = 20
+
+
+def _check_aside(value, kind: str = "aside_unlock") -> None:
+    """``{"choices": [{"id", "profiles", "account", "sync"}...], "selected": <id or null>}``: 1-20 choices with
+    distinct 8-hex ids, profile labels and the account as clean single lines, ``sync`` a boolean; ``selected`` one
+    of the ids or null, and the only id when there is one choice. A ``login`` choice also has ``count`` (an integer
+    from 0, or null). Never echoes a value in the error."""
+    if not isinstance(value, dict) or set(value) != {"choices", "selected"}:
+        raise SpecError("aside", "must be {choices, selected}")
+    keys = ASIDE_LOGIN_CHOICE_KEYS if kind == "login" else ASIDE_CHOICE_KEYS
+    choices, selected = value["choices"], value["selected"]
+    if not isinstance(choices, list) or not 1 <= len(choices) <= ASIDE_MAX_CHOICES:
+        raise SpecError("aside", f"choices must list 1-{ASIDE_MAX_CHOICES} vault accounts")
+    ids = []
+    for c in choices:
+        if not isinstance(c, dict) or set(c) != set(keys):
+            raise SpecError("aside", "each choice is {" + ", ".join(keys) + "}")
+        if kind == "login" and c["count"] is not None and (
+                not isinstance(c["count"], int) or isinstance(c["count"], bool) or c["count"] < 0):
+            raise SpecError("aside", "count must be an integer from 0 or null")
+        if not isinstance(c["id"], str) or not ASIDE_ID_RE.fullmatch(c["id"]) or c["id"] in ids:
+            raise SpecError("aside", "choice ids are distinct 8 hex digits")
+        profiles = c["profiles"]
+        if not isinstance(profiles, list) or len(profiles) > ASIDE_MAX_PROFILES or not all(
+                isinstance(p, str) and p.strip() and len(p) <= 100 and is_clean_single_line(p) for p in profiles):
+            raise SpecError("aside", "profiles must be a list of one-line labels")
+        account = c["account"]
+        if not isinstance(account, str) or len(account) > 320 or (account and not is_clean_single_line(account)):
+            raise SpecError("aside", "account must be one line")
+        if not isinstance(c["sync"], bool):
+            raise SpecError("aside", "sync must be true or false")
+        ids.append(c["id"])
+    if selected is not None and selected not in ids:
+        raise SpecError("aside", "selected must be one of the choices or null")
+    if len(ids) == 1 and selected != ids[0]:
+        raise SpecError("aside", "with one choice, selected is that choice")
+
+
 def _is_https_origin(value: Any) -> bool:
     if not isinstance(value, str) or not value.startswith("https://"):
         return False
@@ -290,11 +346,17 @@ class RequestSpec:
     keychain: Optional[dict] = field(default=None, hash=False)
     # The requester agreed to overwrite a value that is already there (docs/protocol.md 2). otp_code: always false.
     overwrite: bool = False
+    # aside_unlock (docs/protocol.md 2): {"choices": [{"id", "profiles", "account", "sync"}...], "selected"}. The
+    # account (an e-mail) is only for the page's open answer, so the field is kept out of repr().
+    aside: Optional[dict] = field(default=None, hash=False, repr=False)
+    # login with the aside_vault row: {vault id: {"service", "account"}} of the allow-list keychain item that holds
+    # that vault account's Aside password (setting aside_password_keychain_item). Never a value; never on the page.
+    aside_keychain: Optional[dict] = field(default=None, hash=False, repr=False)
 
     def __post_init__(self):
         if self.kind in KIND_STORES:
             if self.stores is None:
-                object.__setattr__(self, "stores", build_store_rows(self.kind, None))
+                object.__setattr__(self, "stores", build_store_rows(self.kind, None, aside=self._offers_aside()))
             if self.keychain is None and self.kind == "api_key":
                 object.__setattr__(self, "keychain", resolve_keychain("api_key", None, env_var=self.env_var))
         self._validate()
@@ -305,7 +367,8 @@ class RequestSpec:
         if not isinstance(data, dict):
             raise SpecError("spec", "must be an object")
         known = {"kind", "purpose", "label", "requester", "target_profile", "profile_editable",
-                 "hermes_root", "env_var", "origin", "site", "stores", "keychain", "overwrite"}
+                 "hermes_root", "env_var", "origin", "site", "stores", "keychain", "overwrite", "aside",
+                 "aside_keychain"}
         unknown = set(data) - known
         if unknown:
             raise SpecError(sorted(unknown)[0], "unknown field")
@@ -313,6 +376,14 @@ class RequestSpec:
             if req not in data:
                 raise SpecError(req, "required")
         return cls(**{k: data.get(k) for k in known if k != "overwrite" or k in data})
+
+    def _offers_aside(self) -> bool:
+        """A login with the ``aside`` field offers the ``aside_vault`` store (docs/protocol.md 2.1)."""
+        return self.kind == "login" and self.aside is not None
+
+    def aside_ids(self) -> list[str]:
+        """The vault ids the page may send back (``aside.choices[].id``); ``[]`` without the field."""
+        return [c["id"] for c in (self.aside or {}).get("choices") or []]
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -376,6 +447,31 @@ class RequestSpec:
         elif self.site is not None:
             raise SpecError("site", "only allowed for otp_code")
 
+        if self.kind in ("bitwarden_unlock", "aside_unlock"):  # docs/protocol.md 2: the requester's session only
+            if self.profile_editable:
+                raise SpecError("profile_editable", f"must be false for {self.kind}")
+            if self.target_profile != r["profile"]:
+                raise SpecError("target_profile", "must be the requesting profile")
+            if self.overwrite:
+                raise SpecError("overwrite", f"must be false for {self.kind}")
+        if self.kind == "aside_unlock":
+            _check_aside(self.aside)
+        elif self.kind == "login":
+            if self.aside is not None:
+                _check_aside(self.aside, "login")
+            if (self.aside is not None) != any(isinstance(r, dict) and r.get("store") == "aside_vault"
+                                               for r in (self.stores or [])):
+                raise SpecError("aside", "a login has the aside field exactly when it has the aside_vault row")
+        elif self.aside is not None:
+            raise SpecError("aside", "only allowed for aside_unlock and login")
+        if self.aside_keychain is not None:
+            ak, ids = self.aside_keychain, self.aside_ids()
+            if self.kind != "login" or self.aside is None or not isinstance(ak, dict) or any(
+                    k not in ids or not isinstance(v, dict) or set(v) != {"service", "account"}
+                    or not all(isinstance(v[x], str) and v[x] and is_clean_single_line(v[x])
+                               for x in ("service", "account")) for k, v in ak.items()):
+                raise SpecError("aside_keychain", "must be {vault id: {service, account}} of a login's choices")
+
         if self.kind in KEYCHAIN_FILE_KINDS:  # docs/protocol.md 2: only the requesting profile's keychain file
             if self.profile_editable:
                 raise SpecError("profile_editable", "must be false for keychain_password and keychain_unlock")
@@ -384,7 +480,7 @@ class RequestSpec:
             if self.overwrite:
                 raise SpecError("overwrite", "must be false for keychain_password and keychain_unlock")
 
-        _check_store_rows(self.kind, self.stores)
+        _check_store_rows(self.kind, self.stores, aside=self._offers_aside())
         if "keychain" in KIND_STORES[self.kind]:
             _check_keychain(self.kind, self.keychain)
         elif self.keychain is not None:

@@ -5,7 +5,7 @@ import { readFileSync } from 'node:fs'
 
 export const SCENARIOS = JSON.parse(readFileSync(new URL('./fixtures.json', import.meta.url), 'utf8'))
 
-const ORDER = ['env', 'hermes_vault', 'keychain']
+const ORDER = ['env', 'hermes_vault', 'aside_vault', 'keychain']
 
 /** One store result line (A.8) for a store that saved. */
 export function savedLine(s, store, profile) {
@@ -16,6 +16,11 @@ export function savedLine(s, store, profile) {
   }
   if (store === 'hermes_vault') {
     return { store, saved: true, replaced: false, error: null, origin: t.origin, item_id: 'item_01', profile }
+  }
+  if (store === 'aside_vault') {
+    // docs/protocol.md 3.2: the vault id and its profiles; `vault` is filled from the plaintext by successFor.
+    const c = t.aside?.choices?.[0]
+    return { store, saved: true, replaced: false, error: null, origin: t.origin, vault: c?.id ?? null, profiles: c?.profiles ?? [], otp_saved: null, cache_cleaned: true, residue: false }
   }
   return {
     store,
@@ -41,6 +46,7 @@ export function storageFor(s, lines) {
   if (!first) return { type: 'env' }
   if (first.store === 'env') return { type: 'env', env_var: first.env_var, profile: first.profile, origin: null, item_id: null }
   if (first.store === 'hermes_vault') return { type: 'vault', profile: first.profile, origin: first.origin, item_id: first.item_id }
+  if (first.store === 'aside_vault') return { type: 'aside_vault', origin: first.origin, vault: first.vault, env_var: null, item_id: null }
   return { type: 'keychain', service: first.service, account: first.account, origin: null, item_id: null }
 }
 
@@ -48,7 +54,12 @@ export function storageFor(s, lines) {
  * The 200 reply of api/submit for a scenario (A.8). `stores` are the names the page turned on; `lines`
  * may replace individual result lines (for a partial save).
  */
-export function successFor(s, stores, profile, lines = {}) {
+export function successFor(s, stores, profile, lines = {}, vault = null) {
+  if (s.kind === 'bitwarden_unlock' || s.kind === 'aside_unlock') {
+    // docs/protocol.md 3.2: the password went to the parent once; the page learns nothing about the unlock.
+    const type = s.kind === 'bitwarden_unlock' ? 'bitwarden' : 'aside'
+    return { ok: true, result: { status: 'delivered', storage: { type, profile: s.target.profile, origin: null, env_var: null, item_id: null }, label: s.label } }
+  }
   if (s.kind === 'otp_code') {
     return { ok: true, result: { status: 'delivered', storage: { type: 'browser_page', origin: 'https://accounts.example.com' }, label: s.label } }
   }
@@ -58,7 +69,14 @@ export function successFor(s, stores, profile, lines = {}) {
     const storage = { type: 'keychain_file', keychain_file: s.target.keychain_file.name, action, profile: s.target.profile }
     return { ok: true, result: { status: 'saved', partial: false, stores: [], storage, label: s.label } }
   }
-  const out = ORDER.filter((n) => stores.includes(n)).map((n) => ({ ...savedLine(s, n, profile), ...(lines[n] ?? {}) }))
+  const out = ORDER.filter((n) => stores.includes(n)).map((n) => {
+    const line = savedLine(s, n, profile)
+    if (n === 'aside_vault' && vault) {
+      const c = s.target.aside?.choices?.find((x) => x.id === vault)
+      Object.assign(line, { vault, profiles: c?.profiles ?? [] })
+    }
+    return { ...line, ...(lines[n] ?? {}) }
+  })
   const saved = out.filter((l) => l.saved === true).length
   return {
     ok: true,

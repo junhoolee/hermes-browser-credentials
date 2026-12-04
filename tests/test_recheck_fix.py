@@ -280,9 +280,9 @@ def test_rc2_slack_text():
 def test_rc2_slack_text_keeps_the_keychain_sentences():
     touched = kc_row(new_item=False, main_touched=True, main_created=False, tmp_left=True)
     text = result_text(card(), "expired", {"reason": "window_passed_after_failed_save", "stores": [touched]})
-    assert text == f"{AFTER_FAILED_SLACK} {NAME} {TOUCHED_SLACK} {TMP_SLACK}"
+    assert text == f"{AFTER_FAILED_SLACK} {NAME}. {TOUCHED_SLACK} {TMP_SLACK}"
     text = result_text(card(), "expired", {"reason": "window_passed_after_failed_save", "stores": [kc_row()]})
-    assert text == f"{AFTER_FAILED_SLACK} {NAME} {CREATED_SLACK}"
+    assert text == f"{AFTER_FAILED_SLACK} {NAME}. {CREATED_SLACK}"
 
 
 def test_rc2_tool_note():

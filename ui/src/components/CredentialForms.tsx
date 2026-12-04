@@ -4,9 +4,17 @@ import { useForm } from 'react-hook-form'
 
 import { FormActions, ProfileField, SECRET_ATTRS, TextField, useInfoToggle, type SendNote } from '@/components/form-parts'
 import { FieldLegend, FieldSet } from '@/components/ui/field'
-import { FORM, KEYCHAIN_FILE, LOGIN_EXISTS, REASON_TEXT, type StoreAlert } from '@/lib/copy'
+import { VaultChoice } from '@/components/VaultChoice'
+import { FORM, KEYCHAIN_FILE, LOGIN_EXISTS, REASON_TEXT, UNLOCK, type StoreAlert } from '@/lib/copy'
 import { loginIdState } from '@/lib/overwrite'
 import {
+  asideUnlockSchema,
+  bitwardenUnlockSchema,
+  UNLOCK_PASSWORD_TOO_LONG,
+  type AsideUnlockInput,
+  type AsideUnlockOutput,
+  type BitwardenUnlockInput,
+  type BitwardenUnlockOutput,
   apiKeySchema,
   keychainPasswordSchema,
   keychainUnlockSchema,
@@ -27,6 +35,7 @@ import {
   type SecretOutput,
 } from '@/lib/schemas'
 import type { IdentifierType, OpenResponse, Plaintext, StoreName } from '@/lib/types'
+import { asidePlain, bitwardenPlain, initialVault, loginPlain } from '@/lib/unlock'
 import { cn } from '@/lib/utils'
 
 export type FormProps = {
@@ -52,6 +61,12 @@ export type FormProps = {
   blocked: boolean
   /** Goes up by one on every 422 wrong_password, so the keychain forms clear the password field and say why. */
   wrongPassword: number
+  /** Goes up by one on every 400 invalid_payload of an unlock kind, so its password field says why (protocol 화면이 보여 줄 것). */
+  invalidPassword: number
+  /** login with the Aside row: the vault id chosen in that row ('' for none yet). */
+  asideVault: string
+  /** login: called instead of sending when the Aside row is on and no vault is chosen. */
+  onNoVault: () => void
 }
 
 function defaultProfile(open: OpenResponse) {
@@ -181,8 +196,10 @@ export function LoginForm(p: FormProps) {
   const errors = form.formState.errors
   const otpInfo = useInfoToggle({ label: FORM.otpSecretInfoButton, lines: FORM.otpSecretInfo, id: `${useId()}-otp-info` })
 
-  // An id already saved for this site (protocol 3.1 existing_identifiers): overwrite it when the request allows, else refuse.
-  const idState = loginIdState(p.open, identifier ?? '', profile)
+  // An id already saved for this site (protocol 3.1 existing_identifiers): overwrite it when the request allows, else
+  // refuse. Those ids are Hermes vault logins, so they speak only while the Hermes vault row is on.
+  const toVault = p.stores.includes('hermes_vault')
+  const idState = toVault ? loginIdState(p.open, identifier ?? '', profile) : 'none'
   const idNotes: SendNote[] =
     idState === 'overwrite'
       ? [{ testId: 'login-overwrite', text: LOGIN_EXISTS.overwrite }]
@@ -192,30 +209,29 @@ export function LoginForm(p: FormProps) {
 
   const submit = form.handleSubmit(async (v) => {
     if (!p.stores.length) return p.onNoStores()
-    if (loginIdState(p.open, v.identifier, v.target_profile) === 'blocked') return
-    const ok = await p.onSend({
-      kind: 'login',
-      target_profile: v.target_profile,
-      identifier_type: v.identifier_type,
-      identifier: v.identifier,
-      password: v.password,
-      otp_secret: v.otp_secret,
-      stores: p.stores,
-    })
+    if (p.stores.includes('aside_vault') && !p.asideVault) return p.onNoVault()
+    if (p.stores.includes('hermes_vault') && loginIdState(p.open, v.identifier, v.target_profile) === 'blocked') return
+    const ok = await p.onSend(loginPlain(v, p.stores, p.asideVault))
     if (ok) form.reset(blank)
   })
 
+  const profileField = (
+    <ProfileField
+      profiles={p.open.target.profiles}
+      editable={p.open.target.profile_editable}
+      fixedValue={blank.target_profile}
+      reg={form.register('target_profile')}
+      selected={profile}
+      requesterProfile={p.open.requester.profile}
+      agentRequest={p.open.requester.type === 'agent'}
+    />
+  )
+
   return (
     <FormFrame onSubmit={submit}>
-      <ProfileField
-        profiles={p.open.target.profiles}
-        editable={p.open.target.profile_editable}
-        fixedValue={blank.target_profile}
-        reg={form.register('target_profile')}
-        selected={profile}
-        requesterProfile={p.open.requester.profile}
-        agentRequest={p.open.requester.type === 'agent'}
-      />
+      {/* With the Aside row: hidden, not removed, while only the Aside vault is on, which is the Mac's and not a
+          profile's (protocol 3.1 scope). Without it the form is as it was. */}
+      {p.open.target.aside ? <div hidden={!p.showProfile}>{profileField}</div> : profileField}
 
       <FieldSet className="gap-2">
         <FieldLegend className="mb-1 text-base font-semibold text-ink">{FORM.idTypeLegend}</FieldLegend>
@@ -368,6 +384,84 @@ export function KeychainPasswordForm(p: FormProps) {
         reg={form.register('confirm')}
         secret
         inputProps={{ ...KEYCHAIN_ATTRS, readOnly: p.saving }}
+      />
+      <Actions {...p} />
+    </FormFrame>
+  )
+}
+
+/** After a 400 invalid_payload of an unlock kind: the password field says it is too long or has a line break. */
+function useInvalidPassword(n: number, mark: () => void) {
+  useEffect(() => {
+    if (n > 0) mark()
+  }, [n]) // eslint-disable-line react-hooks/exhaustive-deps
+}
+
+/** The one password field of an unlock kind: masked, no confirmation, no letter rule, sent exactly as typed. */
+const UNLOCK_ATTRS = { ...SECRET_ATTRS, 'aria-required': true } as const
+
+/** bitwarden_unlock (protocol 2, 4): the master password, once. Nothing is stored. */
+export function BitwardenUnlockForm(p: FormProps) {
+  const blank: BitwardenUnlockInput = { password: '' }
+  const form = useForm<BitwardenUnlockInput, unknown, BitwardenUnlockOutput>({ resolver: zodResolver(bitwardenUnlockSchema), defaultValues: blank })
+  useInvalidPassword(p.invalidPassword, () =>
+    form.setError('password', { type: 'server', message: UNLOCK_PASSWORD_TOO_LONG }, { shouldFocus: true }),
+  )
+  const submit = form.handleSubmit(async (v) => {
+    const ok = await p.onSend(bitwardenPlain(v.password))
+    if (ok) form.reset(blank)
+  })
+  return (
+    <FormFrame onSubmit={submit}>
+      <TextField
+        label={UNLOCK.passwordLabel.bitwarden_unlock}
+        help={UNLOCK.notKept.bitwarden_unlock}
+        error={form.formState.errors.password?.message}
+        reg={form.register('password')}
+        secret
+        inputProps={UNLOCK_ATTRS}
+      />
+      <Actions {...p} />
+    </FormFrame>
+  )
+}
+
+/**
+ * aside_unlock (protocol 2, 4): the vault account to open and the Aside password. Two or more locked vault accounts:
+ * a choice, nothing picked unless the server picked one, and no send before one is picked. One: its name only.
+ */
+export function AsideUnlockForm(p: FormProps) {
+  const aside = p.open.target.aside
+  const blank: AsideUnlockInput = { aside_vault: initialVault(aside), password: '' }
+  const form = useForm<AsideUnlockInput, unknown, AsideUnlockOutput>({ resolver: zodResolver(asideUnlockSchema), defaultValues: blank })
+  const vault = form.watch('aside_vault')
+  const errors = form.formState.errors
+  useInvalidPassword(p.invalidPassword, () =>
+    form.setError('password', { type: 'server', message: UNLOCK_PASSWORD_TOO_LONG }, { shouldFocus: true }),
+  )
+  const submit = form.handleSubmit(async (v) => {
+    const ok = await p.onSend(asidePlain(v.password, v.aside_vault))
+    if (ok) form.reset(blank)
+  })
+  return (
+    <FormFrame onSubmit={submit}>
+      {/* One vault: no choice; its name is under the title (RequestSummary), as the keychain unlock names its keychain. */}
+      {aside && aside.choices.length > 1 && (
+        <VaultChoice
+          choices={aside.choices}
+          value={vault}
+          error={errors.aside_vault?.message}
+          variant="field"
+          selectProps={{ ...form.register('aside_vault'), disabled: p.sending }}
+        />
+      )}
+      <TextField
+        label={UNLOCK.passwordLabel.aside_unlock}
+        help={UNLOCK.notKept.aside_unlock}
+        error={errors.password?.message}
+        reg={form.register('password')}
+        secret
+        inputProps={UNLOCK_ATTRS}
       />
       <Actions {...p} />
     </FormFrame>

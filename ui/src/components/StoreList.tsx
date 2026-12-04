@@ -4,15 +4,19 @@ import { AlertCircle, AlertTriangle, Info, Lock } from 'lucide-react'
 import { Literal } from '@/components/form-parts'
 import { Ident } from '@/components/Ident'
 import { Checkbox } from '@/components/ui/checkbox'
-import { A12, STORE_NAME, STORES, reasonText } from '@/lib/copy'
+import { VaultChoice } from '@/components/VaultChoice'
+import { A12, ASIDE, STORE_NAME, STORES, reasonText } from '@/lib/copy'
 import type { OpenResponse, StoreName, StoreRow } from '@/lib/types'
 import { cn } from '@/lib/utils'
 
 export type StoreSelection = Record<StoreName, boolean>
 
+/** The Aside row's vault (protocol 3.1 target.aside): the id chosen now, its change, and whether a send found none. */
+export type RowVault = { value: string; onChange: (id: string) => void; error: boolean }
+
 /** Initial on/off state of every row: what the server pre-selected; a fixed row is always on (A.6). */
 export function initialSelection(open: OpenResponse): StoreSelection {
-  const sel: StoreSelection = { env: false, hermes_vault: false, keychain: false }
+  const sel: StoreSelection = { env: false, hermes_vault: false, aside_vault: false, keychain: false }
   for (const r of open.target.stores) sel[r.store] = r.fixed || r.selected
   return sel
 }
@@ -54,6 +58,7 @@ export function StoreList({
   noneError,
   failed,
   blocked,
+  vault,
   labelledBy,
 }: {
   open: OpenResponse
@@ -68,11 +73,16 @@ export function StoreList({
   failed: Partial<Record<StoreName, string>>
   /** Stores whose target has a value this request may not overwrite (overwrite.ts blockedStores). */
   blocked: StoreName[]
+  /** The Aside row's vault: the id chosen now, its change, and whether a send found none chosen. */
+  vault?: RowVault
   labelledBy: string
 }) {
   const errId = useId()
   const rows = open.target.stores
   const anyOn = rows.some((r) => r.fixed || selection[r.store])
+  // With the Aside row, every row puts its state under its name at phone width, so the two state words line up
+  // (the vault row's long name wraps it there anyway). A list without that row keeps its layout.
+  const stackState = rows.some((r) => r.store === 'aside_vault')
   return (
     <div
       role="group"
@@ -101,6 +111,8 @@ export function StoreList({
             blocked={blocked.includes(row.store)}
             failedReason={failed[row.store]}
             onToggle={onToggle}
+            vault={row.store === 'aside_vault' ? vault : undefined}
+            stackState={stackState}
           />
         ))}
       </ul>
@@ -118,6 +130,8 @@ function StoreRowItem({
   blocked,
   failedReason,
   onToggle,
+  vault,
+  stackState,
 }: {
   open: OpenResponse
   row: StoreRow
@@ -128,15 +142,26 @@ function StoreRowItem({
   blocked: boolean
   failedReason?: string
   onToggle: (store: StoreName, on: boolean) => void
+  vault?: RowVault
+  /** Below the sm breakpoint, the state goes under the name in every row (StoreList). */
+  stackState: boolean
 }) {
   const id = useId()
   const warnId = `${id}-warn`
   const stateId = `${id}-state`
   const blockedId = `${id}-blocked`
+  const whyId = `${id}-why`
   const warning = offWarning(open, row, on, blocked)
+  // The Aside vault row the open reply marks unusable cannot be turned on (protocol 화면이 보여 줄 것); it says why in
+  // one line. A row that came on stays switchable, so it can be turned off.
+  const aside = row.store === 'aside_vault'
+  const asideOff = aside && !row.available && !on && !failedReason
+  const choices = aside ? (open.target.aside?.choices ?? []) : []
   // A fixed box is a disabled checkbox; its state line is its description, so a screen reader hears why it is
   // dimmed. A blocked box (a value it may not overwrite) cannot be turned on, and says why.
-  const describedBy = [row.fixed ? stateId : null, blocked ? blockedId : null, warning ? warnId : null].filter(Boolean).join(' ') || undefined
+  const describedBy =
+    [row.fixed ? stateId : null, blocked ? blockedId : null, asideOff ? whyId : null, warning ? warnId : null].filter(Boolean).join(' ') ||
+    undefined
   const kc = row.store === 'keychain' ? open.target.keychain : undefined
   const ident = row.store === 'keychain' ? (kc?.service ?? row.ident) : row.ident
   // A plugin-owned keychain item goes to the chosen profile's keychain file (protocol 3.1, 8.4); an allow-list item to
@@ -175,7 +200,7 @@ function StoreRowItem({
             <Checkbox
               id={id}
               checked={on}
-              disabled={row.fixed || disabled || (blocked && !on)}
+              disabled={row.fixed || disabled || (blocked && !on) || asideOff}
               aria-describedby={describedBy}
               onCheckedChange={(v) => onToggle(row.store, v === true)}
               className={cn(
@@ -184,7 +209,12 @@ function StoreRowItem({
               )}
             />
           </label>
-          <div className="flex min-w-0 flex-1 flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+          <div
+            className={cn(
+              'flex min-w-0 flex-1 flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5',
+              stackState && 'max-sm:flex-col max-sm:items-start',
+            )}
+          >
             <label htmlFor={id} className={cn('text-base font-semibold text-ink', !row.fixed && !disabled && 'cursor-pointer')}>
               {STORE_NAME[row.store]}
             </label>
@@ -229,6 +259,21 @@ function StoreRowItem({
           {kc?.listed && kc.used_by && <span className="text-sm text-ink">{STORES.usedBy(kc.used_by)}</span>}
         </div>
 
+        {/* The vault the login goes to: a choice with two or more vault accounts, else its name. Gone while off. */}
+        {aside && on && choices.length > 0 && (
+          <VaultChoice
+            choices={choices}
+            value={vault?.value ?? ''}
+            error={vault?.error && !vault.value ? ASIDE.noVault : undefined}
+            variant="row"
+            selectProps={{
+              value: vault?.value ?? '',
+              disabled,
+              onChange: (e) => vault?.onChange(e.target.value),
+            }}
+          />
+        )}
+
         {/* New-item notes: plugin facts, shown only while the store is on (plan 4.1). */}
         {on && row.store === 'keychain' && ident && kc?.new_item && row.exists !== true && (
           <Note tone="route" testId="keychain-new">
@@ -255,7 +300,13 @@ function StoreRowItem({
           </figure>
         )}
 
-        {unavailable && (
+        {unavailable && asideOff && (
+          <p id={whyId} className="flex items-start gap-1.5 text-sm font-semibold text-seal" data-testid="store-unavailable">
+            <AlertCircle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
+            <span>{reasonText(unavailable)}</span>
+          </p>
+        )}
+        {unavailable && !asideOff && (
           <div className="flex items-start gap-1.5 text-sm text-seal" data-testid="store-unavailable">
             <AlertCircle aria-hidden="true" className="mt-0.5 size-4 shrink-0" />
             <p className="flex flex-col">

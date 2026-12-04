@@ -73,12 +73,19 @@ class Outcome:
         return f"Outcome(status={self.status!r}, meta={self.meta!r}, code={'<set>' if self.code else None})"
 
 
-def cancel_grace_s(kind: str) -> float:
+def _row_names(spec) -> Optional[tuple]:
+    """The store names of a request's rows (``None``: no rows, the kind's own stores count)."""
+    rows = getattr(spec, "stores", None)
+    return tuple(r["store"] for r in rows) if isinstance(rows, list) and rows else None
+
+
+def cancel_grace_s(kind: str, stores=None) -> float:
     """How long the parent waits after closing the child's stdin before SIGTERM (plan appendix A.1): the sum of
     ``STORE_TIMEOUT_S`` over the stores the kind can use, plus ``CANCEL_MARGIN_S`` (api_key 35, login 35, secret 25,
     otp_code 5, keychain_password and keychain_unlock 25 seconds: ``config.kind_store_timeout_s``), so a save in
-    progress can finish and be reported."""
-    return float(kind_store_timeout_s(kind) + CANCEL_MARGIN_S)
+    progress can finish and be reported. ``stores``: the request's rows (a login offering the Aside vault adds its
+    120 seconds, docs/protocol.md 1.1)."""
+    return float(kind_store_timeout_s(kind, stores) + CANCEL_MARGIN_S)
 
 
 def new_token() -> str:
@@ -348,7 +355,7 @@ class RequestHandle:
         """Ask the child to stop (stdin EOF); escalate to SIGTERM/SIGKILL if it does not. ``grace`` ``None`` = the
         kind's wait after a cancel (:func:`cancel_grace_s`): a save in progress ends first and is reported."""
         if grace is None:
-            grace = cancel_grace_s(self.spec.kind)
+            grace = cancel_grace_s(self.spec.kind, _row_names(self.spec))
         if not self._finished.is_set():
             try:
                 if self._proc.stdin:

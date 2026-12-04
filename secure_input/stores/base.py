@@ -18,6 +18,11 @@ from typing import Optional
 ROW_FIELDS = {
     "env": ("env_var", "profile"),
     "hermes_vault": ("origin", "item_id", "profile", "has_otp", "removed_count", "replace_error", "otp_kept"),
+    # aside_vault (docs/protocol.md 9.4): the 8-hex vault id and its profile names, never the vault account's real
+    # id or e-mail; otp_saved: the authenticator key went in (null: none was sent); cache_cleaned: the clean-up
+    # found nothing left; residue: a new value was found in the profile's Sessions folder (not removed);
+    # unlocked_via: "keychain" when this save opened the locked vault with the keychain value, else null (audit only).
+    "aside_vault": ("origin", "vault", "profiles", "otp_saved", "cache_cleaned", "residue", "unlocked_via"),
     # keychain_file: ``hermes-<profile>`` of the plugin's own item, ``None`` for an allow-list item (docs/protocol.md
     # 8.4); keychain_created: this save made that file; default_keychain: the default keychain's name for an
     # allow-list item, ``None`` otherwise or when it could not be read (3.1).
@@ -25,7 +30,8 @@ ROW_FIELDS = {
                  "keychain_file", "keychain_created", "default_keychain"),
 }
 # A.8: not in the submit answer. ``otp_kept``: a login overwrite kept the old authenticator key (docs/protocol.md 9.2).
-PARENT_ONLY_FIELDS = ("has_otp", "removed_count", "replace_error", "otp_kept")
+# ``unlocked_via`` (9.4): for the audit line only.
+PARENT_ONLY_FIELDS = ("has_otp", "removed_count", "replace_error", "otp_kept", "unlocked_via")
 
 
 class StoreError(Exception):
