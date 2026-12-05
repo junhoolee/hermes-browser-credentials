@@ -20,6 +20,12 @@ export default defineConfig({
     modulePreload: { polyfill: false },
     assetsInlineLimit: 0,
     sourcemap: false,
+    // Terser instead of the default oxc minifier. oxc writes every string literal as a
+    // template literal, so React's "$!" marker string ends in an exclamation mark followed
+    // by a backtick. Hermes' plugin install scan reads that pair as an inline shell snippet
+    // and asks the installer to confirm. Terser keeps ordinary quotes; the bundle grows by
+    // about 0.3%.
+    minify: 'terser',
   },
   test: {
     include: ['src/**/*.test.ts'],

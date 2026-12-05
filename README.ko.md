@@ -300,7 +300,7 @@ hermes gateway restart
 - 비밀번호를 프로필 이름으로 되돌리면(같은 바꾸기 요청에서 새 비밀번호에 프로필 이름을 넣는다) 플러그인이 다시 스스로 파일을 연다.
 - 설정 `keychain_lock_after_seconds`는 열린 파일을 쓰지 않은 채 얼마가 지나면 잠글지 정한다. 기본값은 300초이고, `0`이면 시간으로는 잠그지 않고, 그 밖에는 30부터 86400까지의 정수를 받는다. 설정과 관계없이 잠자기에 들어갈 때와 Mac을 재시동하거나 로그아웃했을 때도 잠긴다. 게이트웨이만 다시 시작해서는 잠기지 않는다. 바꾼 값은 플러그인이 다음에 그 파일을 만들거나 열 때, 또는 `secure_input_keychain_unlock`이 이미 열린 파일을 만났을 때 걸린다. 예: `hermes config set plugins.entries.secure-input.settings.keychain_lock_after_seconds 120`. 그 밖의 값은 300으로 바뀌고 Hermes 로그에 경고가 한 줄 남는다.
 - 프로그램은 명령 끝에 키체인 파일을 적어 값을 읽는다. 예: `security find-generic-password -s hermes-secure-input.exa-api-key -a hermes-secure-input -w ~/Library/Keychains/hermes-default.keychain-db`.
-- 이 README는 플러그인 0.6.0판(`plugin.yaml`의 `version`)을 설명한다. 그 전 판(0.1, 0.2)이 로그인 키체인에 만든 전용 항목은 프로필 파일로 옮겨지지 않고, `secure_input_check`도 그 항목을 보지 않는다. 아래 "저장된 자격증명 목록 보기"의 목록은 그 항목을 기본 키체인 줄에 이름으로 보여 준다. 그 값이 아직 필요하면 다시 넣고, 로그인 키체인의 옛 항목은 직접 지운다(아래 "저장 위치마다 지우는 방법").
+- 이 README는 플러그인 0.6.1판(`plugin.yaml`의 `version`)을 설명한다. 그 전 판(0.1, 0.2)이 로그인 키체인에 만든 전용 항목은 프로필 파일로 옮겨지지 않고, `secure_input_check`도 그 항목을 보지 않는다. 아래 "저장된 자격증명 목록 보기"의 목록은 그 항목을 기본 키체인 줄에 이름으로 보여 준다. 그 값이 아직 필요하면 다시 넣고, 로그인 키체인의 옛 항목은 직접 지운다(아래 "저장 위치마다 지우는 방법").
 
 열린 키체인 파일을 누가 읽을 수 있는지는 아래 "막지 못하는 것"에 있다.
 
@@ -364,10 +364,10 @@ rm ~/.hermes/plugins/secure-input
 hermes gateway restart
 ```
 
-내려받은 폴더까지 지우려면 아래를 실행한다.
+내려받은 폴더까지 치우려면 아래 명령으로 휴지통에 옮긴다(Finder에서 휴지통으로 끌어도 된다). 휴지통을 비우기 전까지는 되살릴 수 있다.
 
 ```bash
-rm -rf ~/hermes-secure-input
+mv ~/hermes-secure-input ~/.Trash/
 ```
 
 플러그인을 지워도 이미 저장한 값은 남는다. 그 값은 플러그인 폴더가 아니라 각 프로필의 `.env`, vault, 키체인 파일, 그리고 허용 목록 항목이면 그 Mac의 기본 키체인에 들어 있기 때문이다. 지우는 방법은 아래 "저장한 값 찾기와 지우기"에 있다.
@@ -498,7 +498,7 @@ hermes gateway restart
 ### 사용자가 Slack 명령으로 직접 띄우는 경우
 
 API 키, 로그인, 키체인 비밀번호를 미리 넣어 두고 싶으면 명령으로 링크를 띄운다.
-Slack에서는 명령 앞에 `/` 대신 `!`를 쓴다. Hermes CLI에서는 `/secure-input`으로 쓴다. `keychain-password`는 그 대화 프로필의 키체인 파일 비밀번호를 바꾸고, `keychain-unlock`은 그 파일의 잠금을 푼다(위 "프로필 키체인과 그 비밀번호"). `bitwarden-unlock`과 `aside-unlock`은 Bitwarden 금고와 Aside 금고를 연다(아래 "Bitwarden 금고 열기", "Aside 금고 열기"). `list`는 링크를 보내지 않고 저장된 것의 목록을 보여 준다(아래 "저장된 자격증명 목록 보기").
+Slack에서는 명령 앞에 `/` 대신 `!` 기호를 쓴다. Hermes CLI에서는 `/secure-input`으로 쓴다. `keychain-password`는 그 대화 프로필의 키체인 파일 비밀번호를 바꾸고, `keychain-unlock`은 그 파일의 잠금을 푼다(위 "프로필 키체인과 그 비밀번호"). `bitwarden-unlock`과 `aside-unlock`은 Bitwarden 금고와 Aside 금고를 연다(아래 "Bitwarden 금고 열기", "Aside 금고 열기"). `list`는 링크를 보내지 않고 저장된 것의 목록을 보여 준다(아래 "저장된 자격증명 목록 보기").
 
 ```text
 !secure-input key <변수 이름> [--profile <프로필>] [--purpose "<목적 문구>"] [--label "<이름표>"] [--overwrite]
