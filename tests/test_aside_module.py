@@ -301,6 +301,30 @@ def test_left_over_vault_tabs_are_closed_at_the_start(fake, tmp_path):
     assert got["closed_tabs"] == 2
 
 
+# --- fail-closed statement results (no real CLI or vault) ---------------------------------------------
+
+@pytest.mark.parametrize('marks, rc, timed_out', [
+    ({'STATE': ['locked', 'unlocked'], 'DONE': ['ok']}, 0, False),
+    ({'STATE': ['unlocked', 'unlocked'], 'DONE': ['ok']}, 0, False),
+    ({'STATE': ['unlocked'], 'DONE': ['ok'], 'ERR': ['err']}, 0, False),
+    ({'STATE': ['unlocked'], 'DONE': ['ok']}, 1, False),
+    ({'STATE': ['unlocked'], 'DONE': ['ok']}, 0, True),
+    ({'STATE': ['unlocked']}, 0, False),
+    ({'STATE': ['unlocked'], 'DONE': ['ok', 'ok']}, 0, False),
+])
+def test_incomplete_or_conflicting_results_are_unknown_and_still_cleaned(monkeypatch, marks, rc, timed_out):
+    cleaned = []
+    monkeypatch.setattr(aside, 'run_statement', lambda *a, **kw: {
+        'marks': marks, 'rc': rc, 'timed_out': timed_out})
+    monkeypatch.setattr(aside, 'clean_cache', lambda paths, since, **kw: (
+        cleaned.append(tuple(paths)) or {'cache_cleaned': True, 'removed': 0}))
+    vault = aside.Vault(id='1234abcd', profiles=('offline',), account='', profile_paths=('Default',))
+    result = aside._operation(vault, 'state')
+    assert result['state'] == 'unknown'
+    assert result['cache_cleaned'] is True
+    assert cleaned == [('Default',)]
+
+
 # --- ensure_unlocked (the next card's automatic open) ------------------------------------------------
 
 def test_ensure_unlocked_with_keychain_value(fake, tmp_path):

@@ -291,8 +291,57 @@ def audit_events(vault: Vault, since_ms: int) -> list[dict]:
 # --- statements --------------------------------------------------------------------------------------------
 
 _J = json.dumps
-_HELPERS = ("const __lockState = (t) => (t.includes('nlock password') || t.includes('Enter account password')) ? "
-            "'locked' : (t.includes('Search items') ? 'unlocked' : 'unknown');")
+# Read only structural state from the known extension document, never translated text.
+# Probe the protected route so the extension's beforeLoad guard chooses auth/setup/vault.
+_GUARDED_URL = POPUP_URL + "#/popup/vault"
+_LOCK_PROBE = " ".join("""(() => {
+    const u = new URL(location.href), expected = new URL(__POPUP__);
+    if (u.protocol !== expected.protocol || u.hostname !== expected.hostname
+        || u.pathname !== expected.pathname || u.search || u.username || u.password || u.port
+        || document.readyState !== 'complete' || !document.body) return 'unknown';
+    const visible = (e) => {
+        if (!e || !e.isConnected || !e.getClientRects().length) return false;
+        for (let n = e; n; n = n.parentElement) {
+            const s = getComputedStyle(n);
+            if (n.hidden || n.hasAttribute('inert') || n.getAttribute('aria-hidden') === 'true'
+                || s.display === 'none' || s.visibility !== 'visible' || Number(s.opacity) === 0) return false;
+        }
+        const r = e.getBoundingClientRect();
+        return r.width > 0 && r.height > 0;
+    };
+    if (!visible(document.body) || !document.body.children.length
+        || [...document.querySelectorAll('[aria-busy=true],[role=progressbar],[role=alert],[role=dialog]')]
+            .some(visible)) return 'unknown';
+    const fields = [...document.querySelectorAll('input[type=password]')];
+    if (u.hash === '#/popup/vault' && fields.length === 0) {
+        /* Shipped vault search structure includes empty vaults; never label text.
+           A nonempty React root at the requested route is not authenticated UI. */
+        const search = [...document.querySelectorAll(
+            '[data-slot="input-group"] input[data-slot="input-group-control"][aria-label]')];
+        if (search.length === 1) {
+            const p = search[0], group = p.closest('[data-slot="input-group"]');
+            if (p.ownerDocument === document && p.type === 'text' && visible(p)
+                && visible(group) && !p.disabled && !p.readOnly) return 'unlocked';
+        }
+    }
+    if (u.hash === '#/popup/authentication' && fields.length === 1) {
+        const p = fields[0], forms = [...document.querySelectorAll('form')];
+        if (forms.length === 1 && p.form === forms[0] && p.ownerDocument === document
+            && visible(p) && visible(p.form) && !p.disabled && !p.readOnly
+            && p.getAttribute('autocomplete') !== 'new-password') return 'locked';
+    }
+    return 'unknown';
+})()""".splitlines()).replace("__POPUP__", _J(POPUP_URL))
+# At most 21 observations / 4 seconds of settling sleeps, inside the CLI's 45 s
+# timeout. Three equal known observations (400 ms apart in total) avoid accepting
+# the requested hash before the asynchronous route guard/form has rendered.
+_HELPERS = (f"const __probe = async () => await v.evaluate({_J(_LOCK_PROBE)});"
+            "const __lockState = async () => { let last = 'unknown', same = 0;"
+            " for (let i = 0; i < 21; i++) { let state;"
+            "  try { state = await __probe(); } catch (e) { return 'unknown'; }"
+            "  same = state !== 'unknown' && state === last ? same + 1 : 1; last = state;"
+            "  if ((state === 'locked' || state === 'unlocked') && same >= 3) return state;"
+            "  if (i < 20) await sleep(200); } return 'unknown'; };")
 _ACOFF = ("await v.evaluate(\"(() => { for (const e of document.querySelectorAll('form,input,textarea')) "
           "e.setAttribute('autocomplete','off'); return 1; })()\");")
 
@@ -374,7 +423,7 @@ def _save_body(search: bool, overwrite: bool, deadline_ms: int) -> str:
         if search else ""
     return (
         "let __stop = null; let __row = null; let __form = false;"
-        "const __st = __lockState((await v.snapshot()).tree); console.log('M_STATE:' + __st);"
+        "const __st = await __lockState(); console.log('M_STATE:' + __st);"
         "if (__st !== 'unlocked') __stop = 'not_unlocked';"
         "if (!__stop) {" + same + "}"
         "if (!__stop && __row === null) { console.log('M_ACTION:add');"
@@ -408,16 +457,20 @@ def build_statement(op: str, *, value: Optional[str] = None, args: Optional[dict
     tab it opened in ``finally``. Ops: ``state`` (``M_STATE``), ``unlock`` (type the value on the lock screen with
     every field marked ``autocomplete=off``, press Enter, then ``M_STATE`` read from a fresh vault page)."""
     if op == "state":
-        body = "console.log('M_STATE:' + __lockState((await v.snapshot()).tree));"
+        body = "console.log('M_STATE:' + await __lockState());"
     elif op == "unlock":
         if not isinstance(value, str) or not value:
             raise ValueError("unlock needs a value")
-        body = ("let __st = __lockState((await v.snapshot()).tree);"
+        body = ("let __st = await __lockState();"
                 "if (__st === 'locked') {" + _ACOFF +
+                # Recheck the document/form immediately before sending a value, not just
+                # before settling or disabling autocomplete. Never type on a stale decision.
+                "try { __st = await __probe(); } catch (e) { __st = 'unknown'; }"
+                "if (__st !== 'locked') __st = 'unknown'; else {"
                 "const __loc = v.locator('input[type=password]'); await __loc.fill(__v); await __loc.press('Enter');"
                 f"await sleep({UNLOCK_WAIT_MS}); await v.close(); v = null;"
-                f"v = await openTab({_J(POPUP_URL)}); await sleep(1500);"
-                "__st = __lockState((await v.snapshot()).tree); }"
+                f"v = await openTab({_J(_GUARDED_URL)}); await sleep(1500);"
+                "__st = await __lockState(); } }"
                 "console.log('M_STATE:' + __st);")
     elif op == "save":
         need = ("label", "origin", "host", "identifier", "password")
@@ -447,7 +500,7 @@ def build_statement(op: str, *, value: Optional[str] = None, args: Optional[dict
             f" if (u.startsWith({_J(POPUP_URL)}) && t.targetId !== v.targetId) {{"
             " await v._sendToTarget('Target.closeTarget', {targetId: t.targetId}); __k++; } }"
             "console.log('M_CLOSED:' + __k);"
-            f"await v.goto({_J(POPUP_URL)}); await sleep(1500);"
+            f"await v.goto({_J(_GUARDED_URL)}); await sleep(1500);"
             + body + "console.log('M_DONE:ok'); }"
             " catch (e) { console.log('M_ERR:' + " + err + ".slice(0, 200)); }"
             " finally { try { if (v) await v.close(); } catch (e) {} }")
@@ -640,9 +693,12 @@ def _operation(vault: Vault, op: str, value: Optional[str] = None) -> dict:
     finally:
         cleaned = clean_cache(vault.profile_paths, start, values=(value,) if value else ())
         value = None
-    states = got["marks"].get("STATE") or []
-    state = states[-1] if states and states[-1] in ("locked", "unlocked") else "unknown"
-    closed = (got["marks"].get("CLOSED") or ["0"])[0]
+    marks = got["marks"]
+    states = marks.get("STATE") or []
+    complete = (got["rc"] == 0 and not got["timed_out"] and not marks.get("ERR")
+                and marks.get("DONE") == ["ok"] and len(states) == 1)
+    state = states[0] if complete and states[0] in ("locked", "unlocked") else "unknown"
+    closed = (marks.get("CLOSED") or ["0"])[0]
     return {"state": state, "cache_cleaned": cleaned["cache_cleaned"], "removed": cleaned["removed"],
             "closed_tabs": int(closed) if closed.isdigit() else 0}
 
