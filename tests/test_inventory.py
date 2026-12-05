@@ -1,8 +1,8 @@
 """The saved-credential inventory (docs/protocol.md 11.10): ``secure_input_inventory`` and ``/secure-input list``.
 
 Everything runs on fakes: a temp ``HERMES_HOME`` tree, a fake ``security``, fake Hermes login backends, a fake Aside
-folder with its own sqlite index, and a fake storage process. Test names use only ``example-*`` and
-``hermes-secure-input-test-*``.
+folder with its own sqlite index, and a fake storage process. Item, site and account names use only ``example-*`` and
+``hermes-secure-input-test-*``; profile names are Hermes' ``default`` and generic words as in the other test files.
 """
 
 from __future__ import annotations
@@ -62,6 +62,21 @@ def test_mask_keeps_two_characters_and_three_stars(raw, masked):
 def test_mask_star_count_does_not_show_the_length():
     short, long = inventory.mask_identifier("abc"), inventory.mask_identifier("abcdefghijklmnopqrstuvwxyz")
     assert short == "ab***" and long == "ab***"
+
+
+@pytest.mark.parametrize("raw, masked", [
+    ("@example-handle", "@e***"),  # nothing before the @: not an e-mail, the plain rule
+    ("@", "***"),
+    ("@@x", "@@***"),
+    ("a@", "***@"),
+    ("ab@example.com", "***@example.com"),
+    ("abc@example.com", "ab***@example.com"),
+    ("ab", "***"),
+    ("a", "***"),
+])
+def test_mask_of_an_id_that_starts_with_at_shows_two_characters_only(raw, masked):
+    assert inventory.mask_identifier(raw) == masked
+    assert inventory.mask_identifier(masked) == masked
 
 
 @pytest.mark.parametrize("raw", [None, "", "   ", 7, ["x"]])
@@ -152,9 +167,10 @@ def test_public_keeps_the_fixed_row_fields():
     out = inventory.public(_dirty_raw())
     rows = {r["store"]: r for r in out["stores"]}
     assert set(rows["hermes_vault"]) == {"store", "status", "reason", "count", "items"}
-    assert set(rows["keychain_file"]) == {"store", "name", "status", "reason", "count", "tmp_left", "items"}
-    assert set(rows["keychain_default"]) == {"store", "name", "status", "reason", "count", "other_items_count",
-                                             "tmp_left", "items"}
+    assert set(rows["keychain_file"]) == {"store", "name", "status", "reason", "count", "locked", "tmp_left",
+                                          "items"}
+    assert set(rows["keychain_default"]) == {"store", "name", "status", "reason", "count", "locked",
+                                             "other_items_count", "tmp_left", "items"}
     assert set(rows["aside_vault"]) == {"store", "vault", "profiles", "status", "reason", "count",
                                         "identifier_visible", "items"}
     assert out["other_profiles"] == [{"profile": "example-other",
@@ -162,6 +178,20 @@ def test_public_keeps_the_fixed_row_fields():
                                                  {"store": "keychain_file", "exists": True, "count": None}]}]
     assert out["totals"] == {"counted": 6, "uncounted_stores": ["bitwarden"]}
     assert out["filters"] == {"stores": None, "site": None}
+
+
+@pytest.mark.parametrize("site, shown", [
+    ("https://example-user:example-pass@example.com/login", "https://example.com/login"),
+    ("https://example-user@example.com", "https://example.com"),
+    ("https://example.com", "https://example.com"),
+    ("example.com", "example.com"),
+])
+def test_public_drops_the_user_part_of_a_site_address(site, shown):
+    """A login backend plugin that keeps ``https://user@host`` would show the login id unmasked in ``site``."""
+    out = inventory.public({"stores": [{"store": "example-backend", "status": "ok", "count": 1,
+                                        "items": [{"site": site}]}]})
+    assert out["stores"][0]["items"][0]["site"] == shown
+    assert "example-user" not in str(out) and "example-pass" not in str(out)
 
 
 def test_public_drops_non_scalar_values_in_allowed_fields():
@@ -175,35 +205,40 @@ def test_public_drops_non_scalar_values_in_allowed_fields():
 
 # --- 3. this profile's keychain file ------------------------------------------------------------------------
 
-def test_locked_changed_keychain_file_is_locked_not_zero_and_never_dumped(sec):
-    p = sec.make_keychain("default", password="example-changed", locked=True)
-    sec.add_item(SVC, FIXED, "v", kc=p)
-    keychain_file.write_state(sec.home, "default", "changed")
-    row = inventory.collect_keychain_file(deps_for(sec))
-    assert row == {"store": "keychain_file", "name": "hermes-default", "status": "locked",
-                   "reason": "keychain_locked", "count": None, "tmp_left": None, "items": []}
-    assert sec.calls() == []  # no unlock try, no dump-keychain
+def state_file(home):
+    p = home / "secure-input" / "keychain-state.json"
+    return p.read_bytes() if p.exists() else None
 
 
-def test_locked_initial_keychain_file_is_opened_and_counted(sec):
-    p = sec.make_keychain("default", locked=True)
+@pytest.mark.parametrize("password_state", ["changed", "initial", None])
+def test_a_locked_keychain_file_is_counted_by_name_and_never_opened(sec, password_state):
+    """Locked or not, whatever its password: only the valueless dump. No unlock try, no state file written."""
+    p = sec.make_keychain("default", password="example-changed" if password_state == "changed" else None,
+                          locked=True)
     sec.add_item(SVC, FIXED, "v", kc=p)
     sec.add_item("hermes-secure-input.example-two", "example-person", "v", kc=p)
     sec.add_item(TMP, FIXED, "v", kc=p)
-    keychain_file.write_state(sec.home, "default", "initial")
+    if password_state:
+        keychain_file.write_state(sec.home, "default", password_state)
+    before = state_file(sec.home)
     row = inventory.collect_keychain_file(deps_for(sec))
     assert row["status"] == "ok" and row["reason"] is None and row["count"] == 2 and row["tmp_left"] == 1
+    assert row["locked"] is True  # a note only, never "count unknown"
     assert sorted(i["service"] for i in row["items"]) == ["hermes-secure-input.example-two", SVC]
     assert all(i["listed"] is False for i in row["items"])
-    assert dumps(sec) == [["dump-keychain", p]]  # no option: attributes only
+    assert [c["argv"] for c in sec.calls()] == [["dump-keychain", p]]  # no option: attributes only
+    assert sec.file(p)["locked"] is True and state_file(sec.home) == before
 
 
-def test_a_changed_keychain_file_that_is_open_is_read(sec):
+def test_an_open_keychain_file_gives_the_same_names_and_count(sec):
     p = sec.make_keychain("default", password="example-changed", locked=False)
     sec.add_item(SVC, FIXED, "v", kc=p)
     keychain_file.write_state(sec.home, "default", "changed")
     row = inventory.collect_keychain_file(deps_for(sec))
-    assert row["status"] == "ok" and row["count"] == 1 and row["tmp_left"] == 0
+    assert row["status"] == "ok" and row["count"] == 1 and row["tmp_left"] == 0 and row["locked"] is False
+    sec.set_file(p, locked=True)
+    locked = inventory.collect_keychain_file(deps_for(sec))
+    assert locked["items"] == row["items"] and locked["count"] == 1 and locked["locked"] is True
 
 
 def test_missing_keychain_file_is_not_set_up_with_zero(sec):
@@ -212,21 +247,20 @@ def test_missing_keychain_file_is_not_set_up_with_zero(sec):
     assert sec.calls() == []
 
 
-def test_a_keychain_file_that_locks_before_the_dump_is_locked(sec):
+def test_unknown_lock_state_of_the_keychain_file_still_counts_it(sec):
     p = sec.make_keychain("default", locked=False)
     sec.add_item(SVC, FIXED, "v", kc=p)
-    keychain_file.write_state(sec.home, "default", "initial")
-    answers = iter(["unlocked", "locked"])
-    row = inventory.collect_keychain_file(deps_for(sec, lock_probe=lambda path: next(answers)))
-    assert row["status"] == "locked" and row["count"] is None and row["items"] == []
-
-
-def test_unknown_lock_state_of_the_keychain_file_is_unavailable(sec):
-    sec.make_keychain("default", locked=False)
-    keychain_file.write_state(sec.home, "default", "initial")
     row = inventory.collect_keychain_file(deps_for(sec, lock_probe=lambda path: None))
+    assert row["status"] == "ok" and row["count"] == 1 and row["locked"] is None
+
+
+def test_a_keychain_file_whose_dump_fails_is_unavailable(sec):
+    p = sec.make_keychain("default", locked=True)
+    sec.add_item(SVC, FIXED, "v", kc=p)
+    sec.set(dump_rc=1)
+    row = inventory.collect_keychain_file(deps_for(sec))
     assert row["status"] == "unavailable" and row["reason"] == "keychain_unavailable" and row["count"] is None
-    assert dumps(sec) == []
+    assert [c["argv"][0] for c in sec.calls()] == ["dump-keychain"]
 
 
 # --- 4. the default (login) keychain ------------------------------------------------------------------------
@@ -280,12 +314,22 @@ def test_default_keychain_other_items_count_only_password_items(sec):
     assert row["other_items_count"] == 2  # the genp of another program and the inet, not the three key records
 
 
-def test_locked_default_keychain_is_locked_and_never_opened_or_dumped(sec):
+def test_locked_default_keychain_is_counted_by_name_and_never_opened(sec):
     sec.add_item(SVC, FIXED, "v")
+    sec.add_item(OTHER_APP, "example-other-account", "v")
+    unlocked = inventory.collect_keychain_default(deps_for(sec, lock_probe=default_probe("unlocked")))
+    sec.reset_log()
     row = inventory.collect_keychain_default(deps_for(sec, lock_probe=default_probe("locked")))
-    assert row["status"] == "locked" and row["reason"] == "keychain_locked" and row["count"] is None
-    assert row["other_items_count"] is None and row["items"] == []
-    assert [c["argv"] for c in sec.calls()] == [["default-keychain"]]
+    assert row["status"] == "ok" and row["reason"] is None and row["count"] == 1 and row["locked"] is True
+    assert row["other_items_count"] == 1 and row["items"] == unlocked["items"] and unlocked["locked"] is False
+    assert [c["argv"] for c in sec.calls()] == [["default-keychain"],
+                                                ["dump-keychain", "/Users/fake/Library/Keychains/login.keychain-db"]]
+
+
+def test_default_keychain_whose_dump_fails_is_unavailable(sec):
+    sec.set(dump_rc=1)
+    row = inventory.collect_keychain_default(deps_for(sec, lock_probe=default_probe("locked")))
+    assert row["status"] == "unavailable" and row["reason"] == "keychain_unavailable" and row["count"] is None
 
 
 def test_default_keychain_that_cannot_be_found_is_unavailable(sec):
@@ -443,9 +487,64 @@ def test_aside_vault_counts_live_items_and_their_sites_read_only(sec, aside, mon
     assert row["vault"] == vault_id("example-vault-a") and row["profiles"] == ["Example"]
     assert row["status"] == "ok" and row["count"] == 2 and row["identifier_visible"] is False
     assert sorted(i["site"] for i in row["items"]) == ["example-shop.com", "login.example.com"]
-    assert uris and all("mode=ro" in u and "immutable" not in u and kw.get("uri") is True for u, kw in uris)
+    # No -wal file beside the index (the app is not running): opened immutable, so no side file is made.
+    assert not list(aside.folder.rglob("*.db-wal"))
+    assert uris and all("immutable=1" in u and kw.get("uri") is True for u, kw in uris)
     assert aside.repl_calls() == []  # no vault screen
     assert "example-person" not in str(row) and "example-vault-a" not in str(row) and "example-user" not in str(row)
+
+
+def wal_index(folder, n_items):
+    """A WAL-mode index like the real file (``items`` with ``state``, ``url_index``), checkpointed and closed: no
+    ``-wal`` or ``-shm`` file is left beside it."""
+    import sqlite3
+    folder.mkdir(parents=True, exist_ok=True)
+    db = folder / "vault.encrypted.db"
+    con = sqlite3.connect(str(db))
+    assert con.execute("pragma journal_mode=wal").fetchone()[0] == "wal"
+    con.execute("create table items (id text primary key, state text, encrypted_data blob)")
+    con.execute("create table url_index (item_id text, domain text)")
+    for i in range(n_items):
+        con.execute("insert into items values (?, 'active', x'00')", (f"example-item-{i}",))
+        con.execute("insert into url_index values (?, ?)", (f"example-item-{i}", f"example-{i}.example.com"))
+    con.commit()
+    con.execute("pragma wal_checkpoint(truncate)")
+    con.close()
+    return db
+
+
+def files_of(folder):
+    return sorted((p.name, p.stat().st_size, p.stat().st_mtime_ns) for p in folder.iterdir())
+
+
+def test_aside_index_without_its_side_files_makes_no_file(tmp_path):
+    folder = tmp_path / "example-vault-folder"
+    wal_index(folder, 3)
+    assert [p.name for p in folder.iterdir()] == ["vault.encrypted.db"]  # the app is not running
+    before, dir_mtime = files_of(folder), folder.stat().st_mtime_ns
+    assert inventory.aside_index(str(folder)) == (3, ["example-0.example.com", "example-1.example.com",
+                                                      "example-2.example.com"])
+    assert inventory.aside_index(str(folder), "example-1.example.com") == (1, ["example-1.example.com"])
+    assert files_of(folder) == before and folder.stat().st_mtime_ns == dir_mtime
+
+
+def test_aside_index_with_a_live_write_ahead_log_counts_the_newest_rows(tmp_path):
+    import sqlite3
+    folder = tmp_path / "example-vault-folder"
+    db = wal_index(folder, 2)
+    app = sqlite3.connect(str(db))  # the running app: its writes sit in the -wal file, not checkpointed
+    app.execute("pragma wal_autocheckpoint=0")
+    app.execute("insert into items values ('example-item-new', 'active', x'00')")
+    app.execute("insert into url_index values ('example-item-new', 'example-new.example.com')")
+    app.commit()
+    try:
+        assert (folder / "vault.encrypted.db-wal").is_file()
+        names = sorted(p.name for p in folder.iterdir())
+        got = inventory.aside_index(str(folder))
+        assert got is not None and got[0] == 3 and "example-new.example.com" in got[1]
+        assert sorted(p.name for p in folder.iterdir()) == names
+    finally:
+        app.close()
 
 
 def test_aside_index_without_a_state_column_counts_every_row(sec, aside):
@@ -562,17 +661,27 @@ def test_build_collects_every_store_and_totals_only_this_profile(sec, hermes_roo
     assert rows["keychain_default"]["count"] == 1 and rows["keychain_default"]["other_items_count"] == 1
     assert out["totals"] == {"counted": 3, "uncounted_stores": ["bitwarden"]}  # vault 1 + env 1 + keychain 1
     assert [p["profile"] for p in out["other_profiles"]] == ["worker"]
-    assert out["note"] == inventory.NOTE + " " + inventory.VAULT_LOCKED_NOTE
+    assert out["note"] == " ".join([inventory.NOTE, inventory.VAULT_LOCKED_NOTE, inventory.KEYCHAIN_NOTE])
     assert out == inventory.public(out)
 
 
-def test_locked_profile_keychain_and_left_temp_items_are_in_the_note(sec, hermes_root):
+def test_a_locked_profile_keychain_is_counted_and_left_temp_items_are_in_the_note(sec, hermes_root):
     p = sec.make_keychain("default", password="example-changed", locked=True)
+    sec.add_item(SVC, FIXED, "v", kc=p)
     keychain_file.write_state(hermes_root, "default", "changed")
     sec.add_item(TMP, FIXED, "v")
     out = inventory.build(full_deps(sec, hermes_root, [FakeBackend("local")], keychain_dir=str(sec.kc_dir)))
-    assert out["note"] == " ".join([inventory.NOTE, inventory.KEYCHAIN_LOCKED_NOTE, inventory.TMP_LEFT_NOTE])
-    assert "keychain_file" in out["totals"]["uncounted_stores"] and p
+    assert out["note"] == " ".join([inventory.NOTE, inventory.KEYCHAIN_NOTE, inventory.TMP_LEFT_NOTE])
+    assert "keychain_file" not in out["totals"]["uncounted_stores"]
+    row = next(r for r in out["stores"] if r["store"] == "keychain_file")
+    assert row["status"] == "ok" and row["count"] == 1 and row["locked"] is True
+    assert not hasattr(inventory, "KEYCHAIN_LOCKED_NOTE")
+    assert not [c for c in sec.calls() if c["argv"][:1] == ["-i"] or "unlock-keychain" in c["argv"]]
+    assert "사이트 주소" in inventory.KEYCHAIN_NOTE and "아이디" in inventory.KEYCHAIN_NOTE
+    text = inventory.slack_text(out, prefix="!")
+    head = next(ln for ln in text.splitlines() if ln.startswith("[프로필 키체인"))
+    assert head == "[프로필 키체인 hermes-default] 1개, 잠겨 있어 열지 않고 이름만 읽었습니다", head
+    assert "keychain-unlock" not in text and "건수 모름" not in head
 
 
 def test_a_store_that_hangs_or_raises_leaves_the_rest(sec, hermes_root, monkeypatch):
@@ -616,6 +725,18 @@ def test_site_keeps_the_host_and_its_subdomains_and_drops_siteless_stores(sec, h
         assert rows["hermes_vault"]["count"] == 2
         assert rows["aside_vault"]["items"] == [{"site": "login.example.com"}] and rows["aside_vault"]["count"] == 1
         assert out["other_profiles"] == [] and out["totals"]["counted"] == 3
+
+
+def test_site_that_leaves_every_chosen_store_out_says_why(sec, hermes_root):
+    out = inventory.build(full_deps(sec, hermes_root, [FakeBackend("local")]), stores=["keychain"],
+                          site="example.com")
+    assert out["success"] is True and out["stores"] == []
+    text = inventory.slack_text(out, prefix="!")
+    assert inventory.SITE_LEFT_OUT_KO in text.splitlines(), text
+    assert ".env" in inventory.SITE_LEFT_OUT_KO and "키체인" in inventory.SITE_LEFT_OUT_KO
+    full = inventory.slack_text(inventory.build(full_deps(sec, hermes_root, [FakeBackend("local")]),
+                                                site="example.com"), prefix="!")
+    assert inventory.SITE_LEFT_OUT_KO not in full  # a row is left: nothing to explain
 
 
 def test_stores_picks_rows_and_keychain_means_both_keychains(sec, hermes_root):
@@ -883,14 +1004,18 @@ def test_inventory_schema_and_registration():
     assert props["stores"]["type"] == "array" and props["stores"]["items"]["type"] == "string"
     d = schema["description"]
     for phrase in ("how many", "never carries a value", "masked", "browser_vault", "action=list",
-                   "never asks anyone for a password", "while its password is still the first one",
-                   "secure_input_vault_unlock", "secure_input_keychain_unlock",
+                   "never asks anyone for a password", "never opens a store", "locked or not",
+                   "no site address or login id", "secure_input_vault_unlock",
                    "wrap each masked login id in backticks"):
         assert phrase in d, phrase
-    assert "never unlocks anything" not in d  # the first-password keychain file is opened (keychain_file.ensure)
+    # The list no longer opens the first-password keychain file: both keychain rows are read without opening.
+    for gone in ("while its password is still the first one", "opens by itself", "secure_input_keychain_unlock"):
+        assert gone not in d, gone
     root = Path(plugin_mod.__file__).resolve().parent.parent
     text = (root / "plugin.yaml").read_text()
-    assert "  - secure_input_inventory\n" in text and "version: 0.5.0" in text
+    assert "  - secure_input_inventory\n" in text and "version: 0.6.0" in text
+    assert "describes version 0.6.0 of the plugin" in (root / "README.md").read_text()
+    assert "플러그인 0.6.0판" in (root / "README.ko.md").read_text()
     assert "secure_input_inventory" in (root / "scripts" / "plugin_load_check.py").read_text()
 
 

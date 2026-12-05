@@ -44,7 +44,8 @@ from .stores.keychain_file import lock_after as keychain_lock_after
 from .stores.keychain_file import name_for as keychain_file_name
 from .stores.keychain_file import password_ok as keychain_password_ok
 from .notify import tmp_may_be_left
-from .timeouts import server_ttl
+from .serve import link_origin, link_url
+from .timeouts import HTTPS_PORT_DEFAULT, server_ttl
 from .validation import is_clean_single_line, is_keychain_value
 
 MESSAGES = {
@@ -133,7 +134,7 @@ class ServerContext:
                  store: Optional[StoreFn] = None, on_terminal: Optional[TerminalCallback] = None,
                  python: str = sys.executable, profiles: Optional[list[str]] = None,
                  ttls: Optional[dict] = None, masked_check: Optional[Callable] = None,
-                 keychain_lock_after_s: Any = None):
+                 keychain_lock_after_s: Any = None, https_port: int = HTTPS_PORT_DEFAULT):
         self.spec = spec
         # docs/protocol.md 1.4: the plugin read and checked the setting; checked again here (silently: 300).
         self.keychain_lock_after_s = keychain_lock_after(keychain_lock_after_s)
@@ -146,7 +147,8 @@ class ServerContext:
         self.public_host = public_host
         self.port = port
         self.prefix = f"/{token}/"
-        self.allowed_origins = {f"https://{public_host}", f"http://127.0.0.1:{port}"}
+        self.https_port = https_port  # the Tailscale HTTPS port of the link: the browser's Origin carries it
+        self.allowed_origins = {link_origin(public_host, https_port), f"http://127.0.0.1:{port}"}
         ttls = ttls if isinstance(ttls, dict) else {}
         # The request's limits (launcher: settings, or test overrides); timeouts.server_ttl cuts them to the maximum.
         self.lc = Lifecycle(clock, open_ttl=server_ttl("open", ttls.get("open")),
@@ -1055,7 +1057,7 @@ def _pid_alive(pid: int) -> bool:
 def main() -> int:
     import uvicorn
 
-    from .serve import FunnelNotAllowed, ServeError, ServeManager
+    from .serve import FunnelNotAllowed, ServeError, ServeManager, https_port_of
 
     class _Server(uvicorn.Server):
         """uvicorn re-raises SIGTERM after shutdown (0.41.0 ``capture_signals``), so the process would die with
@@ -1077,6 +1079,7 @@ def main() -> int:
     parent_pid = int(cfg["parent_pid"])
     active_file = Path(cfg["active_file"]) if cfg.get("active_file") else None
     serve = ServeManager(bin=cfg.get("tailscale_bin"))
+    https_port = https_port_of(cfg.get("https_port"))
 
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
@@ -1093,7 +1096,7 @@ def main() -> int:
     ctx = ServerContext(spec, token=token, request_id=request_id, static_dir=cfg["static_dir"],
                         public_host=cfg["public_host"], port=port, on_terminal=on_terminal,
                         python=cfg.get("python") or sys.executable, ttls=cfg.get("ttls"),
-                        keychain_lock_after_s=cfg.get("keychain_lock_after_s"))
+                        keychain_lock_after_s=cfg.get("keychain_lock_after_s"), https_port=https_port)
 
     config = uvicorn.Config(create_app(ctx, on_response_sent=stop.set), log_level="warning", access_log=False,
                             server_header=False, date_header=False, lifespan="off", ws="none",
@@ -1104,9 +1107,9 @@ def main() -> int:
     funnel = cfg.get("funnel") is True
     try:
         if funnel:
-            serve.add(token, port, funnel=True)
+            serve.add(token, port, funnel=True, https_port=https_port)
         else:
-            serve.add(token, port)
+            serve.add(token, port, https_port=https_port)
         serve_added = True
     except FunnelNotAllowed as exc:  # never falls back to Serve: the link would not open where it was promised
         ctx.abort("failed", "funnel_not_allowed")
@@ -1132,7 +1135,7 @@ def main() -> int:
         while not server.started and not server.should_exit and not sigterm.is_set():
             time.sleep(0.02)
         if server.started and not ctx.lc.is_terminal and not sigterm.is_set():
-            _emit({"event": "ready", "url": f"https://{ctx.public_host}/{token}/", "request_id": request_id,
+            _emit({"event": "ready", "url": link_url(ctx.public_host, https_port, token), "request_id": request_id,
                    "port": port})
         while not server.should_exit:
             if stop.is_set():
@@ -1164,7 +1167,7 @@ def main() -> int:
         ctx.save_thread.join()  # the storage thread applies the result before done (A.2)
     if not ctx.lc.is_terminal:
         ctx.abort("cancelled", "terminated")
-    removed = serve.remove(token) if serve_added else False
+    removed = serve.remove(token, https_port) if serve_added else False
     ctx.audit.write("cleanup", detail={"serve_removed": removed, "by": "server"})
     if active_file is not None:
         try:

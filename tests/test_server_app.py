@@ -130,7 +130,8 @@ def test_security_headers_on_every_response(make, canary):
             assert r.headers.get(k) == v, (r.request.url, k)
 
 
-@pytest.mark.parametrize("origin", ["https://evil.example", "null", f"http://127.0.0.1:{PORT + 1}", f"http://{HOST}"])
+@pytest.mark.parametrize("origin", ["https://evil.example", "null", f"http://127.0.0.1:{PORT + 1}", f"http://{HOST}",
+                                    f"https://{HOST}"])  # the link is on port 10000 by default (0.6.0)
 def test_foreign_origin_post_is_403(make, origin):
     h = make()
     r = h.client.post("api/open", {}, headers={"Content-Type": "application/json", "Origin": origin})
@@ -138,7 +139,7 @@ def test_foreign_origin_post_is_403(make, origin):
     assert h.client.open().status_code == 200  # the foreign attempt did not consume the open
 
 
-@pytest.mark.parametrize("origin", [None, f"https://{HOST}", f"http://127.0.0.1:{PORT}"])
+@pytest.mark.parametrize("origin", [None, f"https://{HOST}:10000", f"http://127.0.0.1:{PORT}"])
 def test_allowed_origins(make, origin):
     h = make()
     headers = {"Content-Type": "application/json"}
@@ -149,7 +150,7 @@ def test_allowed_origins(make, origin):
 
 def test_non_json_content_type_is_415(make):
     h = make()
-    r = h.client.post("api/open", "{}", headers={"Content-Type": "text/plain", "Origin": f"https://{HOST}"})
+    r = h.client.post("api/open", "{}", headers={"Content-Type": "text/plain", "Origin": f"https://{HOST}:10000"})
     assert r.status_code == 415
     r = h.client.post("api/open", "{}", headers={"Content-Type": "application/json; charset=utf-8"})
     assert r.status_code == 200

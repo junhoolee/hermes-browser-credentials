@@ -29,16 +29,18 @@ from typing import Callable, Optional
 from .audit import AuditLog
 from .config import CANCEL_MARGIN_S, MAX_ACTIVE_REQUESTS, READY_TIMEOUT_S, kind_store_timeout_s
 from .profiles import ProfileError, all_profile_homes, resolve_profile_home
-from .serve import FUNNEL_PORT, FunnelNotAllowed, ServeError, ServeManager
+from .serve import FunnelNotAllowed, ServeError, ServeManager, https_port_of, link_url
 from .spec import RequestSpec
 from .storage import hermes_agent_dir
-from .timeouts import DEFAULT_STALE_AFTER_S, Timeouts, record_stale_after, server_ttl, stale_after_s
+from .timeouts import (DEFAULT_STALE_AFTER_S, HTTPS_PORT_DEFAULT, Timeouts, record_stale_after, server_ttl,
+                       stale_after_s)
 
 log = logging.getLogger(__name__)
 
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent
 DEFAULT_STATIC_DIR = Path(__file__).resolve().parent / "static"
 STALE_AFTER_S = DEFAULT_STALE_AFTER_S  # a record without its own stale_after_s (written before it existed)
+LEGACY_HTTPS_PORT = 443  # a record without its own https_port (written by 0.5.x)
 HEARTBEAT_INTERVAL_S = 5.0
 STDERR_KEEP = 64 * 1024
 
@@ -46,7 +48,9 @@ STDERR_KEEP = 64 * 1024
 FUNNEL_NOT_ALLOWED = "funnel_not_allowed"
 FUNNEL_MODE_CONFLICT = "funnel_mode_conflict"
 FUNNEL_PORT_IN_USE = "funnel_port_in_use"
-FUNNEL_LEFT_ON_LOG = ("secure-input: port 443 still has Tailscale Funnel on after the last request (another Serve "
+PORT_FUNNEL_ON = "port_funnel_on"
+PORT_IN_USE = "port_in_use"
+FUNNEL_LEFT_ON_LOG = ("secure-input: port %d still has Tailscale Funnel on after the last request (another Serve "
                       "path was added to it); that path is open to the internet")
 
 
@@ -56,11 +60,13 @@ class TooManyActive(RuntimeError):
 
 class StartError(RuntimeError):
     """The request did not start. ``code``: ``funnel_not_allowed``, ``funnel_mode_conflict``,
-    ``funnel_port_in_use`` or ``None``."""
+    ``funnel_port_in_use``, ``port_funnel_on``, ``port_in_use`` or ``None``. ``port``: the request's Tailscale HTTPS
+    port (the notes name it)."""
 
-    def __init__(self, message: str, code: Optional[str] = None):
+    def __init__(self, message: str, code: Optional[str] = None, port: Optional[int] = None):
         super().__init__(message)
         self.code = code
+        self.port = port
 
 
 @dataclass
@@ -156,7 +162,7 @@ def sweep_stale(hermes_root, serve: Optional[ServeManager] = None) -> int:
             token = data.get("token")
             if isinstance(token, str):
                 try:
-                    serve.remove(token)
+                    serve.remove(token, record_https_port(data))
                 except ServeError:
                     pass
         try:
@@ -178,42 +184,52 @@ def count_active(hermes_root) -> int:
     return sum(1 for _p, d in _iter_active(hermes_root) if d is not None and _pid_alive(d.get("pid")))
 
 
-def active_funnel_modes(hermes_root) -> set:
-    """``True``/``False`` for each live request's mode (a record without ``funnel`` is a Serve request)."""
+def record_https_port(data: dict) -> int:
+    """The Tailscale HTTPS port of an active-request record; a record without one was written by 0.5.x, which always
+    used port 443."""
+    return https_port_of(data.get("https_port"), LEGACY_HTTPS_PORT)
+
+
+def active_funnel_modes(hermes_root, https_port: int) -> set:
+    """``True``/``False`` for each live request's mode on ``https_port`` (a record without ``funnel`` is a Serve
+    request). Funnel is on or off for a whole port, so only requests on the same port can clash."""
     return {d.get("funnel") is True for _p, d in _iter_active(hermes_root)
-            if d is not None and _pid_alive(d.get("pid"))}
+            if d is not None and _pid_alive(d.get("pid")) and record_https_port(d) == https_port}
 
 
-def active_tokens(hermes_root) -> set:
-    """The path tokens of live secure-input requests (every profile)."""
+def active_tokens(hermes_root, https_port: int) -> set:
+    """The path tokens of live secure-input requests on ``https_port`` (every profile)."""
     return {d["token"] for _p, d in _iter_active(hermes_root)
-            if d is not None and isinstance(d.get("token"), str) and _pid_alive(d.get("pid"))}
+            if d is not None and isinstance(d.get("token"), str) and _pid_alive(d.get("pid"))
+            and record_https_port(d) == https_port}
 
 
-def foreign_paths(cfg: dict, host: str, tokens: set) -> set:
-    """Handler paths on ``<host>:443`` that are not ``/<token>`` of a live secure-input request."""
+def foreign_paths(cfg: dict, host: str, tokens: set, https_port: int) -> set:
+    """Handler paths on ``<host>:<https_port>`` that are not ``/<token>`` of a live secure-input request."""
     ours = {f"/{t}" for t in tokens} | {f"/{t}/" for t in tokens}
-    return {p for p in ServeManager.web_paths(cfg, host, FUNNEL_PORT) if p not in ours}
+    return {p for p in ServeManager.web_paths(cfg, host, https_port) if p not in ours}
 
 
 class RequestHandle:
     def __init__(self, spec: RequestSpec, proc: subprocess.Popen, token: str, request_id: str, public_host: str,
                  active_file: Path, serve: ServeManager, open_s: float = server_ttl("open", None),
-                 submit_s: float = server_ttl("submit", None), funnel: bool = False):
+                 submit_s: float = server_ttl("submit", None), funnel: bool = False,
+                 https_port: int = HTTPS_PORT_DEFAULT):
         self.spec = spec
         # The limits the server uses and the Serve mode: every sentence about this request is made from these,
         # never from the settings again (they may change while the request runs).
         self.open_s = int(open_s) if float(open_s).is_integer() else open_s
         self.submit_s = int(submit_s) if float(submit_s).is_integer() else submit_s
         self.funnel = funnel
-        # True when this was the last live Funnel request and port 443 still had Funnel on after its path went
-        # (someone added a Serve path to 443 meanwhile): that path is on the internet.
+        self.https_port = int(https_port)  # the Tailscale HTTPS port this request's path is on
+        # True when this was the last live Funnel request and its port still had Funnel on after its path went
+        # (someone added a Serve path to that port meanwhile): that path is on the internet.
         self.funnel_left_on = False
         self._host = public_host
         self._proc = proc
         self._token = token
         self.request_id = request_id
-        self.url = f"https://{public_host}/{token}/"
+        self.url = link_url(public_host, self.https_port, token)
         self.port: Optional[int] = None
         self.pid = proc.pid
         self._active_file = active_file
@@ -289,7 +305,7 @@ class RequestHandle:
                 return
             removed = False
             try:
-                removed = self._serve.remove(self._token)
+                removed = self._serve.remove(self._token, self.https_port)
             except ServeError:
                 pass
             try:
@@ -316,15 +332,15 @@ class RequestHandle:
                     pass
 
     def _check_funnel_left_on(self) -> None:
-        """After the last live Funnel request: read ``serve status --json`` once; port 443 still on Funnel means a
-        Serve path was added there meanwhile. Logged and kept in :attr:`funnel_left_on`; never switched off here
-        (that path is not this plugin's). A failed read is skipped."""
+        """After the last live Funnel request on this port: read ``serve status --json`` once; the port still on
+        Funnel means a Serve path was added there meanwhile. Logged and kept in :attr:`funnel_left_on`; never
+        switched off here (that path is not this plugin's). A failed read is skipped."""
         try:
-            if True in active_funnel_modes(self.spec.hermes_root):
+            if True in active_funnel_modes(self.spec.hermes_root, self.https_port):
                 return
-            if ServeManager.funnel_on(self._serve.serve_config(), self._host, FUNNEL_PORT):
+            if ServeManager.funnel_on(self._serve.serve_config(), self._host, self.https_port):
                 self.funnel_left_on = True
-                log.warning(FUNNEL_LEFT_ON_LOG)
+                log.warning(FUNNEL_LEFT_ON_LOG, self.https_port)
         except Exception:  # health: allow BLE001 - only the report is skipped
             return
 
@@ -376,10 +392,13 @@ class RequestHandle:
 
 def start_request(spec: RequestSpec, *, static_dir=None, serve: Optional[ServeManager] = None,
                   python: str = sys.executable, timeouts: Optional[Timeouts] = None, funnel: bool = False,
-                  keychain_lock_after_s: int = 300, _test_ttls: Optional[dict] = None) -> RequestHandle:
+                  keychain_lock_after_s: int = 300, https_port: int = HTTPS_PORT_DEFAULT,
+                  _test_ttls: Optional[dict] = None) -> RequestHandle:
     """``timeouts``: the request's limits (default 60 and 300 s). ``funnel``: add the path with Tailscale Funnel
     (the link opens on the internet). ``keychain_lock_after_s``: the setting ``keychain_lock_after_seconds``, read for
-    this request (docs/protocol.md 1.4). ``_test_ttls`` (tests only) overrides the keys it has."""
+    this request (docs/protocol.md 1.4). ``https_port``: the setting ``https_port``, read for this request; the path
+    is added, removed and checked on that port only (docs/protocol.md 7). ``_test_ttls`` (tests only) overrides the
+    keys it has."""
     if not isinstance(spec, RequestSpec):
         raise TypeError("spec must be a RequestSpec")
     static = Path(static_dir) if static_dir is not None else DEFAULT_STATIC_DIR
@@ -388,6 +407,7 @@ def start_request(spec: RequestSpec, *, static_dir=None, serve: Optional[ServeMa
     serve = serve or ServeManager()
     timeouts = timeouts or Timeouts()
     funnel = funnel is True
+    https_port = https_port_of(https_port)
     ttls = {"open": timeouts.open_s, "submit": timeouts.submit_s}
     if _test_ttls:
         ttls.update({k: v for k, v in _test_ttls.items() if k in ttls})
@@ -398,23 +418,37 @@ def start_request(spec: RequestSpec, *, static_dir=None, serve: Optional[ServeMa
     sweep_stale(root, serve=serve)
     if count_active(root) >= MAX_ACTIVE_REQUESTS:
         raise TooManyActive(f"at most {MAX_ACTIVE_REQUESTS} secure-input requests may be open at once")
-    # Funnel is on or off for the whole port 443 (docs/protocol.md 7): one mode at a time.
-    if active_funnel_modes(root) - {funnel}:
-        raise StartError("a secure-input request in the other Serve mode is open", code=FUNNEL_MODE_CONFLICT)
+    # Funnel is on or off for a whole port (docs/protocol.md 7): one mode at a time on the request's port.
+    if active_funnel_modes(root, https_port) - {funnel}:
+        raise StartError("a secure-input request in the other Serve mode is open", code=FUNNEL_MODE_CONFLICT,
+                         port=https_port)
 
     try:
         host = serve.dns_name()
         if funnel:
-            serve.check_funnel()
-            # Funnel opens the whole port 443: a Serve path there that no live request of this plugin made would go
-            # on the internet with it (and keep the port public after the last request). Nothing is changed.
-            if foreign_paths(serve.serve_config(), host, active_tokens(root)):
-                raise StartError("port 443 has a Tailscale Serve path this plugin did not make",
-                                 code=FUNNEL_PORT_IN_USE)
+            serve.check_funnel(https_port)
+        # What already uses the port, read once before the path is added (a failed read starts nothing). Nothing
+        # here changes the Serve configuration.
+        serve_cfg = serve.serve_config()
+        if ServeManager.tcp_not_https(serve_cfg, https_port):
+            raise StartError(f"port {https_port} is used by a Tailscale Serve TCP listener", code=PORT_IN_USE,
+                             port=https_port)
+        if funnel:
+            # Funnel opens the whole port: a Serve path there that no live request of this plugin made would go
+            # on the internet with it (and keep the port public after the last request).
+            if foreign_paths(serve_cfg, host, active_tokens(root, https_port), https_port):
+                raise StartError(f"port {https_port} has a Tailscale Serve path this plugin did not make",
+                                 code=FUNNEL_PORT_IN_USE, port=https_port)
+        elif ServeManager.funnel_on(serve_cfg, host, https_port):
+            # A serve add switches the port's Funnel off (Tailscale 1.102.3 serve_v2.go applyFunnel), cutting off
+            # whatever someone else serves there on the internet. (Our own live Funnel requests on this port were
+            # refused above as funnel_mode_conflict.)
+            raise StartError(f"port {https_port} has Tailscale Funnel on that this plugin did not switch on",
+                             code=PORT_FUNNEL_ON, port=https_port)
     except FunnelNotAllowed as exc:
-        raise StartError(str(exc), code=FUNNEL_NOT_ALLOWED) from None
+        raise StartError(str(exc), code=FUNNEL_NOT_ALLOWED, port=https_port) from None
     except ServeError as exc:
-        raise StartError(str(exc)) from None
+        raise StartError(str(exc), port=https_port) from None
 
     token = new_token()
     request_id = uuid.uuid4().hex
@@ -433,7 +467,7 @@ def start_request(spec: RequestSpec, *, static_dir=None, serve: Optional[ServeMa
     try:
         _write_private_json(active_file, {"request_id": request_id, "token": token, "pid": proc.pid, "port": None,
                                           "created_at": time.time(), "stale_after_s": stale_after_s(timeouts),
-                                          "funnel": funnel})
+                                          "funnel": funnel, "https_port": https_port})
     except OSError as exc:
         proc.kill()
         proc.wait()
@@ -444,10 +478,10 @@ def start_request(spec: RequestSpec, *, static_dir=None, serve: Optional[ServeMa
     cfg = {"spec": spec.to_dict(), "token": token, "request_id": request_id, "static_dir": str(static.resolve()),
            "public_host": host, "tailscale_bin": serve.bin, "parent_pid": os.getpid(),
            "active_file": str(active_file), "python": python, "ttls": ttls, "funnel": funnel,
-           "keychain_lock_after_s": keychain_lock_after_s}
+           "keychain_lock_after_s": keychain_lock_after_s, "https_port": https_port}
     handle = RequestHandle(spec, proc, token, request_id, host, active_file, serve,
                            open_s=server_ttl("open", ttls["open"]), submit_s=server_ttl("submit", ttls["submit"]),
-                           funnel=funnel)
+                           funnel=funnel, https_port=https_port)
     try:
         assert proc.stdin is not None
         proc.stdin.write((json.dumps(cfg) + "\n").encode("utf-8"))
@@ -459,5 +493,5 @@ def start_request(spec: RequestSpec, *, static_dir=None, serve: Optional[ServeMa
         outcome = handle.cancel(grace=1.0)
         reason = outcome.meta.get("reason") or outcome.status
         raise StartError(f"secure-input server did not start ({reason})",
-                         code=FUNNEL_NOT_ALLOWED if reason == FUNNEL_NOT_ALLOWED else None)
+                         code=FUNNEL_NOT_ALLOWED if reason == FUNNEL_NOT_ALLOWED else None, port=https_port)
     return handle

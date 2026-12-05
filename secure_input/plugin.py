@@ -28,12 +28,13 @@ from .notify import (ACTION_ID, MAIN_CREATED_TEXT, MAIN_TOUCHED_TEXT, RESULT_UNK
                      STORE_KO, LinkCard, NotifyError, aside_notes, error_word, failure_word_text, keychain_left_of,
                      keychain_notes, notifier_for_session, result_text, result_unknown, tmp_left_said)
 from .profiles import ProfileError, resolve_profile_home
+from .serve import https_port_of
 from .spec import (ENV_VAR_RE, KeychainItemError, RequestSpec, SpecError, build_store_rows, normalize_hostname,
                    parse_keychain_items, resolve_keychain)
 from .storage import run_storage, store_fields
 from .stores import keychain_file, placements
-from .timeouts import (SETTING_FUNNEL, SETTING_KEYCHAIN_LOCK_AFTER, duration_ko, from_settings,
-                       parse_keychain_lock_after, parse_use_funnel)
+from .timeouts import (SETTING_FUNNEL, SETTING_HTTPS_PORT, SETTING_KEYCHAIN_LOCK_AFTER, duration_ko, from_settings,
+                       parse_https_port, parse_keychain_lock_after, parse_use_funnel)
 
 log = logging.getLogger(__name__)
 
@@ -182,12 +183,11 @@ INVENTORY_DESCRIPTION = (
     "store holds a site's login. The result never carries a value; login ids are masked (first two characters and "
     "***); when you show them to the user, wrap each masked login id in backticks (`ex***@example.com`), because "
     "Slack reads the bare *** as emphasis and breaks it. To type a login id into a login form use Hermes' "
-    "browser_vault action=list, not this tool. This tool never asks anyone for a password. The only store it "
-    "opens by itself is this profile's keychain file, and only while its password is still the first one (the "
-    "profile name), as the plugin's other tools do. Any other locked store shows status locked and count null; "
-    "open it with "
-    "secure_input_vault_unlock (Bitwarden) or secure_input_keychain_unlock (this profile's keychain file) if the "
-    "user wants it counted. 저장된 자격증명 수와 사이트를 값 없이 보여 줍니다.")
+    "browser_vault action=list, not this tool. This tool never asks anyone for a password and never opens a store. "
+    "Both keychain rows are counted by item name, locked or not, without opening them (their locked field is only "
+    "a note); keychain items have no site address or login id, only service and account names. A locked login "
+    "vault shows status locked and count null; open it with secure_input_vault_unlock (Bitwarden) if the user "
+    "wants it counted. 저장된 자격증명 수와 사이트를 값 없이 보여 줍니다.")
 
 INVENTORY_SCHEMA = {
     "name": "secure_input_inventory",
@@ -404,19 +404,27 @@ def expired_note(reason: Any, open_s=OPEN_TTL_S, submit_s=SUBMIT_TTL_S) -> str:
 
 # Latest scope C: the request's link was added with Tailscale Funnel (setting use_funnel).
 FUNNEL_NOTE = "이 링크는 인터넷에서 열 수 있었습니다(Tailscale Funnel)."
-START_ERROR_NOTES = {  # StartError.code -> what the agent is told (docs/protocol.md 7)
+START_ERROR_NOTES = {  # StartError.code -> what the agent is told (docs/protocol.md 7); {port}: the request's port
     "funnel_not_allowed": ("입력 페이지를 띄우지 못했습니다(사유 funnel_not_allowed). 설정 use_funnel이 켜져 있지만 이 기기는 "
-                           "Tailscale Funnel을 쓸 수 없습니다. Tailscale 관리 화면(Access controls)에서 이 기기에 funnel 권한"
-                           "(노드 속성 funnel)이 필요합니다. Serve로 바꿔 열지 않았습니다. 요청을 만들지 않았습니다."),
+                           "{port}번 포트에서 Tailscale Funnel을 쓸 수 없습니다. Funnel은 보통 443, 8443, 10000번 포트만 열 수 "
+                           "있습니다. 설정 https_port가 그중 하나인지, Tailscale 관리 화면(Access controls)에서 이 기기에 "
+                           "funnel 권한(노드 속성 funnel)이 있는지 확인하세요. Serve로 바꿔 열지 않았습니다. 요청을 만들지 "
+                           "않았습니다."),
     "funnel_mode_conflict": ("입력 페이지를 띄우지 못했습니다(사유 funnel_mode_conflict). 지금 열린 다른 요청과 링크를 여는 방식"
                              "(Tailscale Funnel 또는 Serve)이 달라 요청을 만들지 않았습니다. 열린 요청이 끝난 뒤 다시 시도하세요."),
-    "funnel_port_in_use": ("입력 페이지를 띄우지 못했습니다(사유 funnel_port_in_use). 이 기기의 443번 포트에 이 플러그인이 만들지 "
-                           "않은 Tailscale Serve 경로가 있어 Funnel로 열지 않았습니다. Funnel은 포트 전체를 인터넷에 열기 때문에 "
-                           "그 경로도 함께 공개됩니다. 요청을 만들지 않았습니다."),
+    "funnel_port_in_use": ("입력 페이지를 띄우지 못했습니다(사유 funnel_port_in_use). 이 기기의 {port}번 포트에 이 플러그인이 "
+                           "만들지 않은 Tailscale Serve 경로가 있어 Funnel로 열지 않았습니다. Funnel은 포트 전체를 인터넷에 "
+                           "열기 때문에 그 경로도 함께 공개됩니다. 요청을 만들지 않았습니다."),
+    "port_funnel_on": ("입력 페이지를 띄우지 못했습니다(사유 port_funnel_on). 이 기기의 {port}번 포트에 이 플러그인이 켜지 않은 "
+                       "Tailscale Funnel이 켜져 있습니다. 그 포트에 경로를 더하면 Funnel이 꺼져 그 포트를 쓰는 다른 서비스가 "
+                       "인터넷에서 끊기므로 열지 않았습니다. 설정 https_port로 다른 포트를 고르세요. 요청을 만들지 않았습니다."),
+    "port_in_use": ("입력 페이지를 띄우지 못했습니다(사유 port_in_use). 이 기기의 {port}번 포트를 Tailscale Serve의 TCP 전달이 "
+                    "쓰고 있어 HTTPS 경로를 더할 수 없습니다. 설정 https_port로 다른 포트를 고르세요. 요청을 만들지 "
+                    "않았습니다."),
 }
-# The last Funnel request ended but port 443 kept Funnel on (RequestHandle.funnel_left_on): a Serve path added there
+# The last Funnel request ended but its port kept Funnel on (RequestHandle.funnel_left_on): a Serve path added there
 # meanwhile is on the internet. Nothing switches it off; the agent tells the user.
-FUNNEL_LEFT_ON_NOTE = ("이 기기의 443번 포트에 다른 Tailscale Serve 경로가 남아 있어 Funnel이 꺼지지 않았습니다. 그 경로는 "
+FUNNEL_LEFT_ON_NOTE = ("이 기기의 {port}번 포트에 다른 Tailscale Serve 경로가 남아 있어 Funnel이 꺼지지 않았습니다. 그 경로는 "
                        "인터넷에서 열립니다. 사용자에게 알리세요.")
 # Per-store sentences of the tool result (plan 5.3; written by this card).
 KEYCHAIN_SAVED_NOTE = "값은 Mac 키체인 항목(service `{service}`, account `{account}`)에 저장했습니다."
@@ -529,7 +537,7 @@ def _start_failure_text(exc: Exception) -> str:
     :data:`START_ERROR_NOTES` gets that text (never the Serve fallback)."""
     code = getattr(exc, "code", None)
     if isinstance(exc, StartError) and code in START_ERROR_NOTES:
-        return START_ERROR_NOTES[code]
+        return START_ERROR_NOTES[code].format(port=https_port_of(getattr(exc, "port", None)))
     return f"입력 페이지를 띄우지 못했습니다({exc})."
 
 
@@ -761,6 +769,10 @@ class SecureInput:
         """``(Timeouts, funnel)`` from the settings, read once per request (a change applies to the next one)."""
         return from_settings(self.setting), parse_use_funnel(self.setting(SETTING_FUNNEL, None))
 
+    def https_port(self) -> int:
+        """The setting ``https_port`` (default 10000), read for each request (a change applies to the next one)."""
+        return parse_https_port(self.setting(SETTING_HTTPS_PORT, None))
+
     def keychain_lock_after(self) -> int:
         """The setting ``keychain_lock_after_seconds``, read for each request (docs/protocol.md 1.4)."""
         return parse_keychain_lock_after(self.setting(SETTING_KEYCHAIN_LOCK_AFTER, None))
@@ -778,7 +790,7 @@ class SecureInput:
     def launch(self, spec: RequestSpec, overwrite_stores: tuple = ()):
         """Start the request and show the link. Returns ``(handle, notifier, ref, card)``."""
         limits, funnel = self.request_options()
-        handle = self._start(spec, **{"timeouts": limits, "funnel": funnel,
+        handle = self._start(spec, **{"timeouts": limits, "funnel": funnel, "https_port": self.https_port(),
                                       "keychain_lock_after_s": self.keychain_lock_after(), **self._start_kwargs})
         with self._lock:
             self._live[handle.request_id] = handle
@@ -1002,7 +1014,7 @@ class SecureInput:
         if funnel:
             note += " " + FUNNEL_NOTE
         if funnel and getattr(handle, "funnel_left_on", False) is True:
-            note += " " + FUNNEL_LEFT_ON_NOTE
+            note += " " + FUNNEL_LEFT_ON_NOTE.format(port=https_port_of(getattr(handle, "https_port", None)))
         return json.dumps({"success": saved and not partial, "status": "partial" if saved and partial else status,
                            "request_id": request_id or meta.get("request_id"), "kind": kind, "label": label,
                            "target_profile": actual,
@@ -1401,7 +1413,7 @@ class SecureInput:
         from . import inventory
         return inventory.Deps(profile=self.session_profile(), hermes_root=self.hermes_root(),
                               security_path=KEYCHAIN_SECURITY, keychain_dir=KEYCHAIN_DIR, lock_probe=LOCK_PROBE,
-                              lock_after=self.keychain_lock_after(), allow_list=self.allow_list(),
+                              allow_list=self.allow_list(),
                               aside_enabled=self.setting(SETTING_ASIDE_VAULT, True) is not False,
                               check_store=self._check_store)
 

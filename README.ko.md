@@ -162,7 +162,7 @@ Hermes 컴퓨터에 Aside가 준비되어 있으면, 사이트 로그인 요청�
 - 운영체제: Hermes가 도는 컴퓨터는 macOS에서만 시험했다. 다른 운영체제는 확인하지 않았다. Mac 키체인 저장 위치는 macOS에서만 쓸 수 있다.
 - Tailscale: 여러 기기를 하나의 사설 네트워크로 묶어 주는 서비스다. 이 사설 네트워크를 tailnet이라고 부른다. 설치하고 기기를 tailnet에 넣는 방법은 [Tailscale quickstart](https://tailscale.com/docs/how-to/quickstart)를 따른다. 아래를 모두 갖춰야 한다.
   - Hermes가 도는 컴퓨터에 Tailscale이 설치되어 있고 로그인되어 있다.
-  - 값을 입력할 기기(휴대폰이나 PC)가 같은 tailnet에 들어 있고 Tailscale이 켜져 있다. 그리고 tailnet 접근 규칙이 그 기기에서 Hermes 컴퓨터의 443번 포트로 연결하는 것을 허용한다. 입력은 그 기기의 브라우저에서 한다. 그 밖에 누가 연결할 수 있는지는 아래 "링크를 열 수 있는 기기"에 있다.
+  - 값을 입력할 기기(휴대폰이나 PC)가 같은 tailnet에 들어 있고 Tailscale이 켜져 있다. 그리고 tailnet 접근 규칙이 그 기기에서 Hermes 컴퓨터의 플러그인 포트(기본 10000번, 아래 "링크의 포트(`https_port`)")로 연결하는 것을 허용한다. 입력은 그 기기의 브라우저에서 한다. 그 밖에 누가 연결할 수 있는지는 아래 "링크를 열 수 있는 기기"에 있다.
   - Slack을 보는 기기가 tailnet에 없으면 그 기기에서는 입력 페이지가 열리지 않는다. 이때는 tailnet에 든 다른 기기에서 같은 Slack 메시지의 버튼을 누른다. 여는 시한(기본 60초) 안이면 된다. 페이지가 뜨지 않은 시도는 링크를 쓴 것으로 치지 않는다(무엇을 연 것으로 치는지는 아래 "링크의 수명").
   - 값을 입력할 기기를 tailnet에 넣을 수 없으면 Tailscale Funnel을 켜서 쓸 수 있다(아래 "tailnet 밖에서 링크 열기(Tailscale Funnel)"). Funnel을 쓰면 입력 기기에는 Tailscale이 필요 없지만, Hermes 컴퓨터에는 tailnet 정책의 `funnel` 권한이 필요하다.
   - tailnet 관리 화면에서 MagicDNS(tailnet 기기에 이름 주소를 붙이는 기능)와 HTTPS 인증서 사용이 켜져 있다. 둘 다 관리 화면의 [DNS 페이지](https://console.tailscale.com/admin/dns)에서 켠다. MagicDNS는 그 페이지의 MagicDNS 항목에서 켠다([MagicDNS 문서](https://tailscale.com/docs/features/magicdns)). HTTPS 인증서는 그 페이지의 "HTTPS Certificates" 아래 "Enable HTTPS"로 켠다([Enabling HTTPS 문서](https://tailscale.com/docs/how-to/set-up-https-certificates)). HTTPS를 켜면 인증서를 받은 기기의 이름이 공개 인증서 기록에 올라간다는 안내가 나온다. 이 플러그인은 HTTPS 인증서 없이는 동작하지 않는다. 기기 이름이 공개 기록에 올라가는 것을 받아들일 수 없으면 이 플러그인을 쓸 수 없다.
@@ -199,7 +199,7 @@ tailscale serve status
 
 - `"BackendState": "Running"`은 이 컴퓨터가 Tailscale에 로그인되어 연결되어 있다는 뜻이다.
 - `"MagicDNSEnabled": true`는 MagicDNS가 켜져 있다는 뜻이다.
-- `"CertDomains"` 다음 줄의 이름은 이 컴퓨터가 HTTPS 인증서를 받을 수 있는 이름 주소다. 이 이름이 나오면 HTTPS 인증서 사용이 켜져 있다. 입력 페이지 주소는 `https://<이 이름>/`으로 시작한다. `"CertDomains": null`처럼 이름이 나오지 않으면 HTTPS 인증서 사용이 꺼져 있으므로 위의 DNS 페이지에서 켠다.
+- `"CertDomains"` 다음 줄의 이름은 이 컴퓨터가 HTTPS 인증서를 받을 수 있는 이름 주소다. 이 이름이 나오면 HTTPS 인증서 사용이 켜져 있다. 입력 페이지 주소는 `https://<이 이름>:10000/`으로 시작한다(포트는 설정 `https_port`다. 443번이면 주소에 포트가 붙지 않는다). `"CertDomains": null`처럼 이름이 나오지 않으면 HTTPS 인증서 사용이 꺼져 있으므로 위의 DNS 페이지에서 켠다.
 - `tailscale serve status`는 지금 Serve에 열린 주소를 보여 준다. 다른 Serve 설정이 없으면 "No serve config"가 나온다. 이 명령이 오류 없이 끝나면 이 컴퓨터에서 Serve 명령을 쓸 수 있다. 오류가 나면 터미널에 나온 오류 문장을 [Tailscale Serve 문서](https://tailscale.com/docs/features/tailscale-serve)에서 찾아 고친 뒤 이 명령을 다시 실행한다.
 
 ## 설치, 켜기, 끄기, 지우기
@@ -282,7 +282,7 @@ hermes gateway restart
 첫 줄이 "✗ Gateway is not running"이면 지금 그 프로필의 대화를 처리하는 게이트웨이가 없으므로, `hermes -p default gateway status`로 `default`의 게이트웨이가 도는지부터 본다.
 그 밖의 첫 줄이면 그 프로필은 자기 게이트웨이를 따로 띄운 것이므로, 그 프로필을 바꾼 뒤에는 `hermes gateway restart` 대신 `hermes -p <프로필> gateway restart`로 그 게이트웨이를 다시 시작한다.
 
-플러그인 설정(아래 "Hermes 본체의 입력 방식 가로채기"의 세 설정, `keychain_items`, 아래 "시간 제한 바꾸기"의 두 시한, `use_funnel`, `keychain_lock_after_seconds`, `aside_vault_enabled`, `aside_password_keychain_item`)은 프로필마다 따로 있다. 플러그인은 요청이 나온 대화의 프로필 설정을 읽는다. 값을 저장할 프로필의 설정은 읽지 않는다.
+플러그인 설정(아래 "Hermes 본체의 입력 방식 가로채기"의 세 설정, `keychain_items`, 아래 "시간 제한 바꾸기"의 두 시한, `use_funnel`, `https_port`, `keychain_lock_after_seconds`, `aside_vault_enabled`, `aside_password_keychain_item`)은 프로필마다 따로 있다. 플러그인은 요청이 나온 대화의 프로필 설정을 읽는다. 값을 저장할 프로필의 설정은 읽지 않는다.
 
 ### 프로필 키체인과 그 비밀번호
 
@@ -300,7 +300,7 @@ hermes gateway restart
 - 비밀번호를 프로필 이름으로 되돌리면(같은 바꾸기 요청에서 새 비밀번호에 프로필 이름을 넣는다) 플러그인이 다시 스스로 파일을 연다.
 - 설정 `keychain_lock_after_seconds`는 열린 파일을 쓰지 않은 채 얼마가 지나면 잠글지 정한다. 기본값은 300초이고, `0`이면 시간으로는 잠그지 않고, 그 밖에는 30부터 86400까지의 정수를 받는다. 설정과 관계없이 잠자기에 들어갈 때와 Mac을 재시동하거나 로그아웃했을 때도 잠긴다. 게이트웨이만 다시 시작해서는 잠기지 않는다. 바꾼 값은 플러그인이 다음에 그 파일을 만들거나 열 때, 또는 `secure_input_keychain_unlock`이 이미 열린 파일을 만났을 때 걸린다. 예: `hermes config set plugins.entries.secure-input.settings.keychain_lock_after_seconds 120`. 그 밖의 값은 300으로 바뀌고 Hermes 로그에 경고가 한 줄 남는다.
 - 프로그램은 명령 끝에 키체인 파일을 적어 값을 읽는다. 예: `security find-generic-password -s hermes-secure-input.exa-api-key -a hermes-secure-input -w ~/Library/Keychains/hermes-default.keychain-db`.
-- 이 README는 플러그인 0.5.0판(`plugin.yaml`의 `version`)을 설명한다. 그 전 판(0.1, 0.2)이 로그인 키체인에 만든 전용 항목은 프로필 파일로 옮겨지지 않고, `secure_input_check`도 그 항목을 보지 않는다. 아래 "저장된 자격증명 목록 보기"의 목록은 그 항목을 기본 키체인 줄에 이름으로 보여 준다. 그 값이 아직 필요하면 다시 넣고, 로그인 키체인의 옛 항목은 직접 지운다(아래 "저장 위치마다 지우는 방법").
+- 이 README는 플러그인 0.6.0판(`plugin.yaml`의 `version`)을 설명한다. 그 전 판(0.1, 0.2)이 로그인 키체인에 만든 전용 항목은 프로필 파일로 옮겨지지 않고, `secure_input_check`도 그 항목을 보지 않는다. 아래 "저장된 자격증명 목록 보기"의 목록은 그 항목을 기본 키체인 줄에 이름으로 보여 준다. 그 값이 아직 필요하면 다시 넣고, 로그인 키체인의 옛 항목은 직접 지운다(아래 "저장 위치마다 지우는 방법").
 
 열린 키체인 파일을 누가 읽을 수 있는지는 아래 "막지 못하는 것"에 있다.
 
@@ -624,7 +624,7 @@ hermes config set plugins.entries.secure-input.settings.aside_password_keychain_
 
 자격증명이 몇 개 저장돼 있고 어느 사이트, 어느 변수, 어느 키체인 항목에 대한 것인지 보려면 에이전트에게 묻거나(예: "저장된 로그인이 뭐가 있어?") `!secure-input list`를 보낸다(CLI에서는 `/secure-input list`).
 에이전트는 도구 `secure_input_inventory`를 부른다. 명령은 같은 코드를 돌려 그 답을 대화에 바로 올린다.
-목록은 읽기만 한다. 값을 읽지 않고, 링크를 보내지 않고, 잠긴 저장 위치를 열지 않는다. 예외 하나는 아래에 적었다.
+목록은 읽기만 한다. 값을 읽지 않고, 링크를 보내지 않고, 어떤 저장 위치도 열지 않는다.
 
 ```text
 !secure-input list [--store <저장소>]... [--site <호스트>]
@@ -648,8 +648,8 @@ hermes config set plugins.entries.secure-input.settings.aside_password_keychain_
 
 - Hermes vault와, 켜져 있는 다른 Hermes 로그인 백엔드(예: Bitwarden): 로그인마다 한 줄에 사이트, 가린 아이디, 인증 앱 설정 키가 있으면 "(2차 인증 키 있음)"이 보인다. 로그인 항목만 센다.
 - `.env`: 값이 있고 Hermes가 비밀로 보는 이름(예: `_KEY`나 `_TOKEN`으로 끝나는 이름)의 변수, 그리고 이 플러그인이 저장한 변수의 이름이 보인다. 이 플러그인이 저장한 변수에는 "(이 플러그인이 저장)"이 붙는다. 그 밖의 변수는 보이지 않는다.
-- 이 프로필의 키체인 파일 `hermes-<프로필>`: 항목마다 service와 account가 보인다. 임시 항목은 목록에 넣지 않고 따로 센다(아래 "남은 임시 키체인 항목").
-- 기본 키체인(대부분의 Mac에서 `login`): 이 플러그인의 항목(service가 `hermes-secure-input.`로 시작하는 항목. 예: 0.1, 0.2판이 저장한 항목)과 허용 목록 항목이 이름으로 보인다. 허용 목록 항목에는 "허용 목록 항목"이 붙는다. 다른 프로그램의 항목은 개수만 세고, 임시 항목은 키체인 파일처럼 따로 센다.
+- 이 프로필의 키체인 파일 `hermes-<프로필>`: 항목마다 service와 account가 보인다. 파일이 잠겨 있어도 열지 않고 같은 이름과 건수를 보이며, 머리 줄에 "잠겨 있어 열지 않고 이름만 읽었습니다"가 붙는다. 키체인 항목에는 사이트 주소나 로그인 아이디가 없다(이 플러그인 항목의 account는 늘 `hermes-secure-input`). 임시 항목은 목록에 넣지 않고 따로 센다(아래 "남은 임시 키체인 항목").
+- 기본 키체인(대부분의 Mac에서 `login`): 이 플러그인의 항목(service가 `hermes-secure-input.`로 시작하는 항목. 예: 0.1, 0.2판이 저장한 항목)과 허용 목록 항목이 이름으로 보인다. 허용 목록 항목에는 "허용 목록 항목"이 붙는다. 다른 프로그램의 항목은 개수만 세고, 임시 항목은 키체인 파일처럼 따로 센다. 잠겨 있어도 키체인 파일처럼 열지 않고 이름과 건수를 보인다.
 - Aside 금고: 금고 계정마다 한 줄이다. 8자 식별자, 브라우저 프로필 이름, 항목 수, 사이트가 보인다. 아이디는 보이지 않는다.
 
 지어낸 자료로 만든 답의 예는 아래와 같다.
@@ -690,7 +690,8 @@ Hermes vault 2개, Bitwarden 잠김, .env 2개, 프로필 키체인 hermes-examp
 
 **잠김과 0개는 다르다.**
 
-- "잠김, 건수 모름": 그 저장 위치를 열지 않았으므로 항목이 몇 개인지 모른다. 항목이 있을 수 있다. 그 이름은 둘째 줄의 "건수를 모르는 저장소:" 뒤에 들어간다.
+- "잠김, 건수 모름": 그 로그인 금고(예: Bitwarden)를 열지 않았으므로 항목이 몇 개인지 모른다. 항목이 있을 수 있다. 그 이름은 둘째 줄의 "건수를 모르는 저장소:" 뒤에 들어간다.
+- 키체인은 잠겨 있어도 "잠김, 건수 모름"이 되지 않는다. 잠긴 키체인도 값 없는 항목 이름은 내주므로, 목록은 키체인을 열지 않고 이름과 건수를 보인다.
 - "0개": 그 저장 위치를 읽었고 항목이 없다. "아직 없습니다(0개)": 이 프로필의 키체인 파일이 아직 없으므로 항목이 없다.
 - "확인하지 못했습니다(사유 …)": 읽기에 실패했으므로 잠긴 저장 위치처럼 건수를 모른다. `store_timeout`이면 그 줄에 "20초 안에 답이 없음"이 붙는다. 저장 위치마다 따로 20초이고, 다른 프로필은 모두 합쳐 30초다. 한 저장 위치가 실패해도 나머지 저장 위치는 그대로 보인다.
 - Aside 금고 줄이 "Aside가 없습니다"나 "연결된 금고 계정이 없습니다"이면 0개다. 설정 `aside_vault_enabled`가 `false`이면 "설정에서 꺼져 있어 보지 않았습니다"이고 0개다. 건수를 모르는 저장소에 넣지 않는다.
@@ -705,16 +706,17 @@ Hermes vault 2개, Bitwarden 잠김, .env 2개, 프로필 키체인 hermes-examp
 **목록이 이렇게 보이는 이유.**
 
 - **아이디를 가린다.** 명령의 답은 Slack에 올라가 Slack 서버에 남는다(위 "왜 Slack을 거치지 않는가"). 도구의 결과는 AI 모델에게 가고 대화 기록에 남는다. 그래서 아이디는 앞 두 글자와 `***`만 보인다. 로그인 칸에 아이디를 쳐야 할 때 에이전트는 이 목록이 아니라 Hermes 본체의 `browser_vault action=list`를 쓴다.
-- **Aside 금고는 아이디를 보이지 않는다.** Aside는 아이디를 암호화해 둔다. 플러그인은 금고의 항목 색인 파일(`vault.encrypted.db`, 읽기 전용으로 엶)에서 항목 id, 상태, 사이트 도메인만 읽는다. 금고 계정과 그 브라우저 프로필 이름을 알려고 Aside의 `accounts.json` 파일 두 개도 읽고, 금고가 연결된 Aside 앱 계정마다 `aside host profiles --json`을 한 번씩 실행한다. 이 명령은 프로필 이름과 연결 여부만 돌려주고 금고 화면을 열지 않는다. 플러그인은 Aside 금고 화면을 열지 않는다. 그 화면을 열면 Aside가 비밀번호를 브라우저 캐시에 남기기 때문이다(아래 "막지 못하는 것"). 금고를 열지도 않는다.
+- **Aside 금고는 아이디를 보이지 않는다.** Aside는 아이디를 암호화해 둔다. 플러그인은 금고의 항목 색인 파일(`vault.encrypted.db`, 읽기 전용으로 열고 금고 폴더에 파일을 만들지 않음)에서 항목 id, 상태, 사이트 도메인만 읽는다. 금고 계정과 그 브라우저 프로필 이름을 알려고 Aside의 `accounts.json` 파일 두 개도 읽고, 금고가 연결된 Aside 앱 계정마다 `aside host profiles --json`을 한 번씩 실행한다. 이 명령은 프로필 이름과 연결 여부만 돌려주고 금고 화면을 열지 않는다. 플러그인은 Aside 금고 화면을 열지 않는다. 그 화면을 열면 Aside가 비밀번호를 브라우저 캐시에 남기기 때문이다(아래 "막지 못하는 것"). 금고를 열지도 않는다.
 - **기본 키체인의 다른 프로그램 항목은 개수만 센다.** 그 항목은 이 플러그인의 항목이 아니고, 그 이름만으로도 어떤 서비스와 계정을 쓰는지 드러날 수 있기 때문이다.
 - **다른 프로필은 건수만 보인다.** 프로필은 다른 사람이나 다른 일의 것일 수 있으므로, 대화는 자기 프로필의 자세한 내용만 본다. 다른 프로필의 vault 로그인 수는 그 프로필 폴더에서 따로 띄운 프로세스가 센다. 그래서 대화의 프로세스는 다른 프로필의 vault 열쇠를 읽지 않는다. 다른 프로필의 키체인 파일은 있는지만 보고, 열거나 잠겼는지 묻지 않는다. 다른 프로필의 자세한 내용은 그 프로필의 대화에서 목록을 본다.
-- **잠긴 저장 위치는 열지 않는다.** Bitwarden 금고나 비밀번호를 바꾼 키체인 파일을 열려면 사용자의 비밀번호가 필요하다. 한 번 열린 저장 위치는 그것을 쓰는 모든 것에 열려 있다(위 "Bitwarden 금고 열기", "프로필 키체인과 그 비밀번호"). 목록 보기가 그런 일을 일으키면 안 된다. 그런 저장 위치를 세려면 잠긴 줄에 보이는 명령 `!secure-input bitwarden-unlock`이나 `!secure-input keychain-unlock`으로 연 뒤 다시 목록을 본다. 다른 로그인 백엔드(예: 1Password)가 잠겨 있으면 명령은 보이지 않으니 에이전트에게 열어 달라고 한다. 플러그인은 기본 키체인을 열지 않는다.
-- **예외: 처음 비밀번호인 이 프로필의 키체인 파일.** 대화 프로필의 키체인 파일 비밀번호가 아직 프로필 이름이면, 목록은 플러그인의 다른 도구처럼 잠긴 파일을 스스로 열고 센다. 그 뒤 파일은 다시 잠길 때까지 열려 있다(아래 "막지 못하는 것").
+- **잠긴 저장 위치는 열지 않는다.** 한 번 열린 저장 위치는 그것을 쓰는 모든 것에 열려 있다(위 "Bitwarden 금고 열기", "프로필 키체인과 그 비밀번호"). 목록 보기가 그런 일을 일으키면 안 된다. 잠긴 Bitwarden 금고를 세려면 잠긴 줄에 보이는 명령 `!secure-input bitwarden-unlock`으로 연 뒤 다시 목록을 본다. 다른 로그인 백엔드(예: 1Password)가 잠겨 있으면 명령은 보이지 않으니 에이전트에게 열어 달라고 한다.
+- **키체인은 잠겨 있어도 열지 않고 센다.** macOS의 `security dump-keychain`은 잠긴 키체인에서도 확인 창 없이 항목 이름(값은 빼고)을 내준다. 그래서 목록은 이 프로필의 키체인 파일과 기본 키체인을 처음 비밀번호든 바꾼 비밀번호든 열지 않고, 잠김과 상관없이 이름과 건수를 보인다. 키체인 항목에는 사이트 주소나 로그인 아이디가 없어 이름만 보인다.
 
 **가리는 규칙.**
 
 - 아이디는 앞 두 글자 뒤에 `***`를 붙인다. 길이와 상관없이 별은 늘 3개다. `example-user`는 `ex***`로 보인다.
 - 이메일 주소는 마지막 `@` 앞부분만 가린다. `lee.example@example.com`은 `le***@example.com`으로 보인다.
+- `@`로 시작하는 아이디(`@` 앞이 비어 있음)는 이메일로 보지 않고 첫 규칙을 따른다. `@example-handle`은 `@e***`로 보인다.
 - 가릴 부분이 두 글자 이하이면 글자를 하나도 보이지 않는다. `ab`는 `***`로, `ab@example.com`은 `***@example.com`으로 보인다.
 - 전화번호도 같은 규칙이다. `01012345678`은 `01***`로 보인다.
 - 키체인 account도 같은 규칙이다. 다만 이 플러그인의 계정 이름 `hermes-secure-input`은 그대로 보인다. 키체인 service 이름, `.env` 변수 이름, 사이트 주소는 가리지 않는다.
@@ -802,27 +804,45 @@ AI 모델이 보는 것과 보지 않는 것은 이렇다.
 - 다만 Hermes 본체는 저장된 로그인 목록을 보여 줄 때 로그인 아이디를 함께 보여 준다. 그래서 에이전트는 vault에 저장된 로그인 아이디를 볼 수 있다. 비밀번호와 인증 앱 설정 키는 그 목록에 나오지 않는다.
 - 저장된 로그인으로 로그인 화면을 채울 때도 비밀번호는 Hermes가 화면에 직접 넣는다. 그 비밀번호는 모델에게 보이지 않는다.
 
-플러그인은 기본으로 링크를 Tailscale Serve로 연다. 그래서 입력 페이지에 닿을 수 있는 기기는 tailnet 접근 규칙이 Hermes 컴퓨터의 443번 포트로 연결하도록 허용한 기기뿐이다.
+플러그인은 기본으로 링크를 Tailscale Serve로 연다. 그래서 입력 페이지에 닿을 수 있는 기기는 tailnet 접근 규칙이 Hermes 컴퓨터의 플러그인 포트(설정 `https_port`, 기본 10000번)로 연결하도록 허용한 기기뿐이다.
 tailnet에 접근 규칙을 두었다면 그 규칙도 Serve에 똑같이 적용된다([Tailscale Serve 문서](https://tailscale.com/docs/features/tailscale-serve)).
 페이지가 인터넷에 공개되는 것은 설정 `use_funnel`로 Tailscale Funnel을 켰을 때뿐이다(아래 "tailnet 밖에서 링크 열기(Tailscale Funnel)").
 링크 주소에는 요청마다 새로 만든, 추측할 수 없는 무작위 문자열이 들어 있다. 주소의 경로가 그 문자열로 시작하지 않으면 서버가 404 응답과 "찾을 수 없습니다."로 답한다.
-플러그인은 443번 포트에 자기 요청의 주소(경로) 하나만 Tailscale Serve에 더하고 지운다. 다른 포트와 다른 경로는 건드리지 않는다. 예외 하나는 아래 Funnel 절에 있다.
+플러그인은 플러그인 포트에 자기 요청의 주소(경로) 하나만 Tailscale Serve에 더하고 지운다. 다른 포트와 다른 경로는 건드리지 않는다. 예외 하나는 아래 Funnel 절에 있다.
+
+### 링크의 포트(`https_port`)
+
+| 설정 | 뜻 | 기본값 | 받는 값 |
+|---|---|---|---|
+| `https_port` | 링크를 여는 Tailscale HTTPS 포트 | 10000 | 1부터 65535까지의 정수 |
+
+**0.5.x에서 올릴 때:** 0.6.0부터 기본 포트가 443에서 10000으로 바뀌었다. 그래서 링크 주소는 `https://<이름>:10000/<무작위 문자열>/` 꼴이다. 예전처럼 443번을 쓰려면 플러그인 설정에 `https_port: 443`을 넣는다(`hermes config set plugins.entries.secure-input.settings.https_port 443`). tailnet 접근 규칙(ACL)이 Hermes 컴퓨터의 443번만 허용하면 새 포트도 허용해야 한다(아래 "링크를 열 수 있는 기기").
+
+- 기본값이 10000인 까닭: Tailscale Funnel이 열 수 있는 포트는 443, 8443, 10000번뿐이고, 443번과 8443번은 다른 서비스가 이미 쓰는 일이 많다. 10000번이면 `use_funnel`을 켜도 포트를 바꿀 필요가 없다.
+- 바꾼 값은 다음 요청부터 쓰이고 다시 시작할 필요가 없다. 이미 만든 링크는 만들 때의 포트를 그대로 쓰고, 요청이 끝나면 그 포트에서 주소가 지워진다.
+- 1부터 65535까지의 정수가 아니면 쓰지 않는다. 플러그인은 10000번을 쓰고, Hermes 로그에 설정 이름이 든 경고를 한 줄 남긴다.
+- 443번이면 링크 주소에 포트가 붙지 않는다(`https://<이름>/<무작위 문자열>/`). 다른 포트면 주소에 포트가 붙는다.
+- 플러그인은 주소를 더하기 전에 `tailscale serve status --json`을 한 번 읽는다. 자리를 만들려고 Tailscale 설정을 바꾸지 않는다. 읽지 못하면 요청을 만들지 않는다.
+  - 그 포트에 이 플러그인이 만들지 않은 Serve 경로만 있고 Funnel이 꺼져 있으면, Serve 요청은 자기 경로만 옆에 더해 함께 쓴다. Funnel 요청은 `funnel_port_in_use`로 거절한다(아래 Funnel 절).
+  - 그 포트에 이 플러그인이 켜지 않은 Tailscale Funnel이 켜져 있으면 `port_funnel_on`으로 거절한다. `tailscale serve`로 경로를 더하면 그 Funnel이 꺼져, 그 포트를 쓰던 서비스가 인터넷에서 끊기기 때문이다.
+  - 그 포트를 Tailscale Serve의 TCP 전달(HTTPS가 아님)이 쓰고 있으면 `port_in_use`로 거절한다.
+  - 이 거절들에서 에이전트와 명령은 포트 번호가 든 "입력 페이지를 띄우지 못했습니다(사유 …)"를 받는다. `https_port`로 다른 포트를 고른다.
 
 ### 링크를 열 수 있는 기기
 
-입력 페이지 서버는 어떤 Tailscale 계정이 접속했는지 확인하지 않는다. Serve(기본)로 연 링크라면, 입력 페이지에 연결할 수 있는 기기는 tailnet 접근 규칙이 Hermes 컴퓨터의 443번 포트로 연결하도록 허용한 기기다. 링크 주소는 요청이 나온 대화에만 올라간다.
+입력 페이지 서버는 어떤 Tailscale 계정이 접속했는지 확인하지 않는다. Serve(기본)로 연 링크라면, 입력 페이지에 연결할 수 있는 기기는 tailnet 접근 규칙이 Hermes 컴퓨터의 플러그인 포트(`https_port`, 기본 10000번)로 연결하도록 허용한 기기다. 링크 주소는 요청이 나온 대화에만 올라간다.
 
 - **나 혼자 쓰는 tailnet**: 내 기기만 연결할 수 있다.
 - **여러 사람이 쓰는 회사나 팀 tailnet**: 같은 tailnet의 다른 사용자 기기도 링크 주소를 알면 여는 시한 안에 열 수 있다. 좁히려면 tailnet 접근 규칙(ACL)을 쓴다.
 - **다른 tailnet에서 공유받은 기기**: Tailscale은 공유받은 기기를 기본으로 격리하므로, 그런 기기는 Hermes 컴퓨터로 연결을 시작할 수 없다([Share your machines with other users](https://tailscale.com/kb/1084/sharing): "A shared machine can receive incoming connections (from the other user's tailnet) but cannot start connections.").
 - **다른 tailnet의 사용자에게 공유해 준 Hermes 컴퓨터**: 그 사용자가 공유를 받아들이면, 이 tailnet의 접근 규칙이 허용하는 만큼 Hermes 컴퓨터에 연결할 수 있다([Share your machines with other users](https://tailscale.com/kb/1084/sharing): "When a user accepts a share, the user can make outbound requests to the shared machine, which will adhere to any access control policies defined in the tailnet that owns the shared machine.").
 
-아래는 [Tailscale ACL 문서](https://tailscale.com/docs/features/access-control/acls)의 문법으로 쓴 tailnet 정책 파일의 예다. 사용자 `someone@example.com`만 Hermes 컴퓨터(`hosts`에 `hermes-computer`로 적음)의 443번 포트로 연결하게 한다. `100.100.123.123` 자리에는 Hermes 컴퓨터의 Tailscale IP 주소를 넣는다.
+아래는 [Tailscale ACL 문서](https://tailscale.com/docs/features/access-control/acls)의 문법으로 쓴 tailnet 정책 파일의 예다. 사용자 `someone@example.com`만 Hermes 컴퓨터(`hosts`에 `hermes-computer`로 적음)의 10000번 포트(`https_port` 기본값)로 연결하게 한다. `100.100.123.123` 자리에는 Hermes 컴퓨터의 Tailscale IP 주소를 넣는다.
 
 ```json
 {
   "acls": [
-    {"action": "accept", "src": ["someone@example.com"], "dst": ["hermes-computer:443"]}
+    {"action": "accept", "src": ["someone@example.com"], "dst": ["hermes-computer:10000"]}
   ],
   "hosts": {"hermes-computer": "100.100.123.123"}
 }
@@ -841,9 +861,10 @@ Funnel은 값을 입력할 기기를 tailnet에 넣을 수 없을 때만 쓴다.
 - **Funnel로 연 링크는 주소를 아는 누구나 인터넷에서 열 수 있다.** 그때도 남는 보호 장치는 이렇다. 주소에 추측할 수 없는 무작위 경로가 들어 있고, 링크는 한 번만 열리고, 여는 시한과 제출 시한이 있고, 브라우저가 보내기 전에 값을 암호화한다.
 - Funnel 중계 서버는 내용을 보지 못한다. Tailscale 문서: "Funnel relay servers do not decrypt the traffic between public devices and your device." HTTPS 연결은 Serve와 같이 Hermes 컴퓨터의 Tailscale이 끝낸다.
 - Funnel로 연 요청의 Slack 메시지에는 "이 링크는 인터넷에서 열립니다(Tailscale Funnel)." 줄이 붙는다.
-- Funnel은 경로 하나가 아니라 포트 전체를 연다. 그래서 Funnel 요청과 Serve 요청은 함께 열리지 않는다. 방식이 다른 요청이 열려 있으면 `funnel_mode_conflict`로 거절한다. Hermes 컴퓨터의 443번 포트에 이 플러그인이 만들지 않은 Serve 경로가 있으면, 그 경로도 함께 공개되므로 Funnel 요청을 `funnel_port_in_use`로 거절한다. 다른 포트(예: 8443번)의 Funnel은 건드리지 않는다.
-- 마지막 Funnel 요청이 끝나 경로가 지워지면 Tailscale이 443번의 Funnel을 스스로 끈다. 요청 도중 누가 443번에 다른 Serve 경로를 더했으면 Funnel이 켜진 채 남는다. 이때 플러그인은 Hermes 로그에 경고를 한 줄 남기고 에이전트에게 알리며, 끄지는 않는다.
-- 사용자가 443번에 직접 켜 둔 Funnel이 있으면, 플러그인이 Funnel을 쓰지 않는 요청에서 부르는 `tailscale serve` 명령이 그 Funnel을 끈다. 요청이 끝난 뒤에도 꺼진 채 남는다. 443번 Funnel을 다른 용도로 쓰고 있으면, 그 용도와 이 플러그인의 Serve 요청이 443번을 함께 쓰지 않게 한다.
+- Funnel은 tailnet 정책이 이 기기에 Funnel로 열도록 허용한 포트에서만 쓸 수 있다. Funnel은 보통 443, 8443, 10000번만 열 수 있다. `https_port`가 이 기기의 Funnel 포트 목록에 없으면 `funnel_not_allowed`로 거절하고, 안내에 그 포트 번호가 나온다.
+- Funnel은 경로 하나가 아니라 포트 전체를 연다. 그래서 같은 포트에서 Funnel 요청과 Serve 요청은 함께 열리지 않는다. 그 포트에 방식이 다른 요청이 열려 있으면 `funnel_mode_conflict`로 거절한다. Hermes 컴퓨터의 플러그인 포트에 이 플러그인이 만들지 않은 Serve 경로가 있으면, 그 경로도 함께 공개되므로 Funnel 요청을 `funnel_port_in_use`로 거절한다. 다른 포트(예: 8443번)의 Funnel은 건드리지 않는다.
+- 한 포트의 마지막 Funnel 요청이 끝나 경로가 지워지면 Tailscale이 그 포트의 Funnel을 스스로 끈다. 요청 도중 누가 그 포트에 다른 Serve 경로를 더했으면 Funnel이 켜진 채 남는다. 이때 플러그인은 Hermes 로그에 경고를 한 줄 남기고 에이전트에게 알리며, 끄지는 않는다.
+- 플러그인 포트에 이 플러그인이 켜지 않은 Funnel이 켜져 있으면(예: 다른 서비스에 쓰는 Funnel), Funnel을 쓰지 않는 요청을 `port_funnel_on`으로 거절한다. `tailscale serve` 명령이 그 Funnel을 끄기 때문이다. 아무것도 바꾸지 않는다. `https_port`로 다른 포트를 고른다.
 - 처음 Funnel을 쓰는 tailnet은 공개 DNS 기록이 나타나기까지 최대 10분이 걸릴 수 있다(Tailscale 문서). 여는 시한보다 길 수 있으므로 처음에는 `open_timeout_seconds`를 늘린다.
 - Funnel은 Tailscale에서 베타이고 대역폭 제한이 있다.
 
@@ -853,12 +874,14 @@ Funnel은 값을 입력할 기기를 tailnet에 넣을 수 없을 때만 쓴다.
 - Hermes 컴퓨터 안에서 도는 프로그램은 Tailscale Serve를 거치지 않고 입력 페이지 서버에 직접 닿을 수 있다.
 - 링크 버튼은 그 Slack 대화에 있는 모든 사람에게 보인다.
 - `!secure-input list`의 답도 그 Slack 대화에 있는 모든 사람에게 보인다. 그 답에는 로그인이 저장된 사이트, 아이디마다 앞 두 글자, 대화 프로필의 `.env` 변수 이름과 키체인 항목 이름이 있다. 이것이 보여도 되는 대화에서만 이 명령을 보낸다.
+- 에이전트가 한 턴을 도는 중에 보낸 `!secure-input list`는 게이트웨이 설정이 `steer`이면 명령으로 처리되지 않고 그 글자 그대로 에이전트에게 전달될 수 있다. 이때도 에이전트가 목록을 얻는 길은 같은 가림 규칙의 도구 `secure_input_inventory`뿐이다. 쉬는 대화에서 보낸 명령은 모델을 거치지 않는다.
+- Aside 앱이 꺼져 있으면 목록은 Aside 금고 색인을 바뀌지 않는 파일로 보고 연다(SQLite `immutable`). 그래야 금고 폴더에 빈 곁 파일을 만들지 않는다. 플러그인이 곁 파일이 없음을 확인한 직후, 읽기 전에 앱이 켜져 색인에 쓰면 그 조회는 방금 쓴 항목을 빼고 세거나 "확인하지 못했습니다"가 될 수 있다. 다시 조회하면 맞는 건수가 나온다.
 - Hermes가 도는 컴퓨터 자체가 침해되면 보호되지 않는다. 그 컴퓨터가 값을 풀어서 저장하기 때문이다.
 - 저장된 `.env`는 평문 파일이다. 플러그인은 소유자만 읽고 쓸 수 있는 권한으로 파일을 쓴다. 하지만 그 컴퓨터의 같은 사용자 계정으로 도는 프로그램은 값을 읽을 수 있다.
 - vault는 저장한 항목 전체(사이트 주소, 로그인 아이디, 비밀번호, 인증 앱 설정 키)를 파일 하나로 암호화한다. 그 파일을 푸는 열쇠는 기본 설정에서 같은 폴더의 `vault.key` 파일에 있다. 그래서 이 컴퓨터의 같은 사용자 계정으로 도는 프로그램은 그 열쇠로 vault를 풀어 읽을 수 있다.
 - 키체인 파일이 열려 있는 동안에는 같은 macOS 사용자로 도는 프로그램이 `security find-generic-password ... -w <키체인 파일>`로 그 항목을 묻지 않고 읽는다. Hermes의 터미널 도구도 여기에 든다. 잠긴 파일은 이렇게 읽히지 않는다. 기본 키체인의 허용 목록 항목도 그 키체인이 열려 있는 동안 같은 방법으로 읽힌다.
 - 키체인은 Hermes 프로필을 구분하지 못한다. 모든 프로필이 같은 macOS 사용자로 돌기 때문이다. 프로필 A의 키체인 파일이 열려 있는 동안에는 프로필 B도 그 파일을 읽을 수 있다. 항목마다 읽을 수 있는 프로그램을 정하는 키체인의 목록도 소용이 없다. 모든 프로필이 같은 프로그램이기 때문이다. 비밀번호를 바꾼 뒤에는 플러그인이 파일을 스스로 열지 않으므로, 한 번 잠긴 파일은 사용자가 직접 열 때까지 잠긴 채 있다.
-- 저장된 자격증명 목록 보기(`!secure-input list`나 도구 `secure_input_inventory`)도, 플러그인의 요청과 다른 도구처럼, 비밀번호가 처음 비밀번호인 동안 대화 프로필의 잠긴 키체인 파일을 스스로 연다. 그 뒤 파일은 `keychain_lock_after_seconds` 동안 쓰이지 않거나, 잠자기에 들어가거나, Mac을 재시동하거나 로그아웃할 때까지 열려 있다. 그동안 같은 macOS 사용자로 도는 프로그램은 그 항목을 읽을 수 있다. 목록은 비밀번호를 바꾼 파일을 열지 않는다.
+- 잠긴 키체인도 항목 이름(service와 account)은 감추지 않는다. 같은 macOS 사용자로 도는 프로그램은 `security dump-keychain <키체인 파일>`로 잠긴 키체인의 항목 이름을 읽을 수 있다. 값은 읽지 못한다. 저장된 자격증명 목록 보기도 이 방법으로 키체인을 열지 않고 센다.
 - Hermes 컴퓨터 한 대를 여러 사람이 쓰면, 다른 사람이 쓰는 프로필에는 터미널 도구와 코드 실행 도구를 주지 않는다. 그러면 그 프로필은 플러그인의 도구로만 키체인에 닿고, 플러그인은 요청한 프로필의 키체인 파일만 연다. 사람마다 완전히 나누려면 사람마다 macOS 사용자 계정을 따로 둔다.
 - 터미널 도구를 쓸 수 있는 에이전트는 `security` 명령으로 키체인 항목을 직접 읽고 덮어쓸 수 있다. 같은 에이전트는 설정 파일의 `keychain_items`도 스스로 고칠 수 있다. 허용 목록이 막는 것은 에이전트가 이 플러그인의 도구에 다른 항목의 이름을 넘기는 경우뿐이다. 예를 들어 웹 페이지의 글에 속아 엉뚱한 이름을 넘기는 경우다.
 - 기존 키체인 항목에 저장하면 그 항목의 예전 값은 되돌릴 수 없다. 플러그인은 예전 값을 따로 보관하지 않는다.
@@ -927,7 +950,7 @@ security dump-keychain ~/Library/Keychains/hermes-default.keychain-db | grep '"s
 그럴 때 입력 페이지(저장 실패 알림과 그 뒤의 끝 화면, 완료 화면)와 Slack 결과 메시지는 "임시 키체인 항목에 이번에 넣은 값이 남아 있을 수 있습니다."를 붙이고, 이 절의 명령으로 확인해 지우라고 한다. 플러그인은 남은 임시 항목을 나중에 지우지 않는다.
 요청이 끝날 때의 Slack 결과 메시지와 에이전트가 받는 도구 결과는 그 요청의 모든 시도가 키체인에 남긴 것을 말한다. 그래서 한 번 보낸 값이 임시 항목을 남기고, 같은 페이지에서 다시 보낸 값이 다른 이유로 실패하거나 다른 저장 위치에 저장돼도 이 문장이 붙는다. 기존 항목의 예전 값이 바뀌었을 수 있다는 문장과 항목이 새로 만들어졌다는 문장도 같다. 다만 뒤 시도가 그 키체인 항목에 저장되면 앞의 두 문장은 붙지 않는다. 그 항목에는 이제 저장됐다고 알린 값이 들어 있기 때문이다.
 
-`!secure-input list`로 임시 항목이 남았는지 알 수 있다. 목록이 읽은 키체인에 하나라도 남아 있으면, 이 프로필 키체인 파일의 줄이나 기본 키체인의 줄 아래에 "남은 임시 키체인 항목 N개(합계에 넣지 않음): secure-input README의 '남은 임시 키체인 항목' 절의 명령으로 확인해 지우세요."를 붙인다. 목록은 개수만 보여 준다. 이름을 보고 지우려면 아래 명령을 쓴다. 목록이 읽지 못한 키체인(예: 잠긴 키체인)은 확인하지 않는다.
+`!secure-input list`로 임시 항목이 남았는지 알 수 있다. 목록이 읽은 키체인에 하나라도 남아 있으면, 이 프로필 키체인 파일의 줄이나 기본 키체인의 줄 아래에 "남은 임시 키체인 항목 N개(합계에 넣지 않음): secure-input README의 '남은 임시 키체인 항목' 절의 명령으로 확인해 지우세요."를 붙인다. 목록은 개수만 보여 준다. 이름을 보고 지우려면 아래 명령을 쓴다. 목록은 잠긴 키체인도 열지 않고 읽어 확인한다. 읽기에 실패한 키체인("확인하지 못했습니다")은 확인하지 않는다.
 
 전용 항목의 임시 항목은 같은 프로필 키체인 파일에 있다. 임시 항목이 남았는지는 아래 명령으로 본다(`default` 자리에 프로필 이름을 넣는다. 허용 목록 항목이면 파일 경로를 뺀다). 아무 줄도 나오지 않으면 남은 항목이 없다.
 
@@ -966,7 +989,7 @@ security delete-generic-password -s hermes-secure-input.tmp.0123456789ab -a herm
 
 #### 버튼을 눌러도 페이지가 열리지 않거나, 페이지에 "Hermes 구동중인 장비에 연결하지 못했습니다"가 나온다
 
-입력 기기의 Tailscale이 꺼져 있거나, 입력 기기가 Hermes 컴퓨터와 다른 tailnet에 있다. 입력 기기에서 Tailscale을 켜고 같은 tailnet인지 확인한다. Hermes 컴퓨터가 켜져 있는지, 그 컴퓨터에서 위 "필요한 것"의 준비 확인 명령이 `"BackendState": "Running"`을 보여 주는지도 본다. tailnet에 접근 규칙(ACL)을 쓰고 있다면 입력 기기가 Hermes 컴퓨터의 443번 포트에 닿도록 허용되어 있는지 관리 화면에서 본다([Tailscale ACL 문서](https://tailscale.com/docs/features/access-control/acls)). 요청이 이미 끝난 링크도 열리지 않는다. 만든 뒤 여는 시한(기본 60초) 안에 열지 않은 링크도 여기에 든다. 이때 Slack 메시지는 "만료:"로 시작하는 문장으로 바뀌어 있다. 여는 시한이 끝나는 순간에 페이지가 떴다면 페이지에 "열 수 있는 시간이 지났습니다"와 "링크는 만든 뒤 60초 안에 열어야 합니다."가 나온다. 요청이 끝난 뒤에는 그 주소가 Tailscale Serve에서 지워졌으므로 브라우저에 연결 실패 화면이나 404(찾을 수 없음)가 나온다. 새 링크를 요청한다.
+입력 기기의 Tailscale이 꺼져 있거나, 입력 기기가 Hermes 컴퓨터와 다른 tailnet에 있다. 입력 기기에서 Tailscale을 켜고 같은 tailnet인지 확인한다. Hermes 컴퓨터가 켜져 있는지, 그 컴퓨터에서 위 "필요한 것"의 준비 확인 명령이 `"BackendState": "Running"`을 보여 주는지도 본다. tailnet에 접근 규칙(ACL)을 쓰고 있다면 입력 기기가 Hermes 컴퓨터의 플러그인 포트(`https_port`, 기본 10000번)에 닿도록 허용되어 있는지 관리 화면에서 본다([Tailscale ACL 문서](https://tailscale.com/docs/features/access-control/acls)). 요청이 이미 끝난 링크도 열리지 않는다. 만든 뒤 여는 시한(기본 60초) 안에 열지 않은 링크도 여기에 든다. 이때 Slack 메시지는 "만료:"로 시작하는 문장으로 바뀌어 있다. 여는 시한이 끝나는 순간에 페이지가 떴다면 페이지에 "열 수 있는 시간이 지났습니다"와 "링크는 만든 뒤 60초 안에 열어야 합니다."가 나온다. 요청이 끝난 뒤에는 그 주소가 Tailscale Serve에서 지워졌으므로 브라우저에 연결 실패 화면이나 404(찾을 수 없음)가 나온다. 새 링크를 요청한다.
 
 #### "이미 열린 링크입니다"
 
@@ -1022,7 +1045,7 @@ Hermes 컴퓨터가 값을 받았지만 켠 저장 위치에 하나도 쓰지 �
 
 #### 에이전트나 명령이 "입력 페이지를 띄우지 못했습니다(…)"라고 답한다
 
-괄호 안이 원인이다. "tailscale CLI not found"가 있으면 Tailscale 명령줄 도구를 찾지 못한 것이다. `/Applications/Tailscale.app/Contents/MacOS/Tailscale`이 있으면 이 오류는 나오지 않는다. 그 경로에 없을 때 터미널에서 `which tailscale`이 경로를 보여 주면, 그 경로를 `SECURE_INPUT_TAILSCALE_BIN`에 적고 게이트웨이를 다시 시작한다. 게이트웨이 프로세스의 `PATH`는 터미널의 `PATH`와 다를 수 있기 때문이다. `which tailscale`도 아무것도 내지 않으면 이 컴퓨터에 Tailscale 명령줄 도구가 없는 것이므로, 위 "필요한 것"의 quickstart를 따라 Tailscale을 설치한다. "MagicDNS off?"가 있으면 MagicDNS를 켠다. "사유 funnel_not_allowed", "사유 funnel_mode_conflict", "사유 funnel_port_in_use"가 있으면 위 "tailnet 밖에서 링크 열기(Tailscale Funnel)"를 본다. `funnel_mode_conflict`이면 열린 요청이 끝난 뒤 다시 요청한다. "serve_add_failed"가 있으면 Tailscale Serve가 주소를 열지 못한 것이다. 먼저 위 "필요한 것"의 Tailscale 준비 확인 명령을 실행해 `"CertDomains"` 다음 줄에 이 컴퓨터의 이름이 나오는지 본다. 이름이 없으면 관리 화면의 DNS 페이지에서 HTTPS를 켠 뒤 다시 요청한다. 이름이 있으면 같은 출력의 `"BackendState"`를 본다. `"Running"`이 아니면 Hermes 컴퓨터의 Tailscale 앱을 켜고 로그인한 뒤 다시 요청한다. `"Running"`이면 `tailscale serve status`를 실행한다. 이 명령이 오류를 내면, 터미널에 나온 오류 문장을 [Tailscale Serve 문서](https://tailscale.com/docs/features/tailscale-serve)에서 찾아 고친 뒤 다시 요청한다. 이 README는 Tailscale의 오류별 해결 방법을 다루지 않는다. 이 명령이 오류 없이 끝나는데도 되풀이되면 Tailscale의 오류 문장을 직접 본다. 플러그인은 그 문장을 감사 로그나 Hermes 로그에 남기지 않는다. Hermes 컴퓨터에서 `tailscale serve --bg --https=443 --set-path /secure-input-test http://127.0.0.1:9/secure-input-test`로 시험용 주소를 더하면 실패 원인이 터미널에 나온다. 이 시험 명령은 플러그인이 주소를 더할 때 쓰는 명령과 같은 모양이고, 주소 경로와 포트만 다르다. `127.0.0.1:9`는 아무 서버도 없는 주소다. 이 시험은 Serve가 주소를 더할 수 있는지만 본다. 성공하면 "Serve started and running in the background."가 나온다. 시험 뒤에는 `tailscale serve --https=443 --set-path /secure-input-test off`로 그 주소를 지우고, `tailscale serve status`가 시험 전과 같은지 본다. 시험 명령이 오류를 냈으면 터미널에 나온 오류 문장을 Tailscale Serve 문서에서 찾아 고친 뒤 다시 요청한다. 시험 명령이 성공하는데도 플러그인이 계속 실패하면, 터미널의 `tailscale`과 플러그인이 쓰는 명령줄 도구가 다른 프로그램일 수 있다. 플러그인은 위 "필요한 것"에 적은 순서로 도구를 고른다(`SECURE_INPUT_TAILSCALE_BIN`, 다음에 `/Applications/Tailscale.app/Contents/MacOS/Tailscale`, 다음에 `PATH`의 `tailscale`). 그 순서로 고른 도구의 경로를 `tailscale` 자리에 넣어 시험 명령과 지우는 명령을 다시 실행한다. 이때 나온 오류 문장이 플러그인이 받은 오류다.
+괄호 안이 원인이다. "tailscale CLI not found"가 있으면 Tailscale 명령줄 도구를 찾지 못한 것이다. `/Applications/Tailscale.app/Contents/MacOS/Tailscale`이 있으면 이 오류는 나오지 않는다. 그 경로에 없을 때 터미널에서 `which tailscale`이 경로를 보여 주면, 그 경로를 `SECURE_INPUT_TAILSCALE_BIN`에 적고 게이트웨이를 다시 시작한다. 게이트웨이 프로세스의 `PATH`는 터미널의 `PATH`와 다를 수 있기 때문이다. `which tailscale`도 아무것도 내지 않으면 이 컴퓨터에 Tailscale 명령줄 도구가 없는 것이므로, 위 "필요한 것"의 quickstart를 따라 Tailscale을 설치한다. "MagicDNS off?"가 있으면 MagicDNS를 켠다. "사유 funnel_not_allowed", "사유 funnel_mode_conflict", "사유 funnel_port_in_use"가 있으면 위 "tailnet 밖에서 링크 열기(Tailscale Funnel)"를 본다. `funnel_mode_conflict`이면 열린 요청이 끝난 뒤 다시 요청한다. "사유 port_funnel_on", "사유 port_in_use"가 있으면 플러그인 포트를 이 플러그인이 켜지 않은 Funnel이나 TCP 전달이 이미 쓰고 있는 것이다. 위 "링크의 포트(`https_port`)"를 보고 `https_port`로 다른 포트를 고른다. "serve_add_failed"가 있으면 Tailscale Serve가 주소를 열지 못한 것이다. 먼저 위 "필요한 것"의 Tailscale 준비 확인 명령을 실행해 `"CertDomains"` 다음 줄에 이 컴퓨터의 이름이 나오는지 본다. 이름이 없으면 관리 화면의 DNS 페이지에서 HTTPS를 켠 뒤 다시 요청한다. 이름이 있으면 같은 출력의 `"BackendState"`를 본다. `"Running"`이 아니면 Hermes 컴퓨터의 Tailscale 앱을 켜고 로그인한 뒤 다시 요청한다. `"Running"`이면 `tailscale serve status`를 실행한다. 이 명령이 오류를 내면, 터미널에 나온 오류 문장을 [Tailscale Serve 문서](https://tailscale.com/docs/features/tailscale-serve)에서 찾아 고친 뒤 다시 요청한다. 이 README는 Tailscale의 오류별 해결 방법을 다루지 않는다. 이 명령이 오류 없이 끝나는데도 되풀이되면 Tailscale의 오류 문장을 직접 본다. 플러그인은 그 문장을 감사 로그나 Hermes 로그에 남기지 않는다. Hermes 컴퓨터에서 `tailscale serve --bg --https=10000 --set-path /secure-input-test http://127.0.0.1:9/secure-input-test`로 시험용 주소를 더하면 실패 원인이 터미널에 나온다. `https_port`를 바꿨으면 이 명령과 아래 지우는 명령의 `10000` 자리에 그 포트를 넣는다. 이 시험 명령은 플러그인이 주소를 더할 때 쓰는 명령과 같은 모양이고, 주소 경로와 로컬 포트만 다르다. `127.0.0.1:9`는 아무 서버도 없는 주소다. 이 시험은 Serve가 주소를 더할 수 있는지만 본다. 성공하면 "Serve started and running in the background."가 나온다. 시험 뒤에는 `tailscale serve --https=10000 --set-path /secure-input-test off`로 그 주소를 지우고, `tailscale serve status`가 시험 전과 같은지 본다. 시험 명령이 오류를 냈으면 터미널에 나온 오류 문장을 Tailscale Serve 문서에서 찾아 고친 뒤 다시 요청한다. 시험 명령이 성공하는데도 플러그인이 계속 실패하면, 터미널의 `tailscale`과 플러그인이 쓰는 명령줄 도구가 다른 프로그램일 수 있다. 플러그인은 위 "필요한 것"에 적은 순서로 도구를 고른다(`SECURE_INPUT_TAILSCALE_BIN`, 다음에 `/Applications/Tailscale.app/Contents/MacOS/Tailscale`, 다음에 `PATH`의 `tailscale`). 그 순서로 고른 도구의 경로를 `tailscale` 자리에 넣어 시험 명령과 지우는 명령을 다시 실행한다. 이때 나온 오류 문장이 플러그인이 받은 오류다.
 
 #### "이미 열린 요청이 3개라 새 요청을 만들지 않았습니다"
 
@@ -1077,7 +1100,7 @@ npx playwright test --project=chromium-mobile --project=chromium-desktop
 실제 Tailscale Serve와 Mac 키체인을 거치는 확인 스크립트는 두 개다. 둘 다 가짜 값만 쓰고, 시험이 만든 키체인 항목을 지운다.
 
 - `scripts/real_roundtrip_v2.py`: 실제 입력 페이지 서버, 저장 과정, `/usr/bin/security`로 여섯 가지 저장을 돌린다. Tailscale은 가짜를 쓴다.
-- `scripts/live_tailscale_v2.py`: 실제 Tailscale Serve 주소를 거쳐 저장을 돌린다. `tailscale serve status`가 "No serve config"일 때만 시작한다.
+- `scripts/live_tailscale_v2.py`: 실제 Tailscale Serve 주소를 거쳐 저장을 돌린다. 플러그인 기본 포트(10000번)에 아무것도 없을 때만 시작하고, 다른 포트는 쓰이고 있어도 그대로 둔다.
 
 git 저장소 구조는 이렇다.
 `plugin.yaml`과 `__init__.py`는 Hermes가 플러그인을 불러올 때 읽는 파일이다.

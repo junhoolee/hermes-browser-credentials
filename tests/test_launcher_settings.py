@@ -71,9 +71,9 @@ def test_funnel_off_calls_exactly_todays_commands(launcher, fake_tailscale):
     h.cancel()
     port = h.port
     adds_and_offs = [c for c in fake_tailscale.calls() if "--set-path" in c]
-    assert adds_and_offs[0] == ["serve", "--bg", "--https=443", "--set-path", f"/{tok}",
+    assert adds_and_offs[0] == ["serve", "--bg", "--https=10000", "--set-path", f"/{tok}",
                                 f"http://127.0.0.1:{port}/{tok}"]
-    assert set(map(tuple, adds_and_offs[1:])) == {("serve", "--https=443", "--set-path", f"/{tok}", "off")}
+    assert set(map(tuple, adds_and_offs[1:])) == {("serve", "--https=10000", "--set-path", f"/{tok}", "off")}
     assert all(c[0] != "funnel" for c in fake_tailscale.calls())
 
 
@@ -81,9 +81,9 @@ def test_funnel_on_adds_with_funnel_and_removes_with_serve_off(launcher, fake_ta
     h = launcher(fake_tailscale, funnel=True)
     tok = token_of(h)
     assert h.funnel is True and active_records(hermes_root)[0]["funnel"] is True
-    assert fake_tailscale.add_calls(tok) == [["funnel", "--bg", "--https=443", "--set-path", f"/{tok}",
+    assert fake_tailscale.add_calls(tok) == [["funnel", "--bg", "--https=10000", "--set-path", f"/{tok}",
                                               f"http://127.0.0.1:{h.port}/{tok}"]]
-    assert fake_tailscale.serve_config()["AllowFunnel"] == {"443": True}
+    assert fake_tailscale.serve_config()["AllowFunnel"] == {"10000": True}
     h.cancel()
     assert fake_tailscale.off_calls(tok)
     assert fake_tailscale.serve_config() == {"Web": {}, "AllowFunnel": {}}
@@ -128,10 +128,10 @@ def test_concurrent_funnel_requests_clean_up_in_order(launcher, fake_tailscale):
     fake_tailscale.seed(other)
     a = launcher(fake_tailscale, funnel=True)
     b = launcher(fake_tailscale, funnel=True)
-    assert set(fake_tailscale.serve_config()["Web"]["443"]) == {f"/{token_of(a)}", f"/{token_of(b)}"}
+    assert set(fake_tailscale.serve_config()["Web"]["10000"]) == {f"/{token_of(a)}", f"/{token_of(b)}"}
     a.cancel()
     cfg = fake_tailscale.serve_config()
-    assert set(cfg["Web"]["443"]) == {f"/{token_of(b)}"} and cfg["AllowFunnel"] == {"443": True, "8443": True}
+    assert set(cfg["Web"]["10000"]) == {f"/{token_of(b)}"} and cfg["AllowFunnel"] == {"10000": True, "8443": True}
     b.cancel()
     assert fake_tailscale.serve_config() == other
     assert all("--https=8443" not in c for c in fake_tailscale.calls())
@@ -139,12 +139,12 @@ def test_concurrent_funnel_requests_clean_up_in_order(launcher, fake_tailscale):
 
 # -- Funnel and Serve paths this plugin did not make (review round 1) ------------------------------
 
-FUNNEL_LEFT_LOG = ("secure-input: port 443 still has Tailscale Funnel on after the last request (another Serve path "
+FUNNEL_LEFT_LOG = ("secure-input: port 10000 still has Tailscale Funnel on after the last request (another Serve path "
                    "was added to it); that path is open to the internet")
 
 
 def test_funnel_refuses_a_port_443_with_a_foreign_serve_path(launcher, fake_tailscale, hermes_root):
-    seeded = {"Web": {"443": {"/app": "http://127.0.0.1:3000"}}, "AllowFunnel": {}}
+    seeded = {"Web": {"10000": {"/app": "http://127.0.0.1:3000"}}, "AllowFunnel": {}}
     fake_tailscale.seed(seeded)
     with pytest.raises(StartError) as ei:
         launcher(fake_tailscale, funnel=True)
@@ -157,7 +157,7 @@ def test_funnel_refuses_a_port_443_with_a_foreign_serve_path(launcher, fake_tail
 def test_funnel_passes_when_port_443_has_only_other_funnel_requests(launcher, fake_tailscale):
     a = launcher(fake_tailscale, funnel=True)
     b = launcher(fake_tailscale, funnel=True)  # a's path on 443 belongs to a live secure-input request
-    assert set(fake_tailscale.serve_config()["Web"]["443"]) == {f"/{token_of(a)}", f"/{token_of(b)}"}
+    assert set(fake_tailscale.serve_config()["Web"]["10000"]) == {f"/{token_of(a)}", f"/{token_of(b)}"}
 
 
 def test_funnel_passes_when_only_other_ports_have_paths(launcher, fake_tailscale):
@@ -177,24 +177,29 @@ def test_funnel_with_an_unreadable_serve_status_starts_nothing(launcher, tmp_pat
     assert active_records(hermes_root) == []
 
 
-def test_serve_mode_never_reads_serve_status(launcher, fake_tailscale):
+def test_serve_mode_reads_serve_status_once_before_adding(launcher, fake_tailscale):
+    """0.6.0: a Serve request also reads ``serve status --json`` once, before its path is added (the port may be
+    taken, docs/protocol.md 7); it still never reads it after the request (no Funnel left-on check)."""
     h = launcher(fake_tailscale)
     h.cancel()
-    assert not [c for c in fake_tailscale.calls() if c[:2] == ["serve", "status"]]
+    calls = fake_tailscale.calls()
+    reads = [i for i, c in enumerate(calls) if c[:3] == ["serve", "status", "--json"]]
+    add = next(i for i, c in enumerate(calls) if "--set-path" in c)
+    assert len(reads) == 1 and reads[0] < add
     assert h.funnel_left_on is False
 
 
 def test_funnel_left_on_by_a_path_added_during_the_request_is_reported(launcher, fake_tailscale, caplog):
     h = launcher(fake_tailscale, funnel=True)
     cfg = fake_tailscale.serve_config()
-    cfg["Web"]["443"]["/app"] = "http://127.0.0.1:3000"  # someone adds a Serve path while the request runs
+    cfg["Web"]["10000"]["/app"] = "http://127.0.0.1:3000"  # someone adds a Serve path while the request runs
     fake_tailscale.seed(cfg)
     with caplog.at_level(logging.WARNING, logger="secure_input.launcher"):
         h.cancel()
     assert h.funnel_left_on is True
     assert [r.getMessage() for r in caplog.records].count(FUNNEL_LEFT_LOG) == 1
     assert not [c for c in fake_tailscale.calls() if c[0] == "funnel" and c[-1] == "off"]  # nothing switched off
-    assert fake_tailscale.serve_config()["AllowFunnel"] == {"443": True}
+    assert fake_tailscale.serve_config()["AllowFunnel"] == {"10000": True}
 
 
 def test_funnel_gone_after_the_last_request_reports_nothing(launcher, fake_tailscale, caplog):

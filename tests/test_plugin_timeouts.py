@@ -334,10 +334,10 @@ def test_handles_without_limits_fall_back_to_the_defaults():
 
 # -- Funnel and Serve paths this plugin did not make (review round 1) ------------------------------
 
-PORT_IN_USE_TEXT = ("입력 페이지를 띄우지 못했습니다(사유 funnel_port_in_use). 이 기기의 443번 포트에 이 플러그인이 만들지 않은 "
+PORT_IN_USE_TEXT = ("입력 페이지를 띄우지 못했습니다(사유 funnel_port_in_use). 이 기기의 10000번 포트에 이 플러그인이 만들지 않은 "
                     "Tailscale Serve 경로가 있어 Funnel로 열지 않았습니다. Funnel은 포트 전체를 인터넷에 열기 때문에 그 경로도 함께 "
                     "공개됩니다. 요청을 만들지 않았습니다.")
-LEFT_ON_TEXT = ("이 기기의 443번 포트에 다른 Tailscale Serve 경로가 남아 있어 Funnel이 꺼지지 않았습니다. 그 경로는 인터넷에서 "
+LEFT_ON_TEXT = ("이 기기의 10000번 포트에 다른 Tailscale Serve 경로가 남아 있어 Funnel이 꺼지지 않았습니다. 그 경로는 인터넷에서 "
                 "열립니다. 사용자에게 알리세요.")
 
 
@@ -347,7 +347,7 @@ def test_funnel_port_in_use_reaches_the_agent_and_the_command_word_for_word(plug
     svc, note, made = plugin({"use_funnel": True}, start=refuse)
     res = json.loads(svc.tool_request(dict(ARGS)))
     assert res["status"] == "failed" and res["note"] == PORT_IN_USE_TEXT
-    assert plugin_mod.START_ERROR_NOTES["funnel_port_in_use"] == PORT_IN_USE_TEXT
+    assert plugin_mod.START_ERROR_NOTES["funnel_port_in_use"].format(port=10000) == PORT_IN_USE_TEXT
     assert note.cards == []
     assert PORT_IN_USE_TEXT in svc.command("key EXA_API_KEY")
 
@@ -360,7 +360,7 @@ def test_funnel_left_on_adds_its_sentence_at_the_end_of_the_note(plugin):
     made[0].release.set()
     t.join(10)
     got = json.loads(box["r"])["note"]
-    assert got.endswith(LEFT_ON_TEXT) and plugin_mod.FUNNEL_LEFT_ON_NOTE == LEFT_ON_TEXT
+    assert got.endswith(LEFT_ON_TEXT) and plugin_mod.FUNNEL_LEFT_ON_NOTE.format(port=10000) == LEFT_ON_TEXT
     assert got.count(LEFT_ON_TEXT) == 1
 
 
@@ -374,10 +374,10 @@ def test_funnel_not_left_on_has_no_left_on_sentence(plugin):
 
 
 def test_funnel_port_in_use_end_to_end(hermes_root, static_dir, tmp_path, monkeypatch):
-    """Real start_request, fake tailscale with a Serve path on 443 that this plugin did not make."""
+    """Real start_request, fake tailscale with a Serve path on 10000 that this plugin did not make."""
     monkeypatch.setenv("HERMES_SESSION_PLATFORM", "slack")
-    ts = FakeTailscale(tmp_path / "ts-443", dns_name=FAKE_DNS)
-    ts.seed({"Web": {"443": {"/app": "http://127.0.0.1:3000"}}, "AllowFunnel": {}})
+    ts = FakeTailscale(tmp_path / "ts-10000", dns_name=FAKE_DNS)
+    ts.seed({"Web": {"10000": {"/app": "http://127.0.0.1:3000"}}, "AllowFunnel": {}})
     note = Notifier()
     svc = SecureInput(FakeCtx(), notifier_factory=lambda c: note, hermes_root=lambda: str(hermes_root),
                       settings=lambda key, default: True if key == "use_funnel" else default,

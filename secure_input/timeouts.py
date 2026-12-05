@@ -1,4 +1,4 @@
-"""Per-request link time limits and the ``use_funnel`` setting (docs/protocol.md 2, 6).
+"""Per-request link time limits and the ``use_funnel`` and ``https_port`` settings (docs/protocol.md 1.4, 2, 6, 7).
 
 The plugin, the launcher and the server all use these functions, so each check exists once:
 
@@ -97,6 +97,23 @@ def parse_use_funnel(value: Any) -> bool:
     _warn_once((SETTING_FUNNEL, shown), "secure-input: setting %s is not true or false (got %s); using false",
                SETTING_FUNNEL, shown)
     return False
+
+
+SETTING_HTTPS_PORT = "https_port"
+HTTPS_PORT_DEFAULT = 10000  # Funnel can open 443, 8443 and 10000 only; 443 and 8443 are often taken
+
+
+def parse_https_port(value: Any) -> int:
+    """``https_port``: the Tailscale HTTPS port the link opens on, an integer from 1 to 65535; unset is 10000 without
+    a warning; anything else (``True``, ``"8444"``, ``8444.0`` included) is 10000 with one warning line."""
+    if value is None:
+        return HTTPS_PORT_DEFAULT
+    if _is_int(value) and 1 <= value <= 65535:
+        return int(value)
+    shown = _shown(value)
+    _warn_once((SETTING_HTTPS_PORT, shown), "secure-input: setting %s is not an integer from 1 to 65535 (got %s); "
+               "using %d", SETTING_HTTPS_PORT, shown, HTTPS_PORT_DEFAULT)
+    return HTTPS_PORT_DEFAULT
 
 
 SETTING_KEYCHAIN_LOCK_AFTER = "keychain_lock_after_seconds"

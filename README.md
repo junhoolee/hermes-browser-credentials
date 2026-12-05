@@ -162,7 +162,7 @@ This plugin has no tool that types a saved password or key into a browser field.
 - **Operating system**: the computer running Hermes was tested on macOS only. Other systems were not checked. The macOS Keychain store works only on macOS.
 - **Tailscale**: a service that joins your devices into one private network, called a tailnet. Follow the [Tailscale quickstart](https://tailscale.com/docs/how-to/quickstart) to install it and add devices. You need all of the following:
   - Tailscale is installed and logged in on the computer running Hermes.
-  - The device you type values on (phone or PC) is in the same tailnet with Tailscale switched on, and the tailnet's access rules allow that device to connect to port 443 of the Hermes computer. You type values in that device's browser. Who else can connect is in [Who can open a link](#who-can-open-a-link).
+  - The device you type values on (phone or PC) is in the same tailnet with Tailscale switched on, and the tailnet's access rules allow that device to connect to the plugin's port on the Hermes computer (10000 by default, see [The port of the links](#the-port-of-the-links-https_port)). You type values in that device's browser. Who else can connect is in [Who can open a link](#who-can-open-a-link).
   - If the device you read Slack on is not in the tailnet, the input page does not open there. Press the same Slack message's button on another device that is in the tailnet, within the open limit (60 seconds by default). A try on which the page did not load does not use up the link (what counts as opening is in [How long a link lives](#how-long-a-link-lives)).
   - If the device you type on cannot join the tailnet, you can switch on Tailscale Funnel instead (see [Opening links from outside the tailnet (Tailscale Funnel)](#opening-links-from-outside-the-tailnet-tailscale-funnel)). With Funnel the typing device needs no Tailscale, but the Hermes computer needs the `funnel` permission in the tailnet policy.
   - MagicDNS (names for tailnet devices) and HTTPS certificates are enabled for the tailnet. Both are switched on in the admin console's [DNS page](https://console.tailscale.com/admin/dns): MagicDNS under its MagicDNS section ([MagicDNS docs](https://tailscale.com/docs/features/magicdns)), HTTPS with "Enable HTTPS" under "HTTPS Certificates" ([Enabling HTTPS docs](https://tailscale.com/docs/how-to/set-up-https-certificates)). Tailscale warns when you enable HTTPS that the names of devices that get certificates are published in a public certificate log. The plugin does not work without HTTPS certificates, so if you cannot accept device names in a public log, you cannot use this plugin.
@@ -199,7 +199,7 @@ When things are ready, the first command prints lines like these. Device and tai
 
 - `"BackendState": "Running"` means this computer is logged in to Tailscale and connected.
 - `"MagicDNSEnabled": true` means MagicDNS is on.
-- The name on the line after `"CertDomains"` is the name this computer can get an HTTPS certificate for, which means HTTPS certificates are enabled. Input page addresses start with `https://<that name>/`. If no name appears, as in `"CertDomains": null`, HTTPS certificates are off; switch them on in the DNS page above.
+- The name on the line after `"CertDomains"` is the name this computer can get an HTTPS certificate for, which means HTTPS certificates are enabled. Input page addresses start with `https://<that name>:10000/` (the port is the setting `https_port`; with port 443 the address has no port). If no name appears, as in `"CertDomains": null`, HTTPS certificates are off; switch them on in the DNS page above.
 - `tailscale serve status` shows what Serve currently publishes. With no other Serve configuration it prints "No serve config". If the command ends without an error, this computer can use Serve commands. If it fails, look up the error message in the [Tailscale Serve docs](https://tailscale.com/docs/features/tailscale-serve), fix it and run the command again.
 
 ## Install, enable, disable, remove
@@ -280,7 +280,7 @@ If the first line is "✓ Gateway is running via the default-profile multiplexer
 If the first line is "✗ Gateway is not running", no gateway is handling that profile's conversations right now; first check with `hermes -p default gateway status` that the `default` gateway is running.
 Any other first line means the profile runs its own gateway. After changing that profile, restart its gateway with `hermes -p <profile> gateway restart` instead of `hermes gateway restart`.
 
-The plugin's settings (the three interception settings in [Intercepting Hermes's own prompts](#intercepting-hermess-own-prompts-on-by-default-can-be-switched-off), `keychain_items`, the two time limits in [Changing the time limits](#changing-the-time-limits), `use_funnel`, `keychain_lock_after_seconds`, `aside_vault_enabled` and `aside_password_keychain_item`) are per profile. The plugin reads the settings of the profile of the conversation the request came from, not of the profile the value is saved to.
+The plugin's settings (the three interception settings in [Intercepting Hermes's own prompts](#intercepting-hermess-own-prompts-on-by-default-can-be-switched-off), `keychain_items`, the two time limits in [Changing the time limits](#changing-the-time-limits), `use_funnel`, `https_port`, `keychain_lock_after_seconds`, `aside_vault_enabled` and `aside_password_keychain_item`) are per profile. The plugin reads the settings of the profile of the conversation the request came from, not of the profile the value is saved to.
 
 ### The profile keychain and its password
 
@@ -298,7 +298,7 @@ The plugin keeps its own Keychain items in one keychain file per Hermes profile,
 - If you change the password back to the profile name (with the same change request, typing the profile name as the new password), the plugin again unlocks the file by itself.
 - The setting `keychain_lock_after_seconds` sets how long the unlocked file may go unused before it locks: 300 seconds by default, `0` for no time limit, otherwise a whole number from 30 to 86400. Whatever the setting, the file also locks at sleep and when the Mac restarts or you log out; restarting only the gateway does not lock it. A changed value applies to a file when the plugin next creates or unlocks it, or when `secure_input_keychain_unlock` finds it already unlocked. Example: `hermes config set plugins.entries.secure-input.settings.keychain_lock_after_seconds 120`. Any other value is replaced by 300, with a warning line in the Hermes log.
 - A program reads a value by naming the keychain file at the end of the command, for example `security find-generic-password -s hermes-secure-input.exa-api-key -a hermes-secure-input -w ~/Library/Keychains/hermes-default.keychain-db`.
-- This README describes version 0.5.0 of the plugin (`version` in `plugin.yaml`). Plugin-owned items that earlier versions (0.1 and 0.2) saved in the login keychain are not moved to the profile's file, and `secure_input_check` does not look at them. The list in [Listing what is saved](#listing-what-is-saved) still shows them by name in its default keychain row. If you still need such a value, enter it again, and delete the old item from the login keychain yourself (see [How to delete from each store](#how-to-delete-from-each-store)).
+- This README describes version 0.6.0 of the plugin (`version` in `plugin.yaml`). Plugin-owned items that earlier versions (0.1 and 0.2) saved in the login keychain are not moved to the profile's file, and `secure_input_check` does not look at them. The list in [Listing what is saved](#listing-what-is-saved) still shows them by name in its default keychain row. If you still need such a value, enter it again, and delete the old item from the login keychain yourself (see [How to delete from each store](#how-to-delete-from-each-store)).
 
 Who can read an unlocked keychain file is in [What it does not protect against](#what-it-does-not-protect-against).
 
@@ -626,7 +626,7 @@ With two vault accounts, use the table form instead, for example `'{"1a2b3c4d": 
 
 To see how many credentials are saved, and for which sites, variables and Keychain items, ask the agent (for example "which logins are saved?") or send `!secure-input list` (`/secure-input list` in the CLI).
 The agent calls the tool `secure_input_inventory`. The command runs the same code and posts its answer straight into the conversation.
-The list only reads. It reads no value, sends no link, and opens no locked store, with one exception described below.
+The list only reads. It reads no value, sends no link, and opens no store.
 
 ```text
 !secure-input list [--store <store>]... [--site <host>]
@@ -650,8 +650,8 @@ What each store shows, for the conversation's profile:
 
 - Hermes vault, and every other Hermes login backend that is switched on (for example Bitwarden): one line per login, with the site, the masked username and "(2차 인증 키 있음)" (2FA key saved) if the login has an authenticator setup key. Only login items are counted.
 - `.env`: the names of the variables that have a value and that Hermes treats as secrets (for example names ending in `_KEY` or `_TOKEN`), plus the variables this plugin saved there, marked "(이 플러그인이 저장)" (saved by this plugin). Other variables are not listed.
-- This profile's keychain file `hermes-<profile>`: the `service` and `account` of each item. Temporary items are not listed; they are counted separately (see [Leftover temporary Keychain items](#leftover-temporary-keychain-items)).
-- The default keychain (`login` on most Macs): this plugin's own items (`service` starting with `hermes-secure-input.`, for example those saved by 0.1 or 0.2) and the allow-list items, marked "허용 목록 항목" (allow-list item). Other programs' items are only counted, and temporary items are counted separately as in the keychain file.
+- This profile's keychain file `hermes-<profile>`: the `service` and `account` of each item. If the file is locked, the list does not open it and shows the same names and count, with "잠겨 있어 열지 않고 이름만 읽었습니다" (locked, so only the names were read, without opening it) on the row's first line. Keychain items have no site address or username (the account of this plugin's items is always `hermes-secure-input`). Temporary items are not listed; they are counted separately (see [Leftover temporary Keychain items](#leftover-temporary-keychain-items)).
+- The default keychain (`login` on most Macs): this plugin's own items (`service` starting with `hermes-secure-input.`, for example those saved by 0.1 or 0.2) and the allow-list items, marked "허용 목록 항목" (allow-list item). Other programs' items are only counted, and temporary items are counted separately as in the keychain file. If it is locked, the list does not open it either and shows the names and count.
 - The Aside vault: one row per vault account, with its 8-character id, its browser profile names, the number of items and the sites. No usernames.
 
 An answer with made-up data. The English for each kind of line follows the block.
@@ -692,7 +692,8 @@ Hermes vault 2개, Bitwarden 잠김, .env 2개, 프로필 키체인 hermes-examp
 
 **Locked is not the same as 0.**
 
-- "잠김, 건수 모름" (locked, count unknown): the store was not opened, so the plugin does not know how many items it has. It may hold items. Its name is listed after "건수를 모르는 저장소:" (stores with an unknown count) on line 2.
+- "잠김, 건수 모름" (locked, count unknown): the login vault (for example Bitwarden) was not opened, so the plugin does not know how many items it has. It may hold items. Its name is listed after "건수를 모르는 저장소:" (stores with an unknown count) on line 2.
+- A keychain is never "잠김, 건수 모름", even when locked. A locked keychain still gives its item names without the values, so the list shows the names and count without opening it.
 - "0개" (0 items): the store was read and holds nothing. "아직 없습니다(0개)" (none yet (0 items)): the keychain file of this profile does not exist yet, so it holds nothing.
 - "확인하지 못했습니다(사유 …)" (could not check (reason …)): reading failed, so the count is unknown, as for a locked store. For `store_timeout` the row adds "20초 안에 답이 없음" (no answer within 20 seconds). Each store has its own 20 seconds, and the other profiles together have 30 seconds. A store that fails does not hide the other stores.
 - The Aside vault row says "Aside가 없습니다" (no Aside) or "연결된 금고 계정이 없습니다" (no vault account connected) with 0 items. If the setting `aside_vault_enabled` is `false`, it says "설정에서 꺼져 있어 보지 않았습니다" (switched off in the settings, not looked at) with 0 items, and it is not listed as a store with an unknown count.
@@ -707,16 +708,17 @@ Hermes vault 2개, Bitwarden 잠김, .env 2개, 프로필 키체인 hermes-examp
 **Why the list shows what it shows.**
 
 - **Usernames are masked.** The command's answer is posted to Slack and stays on Slack's servers (see [Why not just paste it into Slack](#why-not-just-paste-it-into-slack)). The tool's result goes to the AI model and stays in the conversation's history. So a username shows only its first two characters followed by `***`. To type a username into a login form, the agent uses Hermes's `browser_vault action=list`, not this list.
-- **The Aside vault shows no usernames.** Aside keeps them encrypted. The plugin reads only the item ids, their state and the site domains from the vault's item index file (`vault.encrypted.db`, opened read-only). To find the vault accounts and their browser profile names, it also reads Aside's two `accounts.json` files and runs `aside host profiles --json` once for each Aside app account that has a vault. That command gives only the profile names and whether they are connected, and it does not open the vault screen. It does not open the Aside vault screen, because that screen makes Aside write passwords into its browser cache (see [What it does not protect against](#what-it-does-not-protect-against)), and it does not unlock the vault.
+- **The Aside vault shows no usernames.** Aside keeps them encrypted. The plugin reads only the item ids, their state and the site domains from the vault's item index file (`vault.encrypted.db`, opened read-only, making no file in the vault folder). To find the vault accounts and their browser profile names, it also reads Aside's two `accounts.json` files and runs `aside host profiles --json` once for each Aside app account that has a vault. That command gives only the profile names and whether they are connected, and it does not open the vault screen. It does not open the Aside vault screen, because that screen makes Aside write passwords into its browser cache (see [What it does not protect against](#what-it-does-not-protect-against)), and it does not unlock the vault.
 - **Other programs' items in the default keychain are only counted.** They are not this plugin's items, and their names can show which services and accounts you use.
 - **Other profiles show only counts.** A profile can belong to another person or another job, so a conversation sees details only of its own profile. The plugin counts another profile's vault logins in a separate process started in that profile's folder, so the conversation's process never loads that profile's vault key. It only checks whether another profile's keychain file exists; it does not open it or ask whether it is locked. To see the details of another profile, run the list in a conversation of that profile.
-- **Locked stores are not opened.** Opening the Bitwarden vault or a keychain file whose password was changed needs your password, and an opened store then stays open for everything that uses it (see [Unlocking a Bitwarden vault](#unlocking-a-bitwarden-vault) and [The profile keychain and its password](#the-profile-keychain-and-its-password)). A list should not do that. To count such a store, open it with `!secure-input bitwarden-unlock` or `!secure-input keychain-unlock`, the command the locked row shows, and list again. Other locked login backends (for example 1Password) show no command; ask the agent to unlock them. The plugin never opens the default keychain.
-- **The exception: this profile's keychain file with its first password.** While the password of the conversation's profile keychain file is still the profile name, the list opens the locked file by itself and counts it, as the plugin's other tools do. The file then stays open until it locks again (see [What it does not protect against](#what-it-does-not-protect-against)).
+- **Locked stores are not opened.** An opened store stays open for everything that uses it (see [Unlocking a Bitwarden vault](#unlocking-a-bitwarden-vault) and [The profile keychain and its password](#the-profile-keychain-and-its-password)). A list should not do that. To count a locked Bitwarden vault, open it with `!secure-input bitwarden-unlock`, the command the locked row shows, and list again. Other locked login backends (for example 1Password) show no command; ask the agent to unlock them.
+- **Keychains are counted without opening them, locked or not.** macOS's `security dump-keychain` gives the item names (not the values) of a locked keychain too, without a prompt. So the list never opens this profile's keychain file or the default keychain, whether the password is still the first one or was changed, and shows their names and counts whether they are locked or not. Keychain items have no site address or username, so only their names are shown.
 
 **Masking rules.**
 
 - A username keeps its first two characters, followed by `***`. There are always three stars, whatever the length: `example-user` shows as `ex***`.
 - An email address is masked only before its last `@`: `lee.example@example.com` shows as `le***@example.com`.
+- A username that starts with `@` (nothing before it) is not an email address and follows the first rule: `@example-handle` shows as `@e***`.
 - If the part to mask has two characters or fewer, no character is shown: `ab` shows as `***`, and `ab@example.com` as `***@example.com`.
 - A phone number follows the same rule: `01012345678` shows as `01***`.
 - A Keychain `account` follows the same rule, except the plugin's own account name `hermes-secure-input`, which is shown in full. Keychain `service` names, `.env` variable names and site addresses are not masked.
@@ -804,27 +806,45 @@ What the AI model sees and does not see:
 - However, Hermes itself shows login usernames when it lists saved logins, so the agent can see the usernames saved in the vault. Passwords and authenticator setup keys are not in that list.
 - When Hermes fills a login page with a saved login, it types the password into the page directly; the model does not see it.
 
-By default the plugin publishes each link with Tailscale Serve, so only devices that the tailnet's access rules allow to connect to port 443 of the Hermes computer can reach the input page.
+By default the plugin publishes each link with Tailscale Serve, so only devices that the tailnet's access rules allow to connect to the plugin's port on the Hermes computer (the setting `https_port`, 10000 by default) can reach the input page.
 If your tailnet has access rules, they apply to Serve too ([Tailscale Serve docs](https://tailscale.com/docs/features/tailscale-serve)).
 The page is published to the internet only if you switch on Tailscale Funnel with the setting `use_funnel` (see [Opening links from outside the tailnet (Tailscale Funnel)](#opening-links-from-outside-the-tailnet-tailscale-funnel)).
 Each link address contains an unguessable random string made fresh for each request. If the path of an address does not start with that string, the server answers 404 with "찾을 수 없습니다." (not found).
-The plugin adds to and removes from Tailscale Serve only the one address (path) of its own request on port 443. It does not touch other ports or other paths; the one exception is in the Funnel section below.
+The plugin adds to and removes from Tailscale Serve only the one address (path) of its own request on the plugin's port. It does not touch other ports or other paths; the one exception is in the Funnel section below.
+
+### The port of the links (`https_port`)
+
+| Setting | Meaning | Default | Allowed values |
+|---|---|---|---|
+| `https_port` | the Tailscale HTTPS port the links open on | 10000 | a whole number from 1 to 65535 |
+
+**Upgrading from 0.5.x:** from version 0.6.0 the default port is 10000 instead of 443, so link addresses look like `https://<name>:10000/<random>/`. To keep using port 443 as before, put `https_port: 443` in the plugin's settings (`hermes config set plugins.entries.secure-input.settings.https_port 443`). If your tailnet's access rules (ACLs) allow only port 443 to the Hermes computer, allow the new port too (see [Who can open a link](#who-can-open-a-link)).
+
+- 10000 is the default because Tailscale Funnel can open only ports 443, 8443 and 10000, and 443 and 8443 are often used by other services already. With 10000, `use_funnel` works without changing the port.
+- A change applies from the next request, with no restart. A link already made keeps the port it was made with, and its address is removed from that port when it ends.
+- A value that is not a whole number from 1 to 65535 is not used: the plugin uses 10000 and writes one warning line to the Hermes log that names the setting.
+- With port 443 the link address has no port (`https://<name>/<random>/`). With any other port the address carries it.
+- Before adding its address, the plugin reads `tailscale serve status --json` once. It changes no Tailscale setting to make room. If it cannot read the status, no request is made.
+  - If the port has Serve paths that this plugin did not make and Funnel is off there, a Serve request adds its own path next to them. A Funnel request is refused with `funnel_port_in_use` (see the Funnel section below).
+  - If the port has Tailscale Funnel on and this plugin did not switch it on, a request is refused with `port_funnel_on`. Adding a path with `tailscale serve` would switch that Funnel off and cut the service using the port off from the internet.
+  - If the port is used by a Tailscale Serve TCP forward (not HTTPS), a request is refused with `port_in_use`.
+  - For these refusals the agent and the command get "입력 페이지를 띄우지 못했습니다(사유 …)" (could not start the input page (reason …)) with the port number. Choose another port with `https_port`.
 
 ### Who can open a link
 
-The input page server does not check which Tailscale account connects. With Serve (the default), the devices that can connect to the input page are the devices that the tailnet's access rules let connect to port 443 of the Hermes computer. The link address is posted only in the conversation the request came from.
+The input page server does not check which Tailscale account connects. With Serve (the default), the devices that can connect to the input page are the devices that the tailnet's access rules let connect to the plugin's port (`https_port`, 10000 by default) on the Hermes computer. The link address is posted only in the conversation the request came from.
 
 - **A tailnet only you use**: only your own devices can connect.
 - **A tailnet several people use (a company or team tailnet)**: another user's device in the same tailnet can also open the link within the open limit if it has the address. To narrow this, use the tailnet's access rules (ACLs).
 - **A device shared to you from another tailnet**: Tailscale quarantines shared machines by default, so such a device cannot start a connection to the Hermes computer ([Share your machines with other users](https://tailscale.com/kb/1084/sharing): "A shared machine can receive incoming connections (from the other user's tailnet) but cannot start connections.").
 - **The Hermes computer shared to a user of another tailnet**: once that user accepts the share, the user can connect to the Hermes computer as your tailnet's access rules allow ([Share your machines with other users](https://tailscale.com/kb/1084/sharing): "When a user accepts a share, the user can make outbound requests to the shared machine, which will adhere to any access control policies defined in the tailnet that owns the shared machine.").
 
-An example rule for the tailnet policy file, in the syntax of the [Tailscale ACL docs](https://tailscale.com/docs/features/access-control/acls): it lets the user `someone@example.com` connect to port 443 of the Hermes computer, named `hermes-computer` in the `hosts` section. Put the Tailscale IP address of your Hermes computer in place of `100.100.123.123`.
+An example rule for the tailnet policy file, in the syntax of the [Tailscale ACL docs](https://tailscale.com/docs/features/access-control/acls): it lets the user `someone@example.com` connect to port 10000 (the default `https_port`) of the Hermes computer, named `hermes-computer` in the `hosts` section. Put the Tailscale IP address of your Hermes computer in place of `100.100.123.123`.
 
 ```json
 {
   "acls": [
-    {"action": "accept", "src": ["someone@example.com"], "dst": ["hermes-computer:443"]}
+    {"action": "accept", "src": ["someone@example.com"], "dst": ["hermes-computer:10000"]}
   ],
   "hosts": {"hermes-computer": "100.100.123.123"}
 }
@@ -843,9 +863,10 @@ Use Funnel only if the device you type values on cannot join the tailnet. If it 
 - **With Funnel, anyone on the internet who has the link address can open it.** What still protects the link: the address contains an unguessable random path, it opens only once, it has the open limit and the submit limit, and the browser encrypts the value before sending.
 - The Funnel relay servers do not see the content. Tailscale's docs: "Funnel relay servers do not decrypt the traffic between public devices and your device." The Tailscale on the Hermes computer ends the HTTPS connection, as with Serve.
 - The Slack message of a Funnel request has the line "이 링크는 인터넷에서 열립니다(Tailscale Funnel)." (this link opens from the internet).
-- Funnel opens a whole port, not one path. So a Funnel request and a Serve request are never open at the same time; a request of the other kind is refused with `funnel_mode_conflict`. If port 443 of the Hermes computer has a Serve path that this plugin did not make, a Funnel request is refused with `funnel_port_in_use`, because that path would be published too. Funnel on other ports (for example 8443) is not touched.
-- When the last Funnel request ends and its path is removed, Tailscale switches Funnel off on port 443 by itself. If someone added another Serve path on port 443 during the request, Funnel stays on; the plugin writes a warning line to the Hermes log and tells the agent, and does not switch it off.
-- If you switched on Funnel on port 443 yourself, the `tailscale serve` command the plugin runs for a request without Funnel switches that Funnel off, and it stays off after the request ends. If you use Funnel on port 443 for something else, do not use port 443 for that and for this plugin's Serve requests at the same time.
+- Funnel works only on a port that the tailnet policy lets this device open with Funnel; Funnel can usually open only ports 443, 8443 and 10000. If `https_port` is not among the device's Funnel ports, the request is refused with `funnel_not_allowed`, and the note names the port.
+- Funnel opens a whole port, not one path. So a Funnel request and a Serve request on the same port are never open at the same time; a request of the other kind on that port is refused with `funnel_mode_conflict`. If the plugin's port on the Hermes computer has a Serve path that this plugin did not make, a Funnel request is refused with `funnel_port_in_use`, because that path would be published too. Funnel on other ports (for example 8443) is not touched.
+- When the last Funnel request on a port ends and its path is removed, Tailscale switches Funnel off on that port by itself. If someone added another Serve path on that port during the request, Funnel stays on; the plugin writes a warning line to the Hermes log and tells the agent, and does not switch it off.
+- If Funnel is on at the plugin's port and this plugin did not switch it on (for example you use it for another service), a request without Funnel is refused with `port_funnel_on`, because the `tailscale serve` command would switch that Funnel off. Nothing is changed; choose another port with `https_port`.
 - On a tailnet that uses Funnel for the first time, public DNS records can take up to 10 minutes to appear (Tailscale docs). That can be longer than the open limit; raise `open_timeout_seconds` for the first try.
 - Funnel is in beta at Tailscale and has bandwidth limits.
 
@@ -855,12 +876,14 @@ Use Funnel only if the device you type values on cannot join the tailnet. If it 
 - Programs running inside the Hermes computer can reach the input page server directly, without going through Tailscale Serve.
 - The link button is visible to everyone in that Slack conversation.
 - The answer of `!secure-input list` is also visible to everyone in that Slack conversation. It shows the sites with saved logins, the first two characters of each username, and the `.env` variable names and Keychain item names of the conversation's profile. Send the command only in a conversation where that is acceptable.
+- A `!secure-input list` sent while the agent is in the middle of a turn may, if the gateway is set to `steer`, reach the agent as plain text instead of running as a command. Even then the agent can get the list only through the tool `secure_input_inventory`, with the same masking. A command sent while the conversation is idle never goes through the model.
+- While the Aside app is not running, the list opens the Aside vault index as a file that does not change (SQLite `immutable`), so that it makes no empty side files in the vault folder. If the app starts and writes to the index right after the plugin checked that no side file exists and before it reads, that one list can leave out the item just written or say "확인하지 못했습니다" (could not check). Listing again gives the right count.
 - If the computer running Hermes itself is compromised, nothing is protected, because that computer decrypts and saves the values.
 - A saved `.env` is a plain text file. The plugin writes it with permissions that let only the owner read and write it, but programs running as the same user on that computer can read the values.
 - The vault encrypts all saved items (site address, username, password, authenticator setup key) into one file. In the default setup, the key that decrypts that file is the `vault.key` file in the same folder, so programs running as the same user on this computer can use that key to decrypt and read the vault.
 - While a keychain file is unlocked, any program running as the same macOS user can read its items with `security find-generic-password ... -w <keychain file>` without being asked. Hermes's terminal tool is one of them. A locked file cannot be read this way. Allow-list items in the default keychain can be read the same way while that keychain is unlocked.
 - The Keychain cannot tell Hermes profiles apart, because every profile runs as the same macOS user. While profile A's keychain file is unlocked, profile B can read it too. The Keychain's per-item list of allowed programs does not help, because every profile is the same program. After you change the password, the plugin no longer unlocks the file by itself, so once the file locks it stays locked until you unlock it yourself.
-- Listing what is saved (`!secure-input list` or the tool `secure_input_inventory`) also unlocks the conversation's profile keychain file by itself while its password is still the first password, as the plugin's requests and other tools do. The file then stays unlocked until it goes unused for `keychain_lock_after_seconds`, the Mac sleeps or restarts, or you log out, and during that time any program running as the same macOS user can read its items. The list never unlocks a file whose password was changed.
+- A locked keychain does not hide its item names (`service` and `account`). Any program running as the same macOS user can read the item names of a locked keychain with `security dump-keychain <keychain file>`, though not the values. Listing what is saved counts the keychains this way, without opening them.
 - If several people use one Hermes computer, do not give the terminal tool or code execution tools to the profiles other people use. Such a profile then reaches the Keychain only through the plugin's tools, and the plugin unlocks only the keychain file of the profile that made the request. To separate people fully, give each person their own macOS user account.
 - An agent that can use the terminal tool can read and overwrite Keychain items directly with the `security` command. The same agent can also edit `keychain_items` in the configuration file itself. What the allow list stops is only the agent passing another item's name to this plugin's tool, for example after being misled by text on a web page.
 - When you save to an existing Keychain item, its old value cannot be recovered. The plugin keeps no copy of it.
@@ -934,7 +957,7 @@ The Slack result message at the end of a request and the tool result the agent r
 - The temporary-item sentence is added if any try left a temporary item, whatever later tries did.
 - The sentences saying that an existing item's old value may have changed, or that an item was newly created, are added if any try did that, unless a later try saved to that same Keychain item. In that case they are left out, because the item now holds the value reported as saved.
 
-`!secure-input list` tells you whether temporary items are left. When at least one is left in a keychain it could read, it adds the line "남은 임시 키체인 항목 N개(합계에 넣지 않음): secure-input README의 '남은 임시 키체인 항목' 절의 명령으로 확인해 지우세요." (N leftover temporary Keychain items (not in the total): check and delete them with the commands of this section) under the row of this profile's keychain file or of the default keychain. It shows only the number. Use the commands below to see the names and delete the items. A keychain the list could not read (locked, for example) is not checked.
+`!secure-input list` tells you whether temporary items are left. When at least one is left in a keychain it could read, it adds the line "남은 임시 키체인 항목 N개(합계에 넣지 않음): secure-input README의 '남은 임시 키체인 항목' 절의 명령으로 확인해 지우세요." (N leftover temporary Keychain items (not in the total): check and delete them with the commands of this section) under the row of this profile's keychain file or of the default keychain. It shows only the number. Use the commands below to see the names and delete the items. The list checks a locked keychain too, reading it without opening it. A keychain it failed to read ("확인하지 못했습니다", could not check) is not checked.
 
 Temporary items of plugin-owned items are in the same profile keychain file. See whether temporary items are left with the command below (put the profile's name in place of `default`; for an allow-list item, leave the file path out). If it prints nothing, none are left.
 
@@ -980,7 +1003,7 @@ If the version is fine and the error remains, run `HERMES_PLUGINS_DEBUG=1 hermes
 
 The typing device's Tailscale is off, or the device is in a different tailnet from the Hermes computer. Switch Tailscale on on that device and check it is the same tailnet.
 Also check that the Hermes computer is on and that the readiness command in [Requirements](#requirements) shows `"BackendState": "Running"` there.
-If your tailnet uses access rules (ACLs), check in the admin console that the typing device may reach port 443 of the Hermes computer ([Tailscale ACL docs](https://tailscale.com/docs/features/access-control/acls)).
+If your tailnet uses access rules (ACLs), check in the admin console that the typing device may reach the plugin's port (`https_port`, 10000 by default) on the Hermes computer ([Tailscale ACL docs](https://tailscale.com/docs/features/access-control/acls)).
 A link whose request has already ended does not open either. That includes a link not opened within the open limit (60 seconds by default); the Slack message then starts with "만료:" (expired). If the page loaded just as the open limit ran out, it shows "열 수 있는 시간이 지났습니다" (the time to open it has passed) and "링크는 만든 뒤 60초 안에 열어야 합니다." (a link must be opened within 60 seconds of being made); once the request has ended, its address is removed from Tailscale Serve, so the browser shows a connection-failure screen or a 404 (not found). Ask for a new link.
 
 #### "이미 열린 링크입니다" (this link was already opened)
@@ -1054,11 +1077,12 @@ The cause is in the parentheses.
 - "tailscale CLI failed to run": the tool the plugin picked could not be started. If you set `SECURE_INPUT_TAILSCALE_BIN`, check that a program exists at that path; the plugin uses that path even if nothing is there.
 - "MagicDNS off?": switch MagicDNS on.
 - "사유 funnel_not_allowed", "사유 funnel_mode_conflict", "사유 funnel_port_in_use": see [Opening links from outside the tailnet (Tailscale Funnel)](#opening-links-from-outside-the-tailnet-tailscale-funnel). For `funnel_mode_conflict`, ask again after the open request ends.
+- "사유 port_funnel_on", "사유 port_in_use": the plugin's port is already used by a Funnel this plugin did not switch on, or by a TCP forward. See [The port of the links](#the-port-of-the-links-https_port) and choose another port with `https_port`.
 - "serve_add_failed": Tailscale Serve could not publish the address.
   1. Run the Tailscale readiness command in [Requirements](#requirements) and check that this computer's name appears on the line after `"CertDomains"`. If not, enable HTTPS in the admin console's DNS page and ask again.
   2. If the name is there, look at `"BackendState"` in the same output. If it is not `"Running"`, open the Tailscale app on the Hermes computer, log in and ask again.
   3. If it is `"Running"`, run `tailscale serve status`. If that fails, look up the error message in the [Tailscale Serve docs](https://tailscale.com/docs/features/tailscale-serve), fix it and ask again. This README does not cover fixes for individual Tailscale errors.
-  4. If that command succeeds but the failure keeps happening, look at Tailscale's error message yourself; the plugin does not write it to the audit log or the Hermes log. Run `tailscale serve --bg --https=443 --set-path /secure-input-test http://127.0.0.1:9/secure-input-test` on the Hermes computer to add a test address; the cause of the failure is printed in the terminal. This test command has the same shape as the one the plugin uses, with only the path and port changed. `127.0.0.1:9` is an address with no server behind it; the test only checks whether Serve can add an address. On success it prints "Serve started and running in the background." Afterwards remove the address with `tailscale serve --https=443 --set-path /secure-input-test off` and check that `tailscale serve status` is the same as before the test. If the test command fails, look up its error message in the Tailscale Serve docs, fix it and ask again.
+  4. If that command succeeds but the failure keeps happening, look at Tailscale's error message yourself; the plugin does not write it to the audit log or the Hermes log. Run `tailscale serve --bg --https=10000 --set-path /secure-input-test http://127.0.0.1:9/secure-input-test` on the Hermes computer to add a test address; the cause of the failure is printed in the terminal. If you set `https_port`, put that port in place of `10000` here and in the removal command below. This test command has the same shape as the one the plugin uses, with only the path and the local port changed. `127.0.0.1:9` is an address with no server behind it; the test only checks whether Serve can add an address. On success it prints "Serve started and running in the background." Afterwards remove the address with `tailscale serve --https=10000 --set-path /secure-input-test off` and check that `tailscale serve status` is the same as before the test. If the test command fails, look up its error message in the Tailscale Serve docs, fix it and ask again.
   5. If the test command succeeds but the plugin keeps failing, the `tailscale` in your terminal and the tool the plugin uses may be different programs. The plugin picks the tool in the order given in [Requirements](#requirements) (`SECURE_INPUT_TAILSCALE_BIN`, then `/Applications/Tailscale.app/Contents/MacOS/Tailscale`, then `tailscale` from `PATH`). Put the path of the tool picked that way in place of `tailscale` and run the test and removal commands again. The error message printed then is the one the plugin received.
 
 #### "이미 열린 요청이 3개라 새 요청을 만들지 않았습니다" (no new request because 3 requests are already open)
@@ -1114,7 +1138,7 @@ npx playwright test --project=chromium-mobile --project=chromium-desktop
 Two scripts check the path through the real Tailscale Serve and macOS Keychain. Both use only fake values and delete the Keychain items they create.
 
 - `scripts/real_roundtrip_v2.py`: runs six kinds of saves through the real input page server, the save process and `/usr/bin/security`, with a fake Tailscale.
-- `scripts/live_tailscale_v2.py`: runs a save through a real Tailscale Serve address. It starts only when `tailscale serve status` says "No serve config".
+- `scripts/live_tailscale_v2.py`: runs a save through a real Tailscale Serve address. It starts only when nothing is on the plugin's default port (10000); other ports may be in use and are left as they were.
 
 Repository layout:
 

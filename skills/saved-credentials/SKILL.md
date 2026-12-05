@@ -29,8 +29,9 @@ Don't use for:
 2. Summarize per store: the store, its count, then its sites (or variable names, or keychain item names). Give `totals.counted` as the total: the counts of every store row of this profile added up (both keychain rows included; logins, variables and keychain items alike; unknown counts left out). Say that a login saved in two stores counts twice. Done when every store row of the result appears in your answer.
 3. Show each masked login id unchanged and inside backticks (`ex***@example.com`). Never fill in, guess or "complete" the hidden part, and never take the full id from `browser_vault` to show it: if the user asks for it, say the list shows only the first two characters.
 4. Report a store whose `count` is `null` as "count unknown", never as 0: say why from `status` (`locked`, `unavailable`). `not_set_up` means the store is not set up on this profile.
-5. For a locked store, offer to open it and wait for the user to say yes. Bitwarden: `secure_input_vault_unlock` with `target: "bitwarden"`. This profile's keychain file: `secure_input_keychain_unlock`. Any other Hermes login backend (for example 1Password): core `browser_vault action=unlock`. The login keychain (`keychain_default`) is never opened by this plugin; tell the user it is locked. After an unlock, call the inventory again.
-6. Other profiles: give only the counts in `other_profiles`. A keychain file there shows only whether it exists.
+5. The two keychain rows (`keychain_file`, `keychain_default`) are never opened and are counted by item name even when locked: `locked: true` is only a note, so say "locked, names read without opening it" and give the count. Keychain items have no site address or login id, only service and account names; do not look for them.
+6. For a locked login vault (`count: null`), offer to open it and wait for the user to say yes. Bitwarden: `secure_input_vault_unlock` with `target: "bitwarden"`. Any other Hermes login backend (for example 1Password): core `browser_vault action=unlock`. After an unlock, call the inventory again.
+7. Other profiles: give only the counts in `other_profiles`. A keychain file there shows only whether it exists.
 
 ## Pitfalls
 

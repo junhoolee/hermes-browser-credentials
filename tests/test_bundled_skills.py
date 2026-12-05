@@ -47,7 +47,7 @@ def test_each_bundled_skill_file_matches_its_registration(name, description):
     assert body.strip()
 
 
-@pytest.mark.parametrize("name", ["human-check", "saved-credentials"])
+@pytest.mark.parametrize("name", SKILL_NAMES)  # every registered skill, so a third one is checked too
 def test_each_skill_names_only_tools_this_plugin_registers(name):
     _meta, body = _frontmatter(SKILLS_DIR / name / "SKILL.md")
     named = set(re.findall(r"secure_input_[a-z_]+", body))
@@ -58,8 +58,11 @@ def test_each_skill_names_only_tools_this_plugin_registers(name):
 def test_saved_credentials_skill_routes_the_inventory_tool():
     _meta, body = _frontmatter(SKILLS_DIR / "saved-credentials" / "SKILL.md")
     for needed in ("secure_input_inventory", "browser_vault action=list", "secure_input_check",
-                   "secure_input_vault_unlock", "secure_input_keychain_unlock", "secure-input list"):
+                   "secure_input_vault_unlock", "secure-input list"):
         assert needed in body, needed
+    # Both keychain rows are read by name without opening them, locked or not: never offer an unlock to count one.
+    assert "secure_input_keychain_unlock" not in body
+    assert "keychain" in body and "never opened" in body and "no site address or login id" in body
 
 
 def test_saved_credentials_skill_wraps_masked_ids_in_backticks():

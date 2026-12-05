@@ -2,7 +2,7 @@
 """One real round trip through Tailscale Serve (card criterion 9).
 
 Creates a throwaway hermes_root, starts an ``api_key`` request with a canary value, then from
-this Mac: GETs ``https://<tailnet host>/<token>/`` (prints HTTP code and TLS version), runs
+this Mac: GETs ``https://<tailnet host>:<https_port>/<token>/`` (prints HTTP code and TLS version), runs
 open + submit like the browser, waits for the outcome, checks the same URL is 404 afterwards,
 and prints ``tailscale serve status``. Tokens and the canary value are never printed.
 
@@ -102,7 +102,7 @@ def stage_two_concurrent(root: Path, static: Path, serve: ServeManager, canary: 
         except RuntimeError as exc:
             status_a2 = "refused"
             print(f"after A ended: GET A -> connection refused ({exc})")
-        check(status_a2 == 404, "A is 404 while B keeps :443 open")
+        check(status_a2 == 404, "A is 404 while B keeps the port open")
         tokens = [x.url.rstrip("/").rsplit("/", 1)[1] for x in (a, b)]
         mid = serve.status_text()
         for t, name in zip(tokens, ("<token A>", "<token B>")):
@@ -179,8 +179,8 @@ def main() -> int:
         check(canary.encode() not in r.content, "canary not in submit response")
 
         time.sleep(0.5)
-        # With no other Serve config left, tailscaled stops listening on :443, so the ended URL
-        # refuses the connection; if another Serve config keeps :443 open it answers 404.
+        # With no other Serve config left, tailscaled stops listening on the port (https_port), so the ended URL
+        # refuses the connection; if another Serve config keeps the port open it answers 404.
         try:
             status2, _, _, _ = https_get(handle.url, attempts=1)
             print(f"GET same URL after end -> HTTP {status2}")

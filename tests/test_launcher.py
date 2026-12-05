@@ -69,7 +69,7 @@ def test_tokens_unique_and_long():
 def test_api_key_roundtrip_saves_env_and_cleans_up(launch, hermes_root, fake_tailscale, canary):
     (hermes_root / ".env").write_text("OTHER=keep me\n")
     h = launch()
-    assert h.url == f"https://{FAKE_DNS}/{token_of(h)}/"
+    assert h.url == f"https://{FAKE_DNS}:10000/{token_of(h)}/"
     assert len(active_files(hermes_root)) == 1
     af = active_files(hermes_root)[0]
     assert stat.S_IMODE(af.stat().st_mode) == 0o600

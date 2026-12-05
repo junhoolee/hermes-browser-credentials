@@ -66,8 +66,8 @@ def test_add_and_remove_commands():
     sm.add("TOKEN123", 4567)
     sm.remove("TOKEN123")
     assert r.calls == [
-        ["serve", "--bg", "--https=443", "--set-path", "/TOKEN123", "http://127.0.0.1:4567/TOKEN123"],
-        ["serve", "--https=443", "--set-path", "/TOKEN123", "off"],
+        ["serve", "--bg", "--https=10000", "--set-path", "/TOKEN123", "http://127.0.0.1:4567/TOKEN123"],
+        ["serve", "--https=10000", "--set-path", "/TOKEN123", "off"],
     ]
 
 
@@ -112,8 +112,8 @@ def test_funnel_off_add_is_the_serve_command_letter_for_letter():
     sm.add("TOKEN123", 4567, funnel=False)
     sm.remove("TOKEN123")
     assert r.calls == [
-        ["serve", "--bg", "--https=443", "--set-path", "/TOKEN123", "http://127.0.0.1:4567/TOKEN123"],
-        ["serve", "--https=443", "--set-path", "/TOKEN123", "off"],
+        ["serve", "--bg", "--https=10000", "--set-path", "/TOKEN123", "http://127.0.0.1:4567/TOKEN123"],
+        ["serve", "--https=10000", "--set-path", "/TOKEN123", "off"],
     ]
 
 
@@ -123,8 +123,8 @@ def test_funnel_on_add_and_remove_commands():
     sm.add("TOKEN123", 4567, funnel=True)
     sm.remove("TOKEN123")
     assert r.calls == [
-        ["funnel", "--bg", "--https=443", "--set-path", "/TOKEN123", "http://127.0.0.1:4567/TOKEN123"],
-        ["serve", "--https=443", "--set-path", "/TOKEN123", "off"],  # same removal: never a separate funnel off
+        ["funnel", "--bg", "--https=10000", "--set-path", "/TOKEN123", "http://127.0.0.1:4567/TOKEN123"],
+        ["serve", "--https=10000", "--set-path", "/TOKEN123", "off"],  # same removal: never a separate funnel off
     ]
 
 
@@ -139,7 +139,7 @@ def test_check_funnel_passes_with_the_three_capabilities():
     {"https": None, "https://tailscale.com/cap/funnel-ports?ports=443": None},  # no funnel node attribute
     {"funnel": None, "https://tailscale.com/cap/funnel-ports?ports=443": None},  # HTTPS off
     {"funnel": None, "https": None},  # no port list
-    {"funnel": None, "https": None, "https://tailscale.com/cap/funnel-ports?ports=8443,10000": None},
+    {"funnel": None, "https": None, "https://tailscale.com/cap/funnel-ports?ports=443,8443": None},  # no 10000
 ])
 def test_check_funnel_refuses_without_permission(caps):
     r = FakeRunner(caps=caps)
@@ -149,7 +149,7 @@ def test_check_funnel_refuses_without_permission(caps):
 
 
 def test_check_funnel_reads_port_ranges():
-    caps = {"funnel": None, "https": None, "https://tailscale.com/cap/funnel-ports?ports=400-500": None}
+    caps = {"funnel": None, "https": None, "https://tailscale.com/cap/funnel-ports?ports=9000-11000": None}
     ServeManager(bin="/x/tailscale", runner=FakeRunner(caps=caps)).check_funnel()
 
 
@@ -195,8 +195,8 @@ def test_serve_config_empty_answers_are_an_empty_config(out):
     r = StatusRunner(out)
     cfg = ServeManager(bin="/x/tailscale", runner=r).serve_config()
     assert cfg == {} and r.calls == [["serve", "status", "--json"]]
-    assert ServeManager.web_paths(cfg, "box.tailnet.ts.net") == set()
-    assert ServeManager.funnel_on(cfg, "box.tailnet.ts.net") is False
+    assert ServeManager.web_paths(cfg, "box.tailnet.ts.net", 443) == set()
+    assert ServeManager.funnel_on(cfg, "box.tailnet.ts.net", 443) is False
 
 
 @pytest.mark.parametrize("out,rc", [("{}", 1), ("not json", 0), ("[1]", 0)])
@@ -207,7 +207,7 @@ def test_serve_config_failed_or_odd_answers_raise(out, rc):
 
 def test_serve_config_paths_and_funnel_flag_per_host_port():
     cfg = ServeManager(bin="/x/tailscale", runner=StatusRunner(json.dumps(REAL_SHAPE))).serve_config()
-    assert ServeManager.web_paths(cfg, "box.tailnet.ts.net") == {"/app"}
+    assert ServeManager.web_paths(cfg, "box.tailnet.ts.net", 443) == {"/app"}
     assert ServeManager.web_paths(cfg, "box.tailnet.ts.net", 8443) == {"/"}
-    assert ServeManager.funnel_on(cfg, "box.tailnet.ts.net") is False
+    assert ServeManager.funnel_on(cfg, "box.tailnet.ts.net", 443) is False
     assert ServeManager.funnel_on(cfg, "box.tailnet.ts.net", 8443) is True

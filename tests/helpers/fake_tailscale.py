@@ -5,7 +5,8 @@ capabilities (``funnel_mode="no_caps"``: none). ``status_mode`` makes ``status -
 ``not_json``. ``funnel_mode="refuse"``: a ``funnel`` add fails the way the real CLI does without the node attribute.
 ``serve status --json`` prints the modelled configuration in the real CLI's shape (``{"TCP": ..., "Web":
 {"<host>:<port>": {"Handlers": {path: {"Proxy": target}}}}, "AllowFunnel": {"<host>:<port>": true}}``, ``{}`` when
-empty); ``serve_status_mode`` makes it misbehave: ``exit_1``, ``not_json``.
+empty); ``serve_status_mode`` makes it misbehave: ``exit_1``, ``not_json``. A seeded ``"TCP": {port: {...}}`` (a
+listener without a web path, such as ``{"TCPForward": "127.0.0.1:9"}``) is printed as it is.
 
 The script also keeps a small model of the Serve configuration in ``state.json`` (handlers and ``AllowFunnel`` per
 port), following Tailscale 1.102.3 (``cmd/tailscale/cli/serve_v2.go`` ``applyFunnel``, ``ipn/serve.go``
@@ -51,8 +52,9 @@ elif argv[:3] == ["serve", "status", "--json"]:
         st = {{"Web": {{}}, "AllowFunnel": {{}}}}
     host = {dns!r}
     out = {{}}
-    if st.get("Web"):
-        out["TCP"] = {{p: {{"HTTPS": True}} for p in st["Web"]}}
+    if st.get("Web") or st.get("TCP"):
+        out["TCP"] = dict(st.get("TCP") or {{}})  # seeded non-HTTPS listeners (e.g. a TCP forward)
+        out["TCP"].update({{p: {{"HTTPS": True}} for p in st.get("Web") or {{}}}})
         out["Web"] = {{host + ":" + p: {{"Handlers": {{path: {{"Proxy": t}} for path, t in h.items()}}}}
                       for p, h in st["Web"].items()}}
     if st.get("AllowFunnel"):

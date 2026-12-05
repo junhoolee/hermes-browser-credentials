@@ -1,9 +1,12 @@
-"""scripts/live_tailscale_v2.py runs on a computer whose Serve already has other ports: it only needs port 443 free
-and checks at the end that the other ports and their Funnel flags are as they were."""
+"""scripts/live_tailscale_v2.py runs on a computer whose Serve already has other ports: it only needs the plugin's
+port (the setting ``https_port``, default 10000) free and checks at the end that the other ports and their Funnel
+flags are as they were."""
 
 from __future__ import annotations
 
 import importlib.util
+
+import pytest
 
 from conftest import REPO_ROOT
 
@@ -24,33 +27,42 @@ OTHER = {"TCP": {"8443": {"HTTPS": True}, "9443": {"HTTPS": True}},
          "AllowFunnel": {f"{HOST}:8443": True}}
 
 
-def with_443(cfg: dict, funnel: bool = False) -> dict:
+def with_port(cfg: dict, port: int, funnel: bool = False) -> dict:
     out = {k: dict(v) for k, v in cfg.items()}
-    out.setdefault("TCP", {})["443"] = {"HTTPS": True}
-    out.setdefault("Web", {})[f"{HOST}:443"] = {"Handlers": {"/tok": {"Proxy": "http://127.0.0.1:9"}}}
+    out.setdefault("TCP", {})[str(port)] = {"HTTPS": True}
+    out.setdefault("Web", {})[f"{HOST}:{port}"] = {"Handlers": {"/tok": {"Proxy": "http://127.0.0.1:9"}}}
     if funnel:
-        out.setdefault("AllowFunnel", {})[f"{HOST}:443"] = True
+        out.setdefault("AllowFunnel", {})[f"{HOST}:{port}"] = True
     return out
 
 
-def test_empty_config_leaves_443_free():
-    assert load().port_443_in_use({}) is False
+def test_the_script_uses_the_plugins_default_port():
+    assert load().PORT == 10000
 
 
-def test_other_ports_leave_443_free():
-    assert load().port_443_in_use(OTHER) is False
+def test_empty_config_leaves_the_port_free():
+    assert load().port_in_use({}, 10000) is False
 
 
-def test_a_443_path_or_listener_is_in_use():
+@pytest.mark.parametrize("port", [10000, 443])
+def test_other_ports_leave_the_port_free(port):
     mod = load()
-    assert mod.port_443_in_use(with_443(OTHER)) is True
-    assert mod.port_443_in_use({"TCP": {"443": {"HTTPS": True}}}) is True
-    assert mod.port_443_in_use({"AllowFunnel": {f"{HOST}:443": True}}) is True
+    assert mod.port_in_use(OTHER, port) is False
+    assert mod.port_in_use(with_port(OTHER, 443 if port != 443 else 10000), port) is False
 
 
-def test_other_ports_ignore_443_and_keep_the_rest():
+@pytest.mark.parametrize("port", [10000, 10001, 443])
+def test_a_path_listener_or_funnel_flag_on_the_port_is_in_use(port):
     mod = load()
-    assert mod.other_ports(with_443(OTHER, funnel=True)) == mod.other_ports(OTHER)
+    assert mod.port_in_use(with_port(OTHER, port), port) is True
+    assert mod.port_in_use({"TCP": {str(port): {"TCPForward": "127.0.0.1:9"}}}, port) is True
+    assert mod.port_in_use({"AllowFunnel": {f"{HOST}:{port}": True}}, port) is True
+
+
+def test_other_ports_ignore_the_port_and_keep_the_rest():
+    mod = load()
+    assert mod.other_ports(with_port(OTHER, 10000, funnel=True), 10000) == mod.other_ports(OTHER, 10000)
+    assert mod.other_ports(with_port(OTHER, 443), 10000) != mod.other_ports(OTHER, 10000)  # 443 is someone's
     changed = {k: dict(v) for k, v in OTHER.items()}
     changed["AllowFunnel"] = {}
-    assert mod.other_ports(changed) != mod.other_ports(OTHER)
+    assert mod.other_ports(changed, 10000) != mod.other_ports(OTHER, 10000)

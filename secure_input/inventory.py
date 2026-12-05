@@ -22,8 +22,10 @@ ITEM_FIELDS = ("site", "identifier", "identifier_type", "has_otp", "env_var", "s
                "account", "listed", "saved_at")
 # The fields of a store row, by store (any other store name: a Hermes login backend, the default shape).
 ROW_FIELDS = {
-    "keychain_file": ("store", "name", "status", "reason", "count", "tmp_left", "items"),
-    "keychain_default": ("store", "name", "status", "reason", "count", "other_items_count", "tmp_left", "items"),
+    # locked: a note only (true, false, null); a keychain is read by name locked or not, never opened.
+    "keychain_file": ("store", "name", "status", "reason", "count", "locked", "tmp_left", "items"),
+    "keychain_default": ("store", "name", "status", "reason", "count", "locked", "other_items_count", "tmp_left",
+                         "items"),
     "aside_vault": ("store", "vault", "profiles", "status", "reason", "count", "identifier_visible", "items"),
 }
 DEFAULT_ROW_FIELDS = ("store", "status", "reason", "count", "items")
@@ -39,11 +41,12 @@ def _mask_part(part: str) -> str:
 
 def mask_identifier(value: Any) -> Optional[str]:
     """The first two characters and ``***`` (always three stars, whatever the length). An e-mail keeps its
-    ``@domain``; a part of two characters or fewer shows no character. Empty or not a string: ``None``."""
+    ``@domain``; a part of two characters or fewer shows no character. An id that starts with ``@`` (nothing before
+    it) is not an e-mail: the plain rule (``@handle`` shows as ``@h***``). Empty or not a string: ``None``."""
     if not isinstance(value, str) or not value.strip():
         return None
     text = value.strip()
-    if "@" in text:
+    if "@" in text and not text.startswith("@"):
         local, domain = text.rsplit("@", 1)
         return f"{_mask_part(local)}@{domain}"
     return _mask_part(text)
@@ -60,9 +63,20 @@ def _strings(value: Any) -> Optional[list]:
     return [v for v in value if isinstance(v, str)] if isinstance(value, (list, tuple)) else None
 
 
+def _site_without_user(site: Any) -> Any:
+    """``https://user:pass@host/...`` without ``user:pass@``: Hermes' own backends drop it, a backend plugin may not."""
+    if not isinstance(site, str) or "://" not in site:
+        return site
+    scheme, rest = site.split("://", 1)
+    netloc, sep, tail = rest.partition("/")
+    return f"{scheme}://{netloc.rsplit('@', 1)[1]}{sep}{tail}" if "@" in netloc else site
+
+
 def _item(raw: Any) -> dict:
     raw = raw if isinstance(raw, dict) else {}
     out = {k: _scalar(raw[k]) for k in ITEM_FIELDS if k in raw}
+    if "site" in out:
+        out["site"] = _site_without_user(out["site"])
     if "identifier" in out:
         out["identifier"] = mask_identifier(out["identifier"])
     if "account" in out and out["account"] != FIXED_ACCOUNT:
@@ -116,13 +130,13 @@ def public(raw: dict) -> dict:
 @dataclass
 class Deps:
     """Everything a collector reads from outside: the session's profile, the Hermes root, the ``security``
-    executable, the keychain folder and the lock probe (``keychain_file.framework_lock_state``)."""
+    executable, the keychain folder and the lock probe (``keychain_file.framework_lock_state``, read only: the
+    keychain rows' ``locked`` note)."""
     profile: str
     hermes_root: str
     security_path: str = keychain_file.SECURITY_PATH
     keychain_dir: Any = None
     lock_probe: Callable[[str], Optional[str]] = keychain_file.framework_lock_state
-    lock_after: int = keychain_file.LOCK_AFTER_DEFAULT_S
     allow_list: list = field(default_factory=list)
     backends: Callable[[], list] = field(default=lambda: core_backends())
     aside_enabled: bool = True  # the setting aside_vault_enabled
@@ -174,54 +188,51 @@ def _dump_names(security_path: str, path: str, classes: Optional[tuple] = None) 
     return [(i.get("svce"), i.get("acct")) for i in items if classes is None or i.get("class") in classes]
 
 
+def _locked_note(lock_probe: Callable[[str], Optional[str]], path: str) -> Optional[bool]:
+    """Whether the keychain is locked, as a note only (``None``: not known). It never decides what is read."""
+    try:
+        return {"locked": True, "unlocked": False}.get(lock_probe(path))
+    except Exception:  # health: allow BLE001 - a note only
+        return None
+
+
 def collect_keychain_file(deps: Deps) -> dict:
-    """This session's profile keychain file ``hermes-<profile>`` (docs/protocol.md 8.4, 11.10). The lock state comes
-    first (``keychain_file.status``: a locked file whose password is still the first one is opened, a changed one
-    never); only an open file is dumped, and it is asked again afterwards (a file that locked in between gives 0)."""
+    """This session's profile keychain file ``hermes-<profile>`` (docs/protocol.md 8.4, 11.10), never opened: a
+    locked keychain dumps its item attributes like an open one (measured on macOS 26.6.2), so the file is dumped
+    whatever its lock state and password, and ``locked`` is only a note. Keychain items carry no site or login id."""
     name = keychain_file.name_for(deps.profile)
-    kw = dict(security_path=deps.security_path, keychain_dir=deps.keychain_dir, lock_probe=deps.lock_probe)
-    got = keychain_file.status(deps.profile, deps.home(), lock_after_seconds=deps.lock_after, **kw)
-    if not got["exists"]:
-        return _row_of("keychain_file", "not_set_up", None, 0, name=name, tmp_left=0)
-    if got["locked"] is True:
-        return _row_of("keychain_file", "locked", "keychain_locked", None, name=name, tmp_left=None)
-    if got["locked"] is not False:
-        return _row_of("keychain_file", "unavailable", "keychain_unavailable", None, name=name, tmp_left=None)
-    path = str(keychain_file.path_for(deps.profile, keychain_dir=deps.keychain_dir))
-    names = _dump_names(deps.security_path, path)
-    again = deps.lock_probe(path)
-    if again == "locked":
-        return _row_of("keychain_file", "locked", "keychain_locked", None, name=name, tmp_left=None)
-    if names is None or again != "unlocked":
-        return _row_of("keychain_file", "unavailable", "keychain_unavailable", None, name=name, tmp_left=None)
+    if not keychain_file.valid_profile(deps.profile):
+        return _row_of("keychain_file", "unavailable", "keychain_unavailable", None, name=name, locked=None,
+                       tmp_left=None)
+    path = keychain_file.path_for(deps.profile, keychain_dir=deps.keychain_dir)
+    if not path.is_file():
+        return _row_of("keychain_file", "not_set_up", None, 0, name=name, locked=None, tmp_left=0)
+    names = _dump_names(deps.security_path, str(path))
+    if names is None:
+        return _row_of("keychain_file", "unavailable", "keychain_unavailable", None, name=name, locked=None,
+                       tmp_left=None)
     tmp = [n for n in names if isinstance(n[0], str) and n[0].startswith(TMP_PREFIX)]
     items = [{"service": s, "account": a, "listed": False} for s, a in names if (s, a) not in tmp]
-    row = _row_of("keychain_file", "ok", None, len(items), name=name, tmp_left=len(tmp))
+    row = _row_of("keychain_file", "ok", None, len(items), name=name, locked=_locked_note(deps.lock_probe, str(path)),
+                  tmp_left=len(tmp))
     row["items"] = items
     return row
 
 
 def collect_keychain_default(deps: Deps) -> dict:
-    """The default (login) keychain (docs/protocol.md 11.10): never opened by the plugin. Open: the plugin's own
-    items (``hermes-secure-input.``) and the allow list's items by name, every other program's item only counted."""
+    """The default (login) keychain (docs/protocol.md 11.10): never opened by the plugin, dumped locked or not as the
+    profile keychain file is. The plugin's own items (``hermes-secure-input.``) and the allow list's items by name,
+    every other program's item only counted."""
     r = keychain_file._run(deps.security_path, ["default-keychain"], capture=True)
     path = r["out"].decode("utf-8", "replace").strip().strip('"') if not r["timeout"] and r["rc"] == 0 else ""
     if not path:
-        return _row_of("keychain_default", "unavailable", "keychain_unavailable", None, name=None,
+        return _row_of("keychain_default", "unavailable", "keychain_unavailable", None, name=None, locked=None,
                        other_items_count=None, tmp_left=None)
     from .stores.keychain import keychain_name
     name = keychain_name(path)
-    state = deps.lock_probe(path)
-    if state == "locked":
-        return _row_of("keychain_default", "locked", "keychain_locked", None, name=name, other_items_count=None,
-                       tmp_left=None)
-    names = _dump_names(deps.security_path, path, PASSWORD_CLASSES) if state == "unlocked" else None
-    again = deps.lock_probe(path) if names is not None else None
-    if again == "locked":
-        return _row_of("keychain_default", "locked", "keychain_locked", None, name=name, other_items_count=None,
-                       tmp_left=None)
-    if names is None or again != "unlocked":
-        return _row_of("keychain_default", "unavailable", "keychain_unavailable", None, name=name,
+    names = _dump_names(deps.security_path, path, PASSWORD_CLASSES)
+    if names is None:
+        return _row_of("keychain_default", "unavailable", "keychain_unavailable", None, name=name, locked=None,
                        other_items_count=None, tmp_left=None)
     allowed = {(i.get("service"), i.get("account")) for i in deps.allow_list if isinstance(i, dict)}
     items, tmp, other = [], 0, 0
@@ -234,7 +245,8 @@ def collect_keychain_default(deps: Deps) -> dict:
             items.append({"service": s, "account": a, "listed": True})
         else:
             other += 1
-    row = _row_of("keychain_default", "ok", None, len(items), name=name, other_items_count=other, tmp_left=tmp)
+    row = _row_of("keychain_default", "ok", None, len(items), name=name, locked=_locked_note(deps.lock_probe, path),
+                  other_items_count=other, tmp_left=tmp)
     row["items"] = items
     return row
 
@@ -340,8 +352,11 @@ def _aside_row(status: str, reason: Optional[str], count: Optional[int], vault=N
 
 
 def aside_index(folder: str, host: Optional[str] = None) -> Optional[tuple]:
-    """``(item count, [site])`` of one Aside vault account from its item index ``vault.encrypted.db``, opened
-    ``mode=ro`` (never ``immutable``: that skips the write-ahead log). Only the ``items`` ids and ``state`` and the
+    """``(item count, [site])`` of one Aside vault account from its item index ``vault.encrypted.db``. With a
+    ``-wal`` file beside it (the app has it open) it is opened ``mode=ro``, which reads the write-ahead log and makes
+    no new file (the side files are already there). Without one (the app is not running, everything is in the main
+    file) it is opened ``immutable=1``: the same rows, and SQLite makes no ``-wal``/``-shm`` file in the vault folder
+    (``mode=ro`` would make both and leave them). Only the ``items`` ids and ``state`` and the
     plain ``url_index.domain`` are read; an item whose ``state`` is not ``active`` is not counted (measured on the
     real file: ``active``). ``host``: only items with an address on that host or under it. ``None``: not readable."""
     db = Path(folder) / "vault.encrypted.db" if folder else None
@@ -349,7 +364,8 @@ def aside_index(folder: str, host: Optional[str] = None) -> Optional[tuple]:
         return (0, []) if db is not None and Path(folder).is_dir() else None
     from urllib.parse import quote
     try:
-        con = sqlite3.connect(f"file:{quote(str(db))}?mode=ro", uri=True, timeout=2.0)
+        live = Path(str(db) + "-wal").exists()
+        con = sqlite3.connect(f"file:{quote(str(db))}?{'mode=ro' if live else 'immutable=1'}", uri=True, timeout=2.0)
         try:
             columns = [r[1] for r in con.execute("pragma table_info(items)")]
             where = ["i.state = 'active'"] if "state" in columns else []
@@ -522,8 +538,9 @@ OTHER_PROFILE_WORKERS = 2  # storage processes started at once for other profile
 NOTE = "결과에는 값이 없고, 로그인 아이디는 앞 두 글자 뒤를 `***`로 가렸습니다(이메일은 @ 앞부분만)."
 VAULT_LOCKED_NOTE = ("잠긴 로그인 금고는 열지 않아 건수를 모릅니다. Bitwarden은 secure_input_vault_unlock으로 연 뒤 "
                      "다시 조회할 수 있습니다.")
-KEYCHAIN_LOCKED_NOTE = ("이 프로필의 키체인이 잠겨 있고 비밀번호가 바뀌어 열지 않았으므로 건수를 모릅니다. "
-                        "secure_input_keychain_unlock으로 연 뒤 다시 조회할 수 있습니다.")
+KEYCHAIN_NOTE = ("키체인은 잠겨 있어도 열지 않고 항목 이름만 읽어 셉니다(locked는 참고용). 키체인 항목에는 service와 "
+                 "account 이름만 있고 사이트 주소나 로그인 아이디는 없습니다(이 플러그인 항목의 account는 고정값 "
+                 "hermes-secure-input).")
 TMP_LEFT_NOTE = ("남은 임시 키체인 항목이 있습니다. 사용자에게 README의 '남은 임시 키체인 항목' 절의 명령으로 확인해 "
                  "지우라고 알리세요.")
 ARGS_NOTE = ("stores나 site가 맞지 않아 아무것도 조회하지 않았습니다. stores는 hermes_vault, env, keychain, aside_vault와 "
@@ -624,9 +641,9 @@ def build(deps: Deps, stores: Any = None, site: Any = None) -> dict:
         tasks.append((timeout, lambda: [collect_env(deps)], _failed("env")))
     if host is None and want("keychain"):
         tasks.append((timeout, lambda: [collect_keychain_file(deps)],
-                      _failed("keychain_file", name=keychain_file.name_for(deps.profile), tmp_left=None)))
+                      _failed("keychain_file", name=keychain_file.name_for(deps.profile), locked=None, tmp_left=None)))
         tasks.append((timeout, lambda: [collect_keychain_default(deps)],
-                      _failed("keychain_default", name=None, other_items_count=None, tmp_left=None)))
+                      _failed("keychain_default", name=None, locked=None, other_items_count=None, tmp_left=None)))
     if want("aside_vault"):
         tasks.append((timeout, lambda: collect_aside(deps),
                       _failed("aside_vault", vault=None, profiles=[], identifier_visible=False)))
@@ -667,8 +684,8 @@ def build(deps: Deps, stores: Any = None, site: Any = None) -> dict:
     note = [NOTE]
     if any(r.get("status") == "locked" and r.get("reason") == "vault_locked" for r in rows):
         note.append(VAULT_LOCKED_NOTE)
-    if any(r.get("store") == "keychain_file" and r.get("status") == "locked" for r in rows):
-        note.append(KEYCHAIN_LOCKED_NOTE)
+    if any(r.get("store") in ("keychain_file", "keychain_default") and r.get("status") == "ok" for r in rows):
+        note.append(KEYCHAIN_NOTE)
     if any(isinstance(r.get("tmp_left"), int) and r["tmp_left"] > 0 for r in rows):
         note.append(TMP_LEFT_NOTE)
     return public({"success": True, "profile": deps.profile, "filters": {"stores": chosen, "site": host},
@@ -683,7 +700,9 @@ TEXT_LIMIT = 39000
 FOLD_AFTER = 20  # items shown per store; the rest is "외 N개", or "외 N곳" for the Aside vault's sites
 BACKEND_NAMES_KO = {"hermes_vault": "Hermes vault", "bitwarden": "Bitwarden", "onepassword": "1Password",
                     "browser": "브라우저 프로필"}
-OPEN_COMMANDS = {"bitwarden": "bitwarden-unlock", "keychain_file": "keychain-unlock"}
+OPEN_COMMANDS = {"bitwarden": "bitwarden-unlock"}  # a keychain row is never locked: it is read without opening
+KEYCHAIN_LOCKED_KO = "잠겨 있어 열지 않고 이름만 읽었습니다"
+SITE_LEFT_OUT_KO = "--site를 쓰면 사이트가 없는 저장소(.env와 키체인)와 다른 프로필은 보지 않습니다."
 NOT_SET_UP_KO = {"aside_vault_disabled": "설정에서 꺼져 있어 보지 않았습니다", "aside_not_found": "Aside가 없습니다",
                  "no_vault_account": "연결된 금고 계정이 없습니다"}
 SITE_STORES = ("aside_vault",)  # and every Hermes login backend
@@ -754,6 +773,8 @@ def _item_ko(row: dict, item: dict) -> str:
 
 def _store_block(row: dict, prefix: str, fold: int) -> list:
     head = f"[{_store_ko(row)}] {_status_ko(row, prefix)}"
+    if row.get("store") in ("keychain_file", "keychain_default") and row.get("locked") is True:
+        head += f", {KEYCHAIN_LOCKED_KO}"
     if row.get("store") == "keychain_default" and isinstance(row.get("other_items_count"), int):
         head += f", 다른 프로그램 항목 {row['other_items_count']}개는 이름을 보이지 않고 합계에 넣지 않습니다"
     if row.get("store") == "aside_vault" and row.get("status") == "ok":
@@ -794,6 +815,8 @@ def _text(result: dict, prefix: str, fold: int) -> str:
         f". 건수를 모르는 저장소: {', '.join(uncounted)}" if uncounted else "")]
     lines.append(", ".join(f"{_store_ko(r)} {_short_status_ko(r)}" for r in rows))
     lines.append("")
+    if not rows and (result.get("filters") or {}).get("site"):
+        lines.append(SITE_LEFT_OUT_KO)  # every chosen store has no sites: say why nothing is listed
     for r in rows:
         lines += _store_block(r, prefix, fold)
     others = result.get("other_profiles") or []
