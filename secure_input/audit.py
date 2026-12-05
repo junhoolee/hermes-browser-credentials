@@ -20,7 +20,7 @@ from .spec import RequestSpec
 from .stores.keychain_file import name_for as keychain_file_name
 
 EVENTS = ("created", "opened", "submitted", "saving", "saved", "delivered", "expired", "cancelled",
-          "failed", "cleanup", "vault_unlock")
+          "failed", "cleanup", "vault_unlock", "inventory")
 AUDIT_FIELDS = ("ts", "event", "request_id", "path_fp", "requester", "purpose", "kind", "label",
                 "target_profile", "storage", "stores", "detail")
 

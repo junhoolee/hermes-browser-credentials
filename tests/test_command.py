@@ -82,4 +82,8 @@ def test_secret_bad_arguments(raw):
 
 def test_usage_mentions_secret_and_no_store_option():
     assert "/secure-input secret <keychain_item>" in USAGE
-    assert "--store" not in USAGE
+    # the request commands pick no store (the page does); only the read-only list takes --store (11.10)
+    requests = [ln for ln in USAGE.splitlines() if ln.strip().startswith(("/secure-input key ", "/secure-input login ",
+                                                                          "/secure-input secret "))]
+    assert len(requests) == 3 and not any("--store" in ln for ln in requests)
+    assert [ln for ln in USAGE.splitlines() if "--store" in ln][0].strip().startswith("/secure-input list")

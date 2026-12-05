@@ -174,6 +174,17 @@ Aside 금고를 열 때 먼저 쓸 키체인 항목도 같은 곳에 둔다(11.9
 - 처음 비밀번호는 프로필 이름이다(`default` 프로필이면 `default`).
 - 상태 파일: `<프로필 폴더>/secure-input/keychain-state.json`, 권한 0600, 폴더 0700. 임시 파일에 쓴 뒤 `os.replace`로 바꾼다. 내용은 `{"keychain_file": "hermes-<프로필>", "password_state": "initial" | "changed", "updated_at": "<ISO 8601>"}`이고, 비밀번호는 어떤 형태로도 적지 않는다. 파일이 없거나 깨졌거나 `keychain_file`이 다르면 상태는 "모름"(`None`)이다.
 
+### 1.6 목록 조회 (`secure_input/inventory.py`, 11.10절)
+
+| 이름 | 값 | 뜻 |
+|---|---|---|
+| `STORE_TIMEOUT_S` | `20.0` | 저장소 하나(스레드 하나)의 시한(초). 넘기면 그 줄은 `unavailable`/`store_timeout`이다. Hermes 도구 호출 시한보다 충분히 짧다. |
+| `TOTAL_TIMEOUT_S` | `30.0` | 다른 프로필 건수 전체의 시한(초). 조회 전체도 이 안에 끝난다. |
+| `OTHER_PROFILE_WORKERS` | `2` | 다른 프로필의 건수용 저장 프로세스(`phase: "count"`)를 한 번에 띄우는 수. |
+| `FOLD_AFTER` | `20` | 명령 글에서 저장소 하나에 보이는 항목 수. 나머지는 "외 N개"(Aside 금고는 사이트라 "외 N곳")다. |
+| `TEXT_LIMIT` | `39000` | 명령 글 전체의 글자 수 한도. Hermes Slack 어댑터의 `MAX_MESSAGE_LENGTH`와 같다. |
+| `MASK` | `"***"` | 아이디의 가린 부분. 길이와 상관없이 별 3개다. |
+
 ## 2. 요청 명세 `RequestSpec` (`secure_input/spec.py`)
 
 | 칸 | 규칙 |
@@ -723,6 +734,8 @@ POST는 `Content-Type: application/json`만 받는다(`; charset=utf-8` 같은 �
 
 **`phase: "inspect"`.** `keychain_ops.inspect`가 `keychain_file.ensure(create=False)`를 부른다. 파일을 만들지 않는다. 잠긴 `initial` 파일은 처음 비밀번호로 연다. 시한은 `PREFLIGHT_AT_CREATE_TIMEOUT_S`다. 서버는 `keychain_password`의 요청을 만들 때 이것으로 여는 응답의 `keychain_file`(3.1절)을 정한다. 플러그인은 잠금 해제 도구의 1번에서 3번(11.5절)에 이것을 쓴다.
 
+**`phase: "count"`** (`storage._run_count`, 목록 조회 11.10절). 다른 프로필의 Hermes vault 로그인 건수만 센다. 요청은 `{"phase": "count", "kind": "inventory", "stores": [], "request_id", "profile"}`이고, 저장 프로세스는 그 프로필의 `HERMES_HOME`으로 뜬다. `vault/vault.json.enc`가 없으면 Hermes vault를 불러오지 않고 0건이다(폴더나 키 파일을 만들지 않는다). 있으면 `VaultStore().list_items()`에서 `kind`가 `login`인 항목을 센다. 내는 줄은 `{"event": "count", "store": "hermes_vault", "available", "reason", "count"}` 하나와 `done`뿐이다. 사이트, 아이디, 항목 id는 이 프로세스 밖으로 나가지 않는다. 불러오기에 실패하면 `available: false`, `reason: "vault_rejected"`, `count: null`이다. 시한은 `PREFLIGHT_AT_CREATE_TIMEOUT_S`다.
+
 **`phase: "save"`.** 시한은 `STORE_TIMEOUT_S["keychain"]`(20초)다.
 
 - `keychain_password`(`keychain_ops.change_password`): 비밀번호 칸과 프로필, 폴더를 먼저 검사한다. 파일의 상태를 다시 읽어 `expected`와 다르면(예: `initial`이었는데 `changed`가 됨, 없던 파일이 생김) 아무것도 바꾸지 않고 `keychain_state_changed`다. 파일이 없으면 처음 비밀번호로 만든 뒤 바로 새 비밀번호로 바꾼다(`ensure` 뒤 `set_password`). 상태가 `changed`이면 먼저 `unlock(current_password)`로 지금 비밀번호를 확인한다. 그래서 `set-keychain-password`는 늘 열린 파일에만 닿는다. 틀리면 `wrong_password`이고 아무것도 바뀌지 않는다. 성공하면 키체인은 열린 채이고, 자동 잠금 설정을 다시 적용하고, 상태 파일은 새 비밀번호가 프로필 이름이면 `initial`, 아니면 `changed`다. 새 비밀번호는 어디에도 저장하지 않는다.
@@ -884,7 +897,7 @@ POST는 `Content-Type: application/json`만 받는다(`; charset=utf-8` 같은 �
 | `unknown_vault` | `aside_vault` | 고른 금고 식별자가 연결된 금고 계정 가운데 없다(링크를 연 뒤 계정 연결이 바뀜). 풀이: 고른 Aside 금고를 찾지 못함. | 점검 또는 `save()`의 첫 단계 | 점검이면 쓰지 않음, `save()`이면 `false` |
 | `aside_not_running` | `aside_vault` | Aside 앱이 떠 있지 않다(`aside host profiles`에 연결된 프로필이 없음). 풀이: Aside 앱이 떠 있지 않음. | 점검 | 쓰지 않음 |
 | `busy` | `aside_vault` | 다른 Aside 금고 작업(금고 열기 또는 다른 저장)이 파일 잠금을 잡고 있어 기다리다 포기했다(9.4절 1번). 아무것도 쓰지 않았다. 풀이: 다른 Aside 금고 작업이 진행 중임. | 쓰기 | `false` |
-| `vault_locked` | `aside_vault` | 금고가 잠겨 있고, 허용 목록 키체인 값으로도 열리지 않았다(또는 그 항목이 없다). 문장이 Save 앞에서 잠김을 본 경우(`M_STOP:not_unlocked`)도 이 낱말이다. 아무것도 쓰지 않았다. 풀이: Aside 금고가 잠겨 있음. | 쓰기 | `false` |
+| `vault_locked` | `aside_vault`, Hermes 로그인 백엔드(목록 조회 11.10절의 저장소 줄) | 목록 조회에서는 Hermes 로그인 백엔드(예: Bitwarden)가 열어야 하는데 이 프로필에서 열려 있지 않다는 뜻이다. 그 줄은 `status: "locked"`, `count: null`이고 도구는 백엔드를 열지 않는다. Aside 금고 저장에서는 금고가 잠겨 있고, 허용 목록 키체인 값으로도 열리지 않았다(또는 그 항목이 없다). 문장이 Save 앞에서 잠김을 본 경우(`M_STOP:not_unlocked`)도 이 낱말이다. 아무것도 쓰지 않았다. 풀이: Aside 금고가 잠겨 있음. | 쓰기 | `false` |
 | `vault_state_unknown` | `aside_vault` | 금고 화면에서 잠김 상태를 읽지 못했다. 아무것도 쓰지 않았다. 풀이: Aside 금고 상태를 알 수 없음. | 쓰기 | `false` |
 | `exists` | `aside_vault` | 고른 금고 계정에 같은 사이트, 같은 아이디(글자 그대로)의 항목이 1개 있는데 덮어쓰기 허용이 없다(6.5절). 아무것도 쓰지 않았다. 풀이: Aside 금고에 같은 아이디 항목이 있어 쓰지 않음. | 쓰기 | `false` |
 | `ambiguous` | `aside_vault` | 같은 사이트, 같은 아이디의 항목이 2개 이상이다. 어느 것을 고칠지 정할 수 없어 아무것도 쓰지 않았다. 풀이: 같은 아이디 항목이 둘 이상이라 쓰지 않음. | 쓰기 | `false` |
@@ -1189,9 +1202,33 @@ Aside는 브라우저이고, 그 안에 비밀번호 금고(Aside Vault)가 있�
 
 **도구 설명문(Aside)**은 다음을 말한다: Aside 브라우저 자동화가 금고가 잠겨 자동 입력을 못 하면 이 도구를 `target="aside"`로 부른다. 키체인 항목을 먼저 쓰고 그다음 링크 하나를 보낸다. `aside_vault`로 금고 하나만 고를 수 있다. 결과에는 `via`와 금고마다의 상태가 있고 비밀번호는 없다. 채팅으로 Aside 비밀번호를 묻지 않는다.
 
+### 11.10 목록 조회 `secure_input_inventory`, 명령 `/secure-input list` (`secure_input/inventory.py`)
+
+저장된 자격증명이 저장소마다 몇 개이고 어느 사이트, 어느 변수, 어느 키체인 항목에 대한 것인지 값 없이 보여 준다. 입구는 도구 `secure_input_inventory`와 명령 `/secure-input list [--store <이름>]... [--site <호스트>]`(Slack에서는 `!secure-input list`) 둘이다. 둘은 같은 자료(`inventory.build`)에서 만든다. 새 웹 화면은 없다. 값을 꺼내는 호출(Hermes 백엔드의 `resolve_password`, `security find-generic-password -w`, `dump-keychain -d`, Aside 금고의 `encrypted_data`)은 이 모듈에 없다. 로그인 칸에 아이디를 쳐야 하면 이 도구가 아니라 Hermes `browser_vault action=list`를 쓴다.
+
+- 인자: `stores`(문자열 배열, 생략하거나 빈 배열이면 전부)와 `site`뿐이다. `stores`가 받는 값은 `hermes_vault`, `env`, `keychain`(키체인 두 줄을 함께), `aside_vault`, 켜진 Hermes 로그인 백엔드 이름(예: `bitwarden`)이다. `site`는 호스트 이름이나 `https://` 주소이고, 호스트가 같거나 그 하위 도메인인 항목만 남는다. 대소문자와 끝의 점은 무시한다. `https://` 주소이면 경로와 포트도 무시한다(`https://example.com/login`은 `example.com`). `https://`가 없는 호스트 이름에 경로를 붙이면(`example.com/login`) 맞지 않는 값이라 아래의 `inventory.ARGS_NOTE`로 끝난다(`inventory.parse_site`). 프로필 인자는 없다. 모르는 인자 이름이나 값이면 `success: false`와 `inventory.ARGS_NOTE`를 돌려주고 아무 저장소도 읽지 않는다.
+- 결과 최상위 칸: `success`, `profile`(이 대화의 프로필), `filters`(`stores`, `site`), `stores`(저장소 줄 목록), `other_profiles`, `totals`(`counted`, `uncounted_stores`), `note`. 저장소 줄은 `store`, `status`, `reason`, `count`, `items`와 저장소에 따라 `name`(키체인), `tmp_left`(키체인 임시 항목 수), `other_items_count`(기본 키체인), `vault`(Aside 금고 식별자 8자), `profiles`, `identifier_visible`(Aside, 언제나 거짓)이다.
+- `status`는 `ok`, `locked`, `not_set_up`, `unavailable` 넷이다. `reason`은 10절의 낱말이다(`keychain_locked`, `keychain_unavailable`, `vault_locked`, `aside_not_found`, `no_vault_account`, `aside_vault_disabled`, `store_timeout`, `internal_error`). 건수를 모르면 `count`는 `null`이다. 없는 프로필 키체인 파일은 `not_set_up`과 `count: 0`이다. Aside 금고의 `not_set_up` 줄(`aside_not_found`, `no_vault_account`, 설정 `aside_vault_enabled`가 `false`인 `aside_vault_disabled`)도 모두 `count: 0`이고 `uncounted_stores`에 들어가지 않는다. 사용자가 꺼 둔 저장소는 건수를 모르는 저장소가 아니기 때문이다.
+- 항목 칸 허용 목록: `site`, `identifier`, `identifier_type`, `has_otp`, `env_var`, `saved_by_plugin`, `service`, `account`, `listed`, `saved_at`
+- 모든 결과(도구 결과, 명령 글, 로그 줄)는 `inventory.public` 하나를 지나서만 나간다. `public`은 허용 목록 밖 칸을 버리고, 허용된 칸의 값이 dict나 list이면 `null`로 바꾸고, `identifier`를 가리고, `account`가 플러그인 고정값 `hermes-secure-input`이 아니면 가린다. Hermes 백엔드의 `label`과 항목 id(`handle`)는 넣지 않는다.
+- 아이디 가리기(`inventory.mask_identifier`): 앞 두 글자와 `***`(별은 길이와 상관없이 3개)다. 이메일이면 `@` 앞부분에만 적용한다(`le***@gmail.com`). 가릴 부분이 두 글자 이하이면 `***`(이메일이면 `***@도메인`)만 쓴다. 전화번호도 같다.
+- 저장소별 읽는 법:
+  - `hermes_vault`와 다른 Hermes 로그인 백엔드: 플러그인 프로세스 안에서 `agent.vault_backends.enabled_backends()`를 부른다. `needs_unlock`이고 `is_unlocked()`가 거짓이면 `locked`/`vault_locked`이고 `list_items()`도 부르지 않는다. 열린 백엔드는 `list_items()`의 값 없는 메타데이터에서 `kind`가 `login`인 항목만 센다(`site`는 `origin`, `saved_at`은 `created_at`). 예외는 `unavailable`/`internal_error`이고 예외 글은 버린다.
+  - `env`: 이 프로필 `.env`에서 이름과 값이 비었는지만 본다. 줄은 바로 버린다. 세는 이름은 Hermes의 비밀 변수 판정(`PLATFORM_SECRET_ENV_SUFFIXES`, `OPTIONAL_ENV_VARS`의 password 표시)에 맞는 이름과 이 플러그인이 저장한 이름(`placements.json`, `saved_by_plugin: true`)이다.
+  - `keychain_file`(이 프로필의 키체인 파일): 8.4절의 `keychain_file.status`로 잠김을 먼저 본다. 처음 비밀번호(`initial`)인 잠긴 파일만 스스로 연다. 비밀번호가 바뀐 잠긴 파일은 `locked`/`keychain_locked`이다. 열린 파일만 `security dump-keychain <파일>`(속성만, `-d` 없음)로 읽고, 읽은 뒤 잠김을 다시 확인한다(잠긴 키체인은 오류 없이 0건을 내기 때문이다).
+  - `keychain_default`(로그인 키체인): 플러그인은 열지 않는다. 잠겨 있으면 `locked`/`keychain_locked`다. 이 플러그인의 항목(`hermes-secure-input.`)과 허용 목록 항목만 이름이 보이고, 다른 프로그램의 항목은 `other_items_count`로만 센다(합계에 넣지 않음). 세는 것은 비밀번호 항목(`dump-keychain`의 `class: "genp"`와 `class: "inet"`)뿐이고, 키와 인증서 레코드(`class: 0x0000000F`처럼 숫자인 것)는 세지 않는다(`inventory.PASSWORD_CLASSES`).
+  - `aside_vault`: 금고 계정마다 한 줄이다. 금고 계정 목록은 `aside.list_vaults`(11.9절)가 만든다. 이 함수는 Aside 홈의 `accounts.json` 두 개(앱 계정과 금고 계정의 연결)를 읽고, 프로필 이름을 얻으려고 금고가 연결된 앱 계정마다 `aside --account uN host profiles --json`을 한 번씩 실행한다(시한 15초). 이 명령은 브라우저 프로필의 이름(`label`)과 연결 여부만 돌려주고 금고 화면을 열지 않는다. 코드는 이 명령의 답에서 `label`과 `connected`만 읽는다(`aside.host_profiles`). 통합 시험의 실제 조회에서도 조회가 띄운 `aside` 프로세스는 이 명령 2개뿐이었고, Aside 캐시 폴더에 더해지거나 지워진 파일은 없었다. 건수와 사이트는 금고 계정마다 `vault.encrypted.db`를 `mode=ro`로 열어(`immutable`은 쓰지 않는다) `items`의 id와 `state`, `url_index.domain`만 읽는다. `state` 칸이 있으면 `active`만 센다. `category` 칸은 측정에서 값이 하나뿐이었으므로 거르지 않고, 활성 항목을 분류와 상관없이 모두 센다. 아이디는 암호화되어 있어 `identifier_visible`은 거짓이다. 금고 화면, `aside repl`, 잠금 해제는 쓰지 않는다.
+- 다른 프로필(`other_profiles`): 건수만이다. Hermes vault는 그 프로필 폴더로 저장 프로세스를 `phase: "count"`로 띄워 센다(8절, 이 프로세스가 다른 프로필의 금고 키를 읽지 않는다). `.env`는 이름 수만, 키체인 파일은 있는지(`exists`)만 보고 `count`는 `null`이다. 다른 프로필의 키체인 파일은 열거나, 잠김을 묻거나, 읽지 않는다(8.5절). `site`를 주면 `other_profiles`와 사이트가 없는 저장소(`env`, 키체인 두 줄)는 빠진다.
+- 시한: 저장소마다 스레드 하나이고 `STORE_TIMEOUT_S` = 20초 안에 답하지 않으면 그 줄은 `unavailable`/`store_timeout`이다. 다른 프로필 전체는 `TOTAL_TIMEOUT_S` = 30초 안에 끝나야 하고 저장 프로세스는 한 번에 `OTHER_PROFILE_WORKERS` = 2개까지 띄운다. 한 저장소가 실패해도 나머지 줄은 그대로 나온다.
+- `totals.counted`는 이 프로필의 `count` 합이다(같은 로그인이 두 저장소에 있으면 두 번 센다). `count`가 `null`인 저장소 이름은 `uncounted_stores`에 들어간다.
+- `note`는 13절의 `inventory.NOTE`에, 잠긴 로그인 백엔드가 있으면 `inventory.VAULT_LOCKED_NOTE`, 이 프로필 키체인 파일이 잠겼으면 `inventory.KEYCHAIN_LOCKED_NOTE`, 남은 임시 키체인 항목이 있으면 `inventory.TMP_LEFT_NOTE`를 한 칸 띄워 붙인 것이다.
+- 명령 글(`inventory.slack_text`, 한국어): 맨 위에 프로필, 합계, 저장소별 건수 한 줄, 그 아래 저장소마다 한 덩어리, 끝에 다른 프로필 건수 한 줄과 `inventory.NOTE`다. 결과의 `note`는 에이전트에게 하는 말(도구 이름, "사용자에게 ... 알리세요")이라 명령 글에 넣지 않는다. 건수를 모르는 저장소는 그 덩어리의 머리 줄과 같은 이름으로 적는다. 저장소별 건수 줄에는 짧은 상태("N개", "잠김", "없음", "확인 못함")만 쓴다. 잠긴 저장소는 그 덩어리의 머리 줄에만 "잠김, 건수 모름"과 여는 명령(`!secure-input bitwarden-unlock`, `!secure-input keychain-unlock`. Slack이 아니면 `/`)을 쓴다. 가린 아이디, 키체인 `service`와 `account`, `.env` 변수 이름은 백틱 한 쌍으로 감싸고, 그 안의 백틱 글자는 지운다. Hermes Slack 어댑터의 `format_message`(`plugins/platforms/slack/adapter.py`)는 백틱 안을 그대로 두지만 맨 글의 `***`는 기울임으로 바꿔 `le***@gmail.com`을 `le_*_@gmail.com`으로 깨기 때문이다. 같은 까닭으로 도구 설명문은 에이전트에게 가린 아이디를 사용자에게 보일 때 백틱으로 감싸라고 적는다. 한 저장소의 항목은 `FOLD_AFTER` = 20개까지 보이고 나머지는 "외 N개"(Aside 금고는 사이트라 "외 N곳")이다. 글 전체는 `TEXT_LIMIT` = 39000자(Hermes Slack 어댑터의 `MAX_MESSAGE_LENGTH`, `plugins/platforms/slack/adapter.py`) 안이다. 넘으면 접는 수를 10, 5, 0으로 줄이고, 그래도 넘으면 끝을 자른다. 글에는 가운뎃점, 긴 줄표, 화살표 글자를 쓰지 않는다.
+- 명령 글은 모델을 거치지 않고 대화에 올라간다. Hermes 게이트웨이(`2f989f1336f`)가 플러그인 명령을 `gateway/run_inbound.py:1245`에서 `gateway/run_inbound_hooks.py:262`(`_hm_dispatch_plugin_command`)로 넘기고, `:279`(`_hm_run_plugin_handler`)가 처리기의 글을 그대로 돌려주며, `gateway/platforms/base.py:4353`의 응답으로 보낸다.
+- 로그: 부를 때마다 12절의 `inventory` 줄 하나다.
+
 ## 12. 로그 (`<대상 프로필 폴더>/logs/secure-input.jsonl`, 0600)
 
-모든 줄의 칸: `ts`(시간대 있는 ISO 8601), `event`, `request_id`, `path_fp`(토큰 sha256의 앞 16진수 8자), `requester`(다섯 칸 모두), `purpose`, `kind`, `label`, `target_profile`, `storage`(`{"type": "env", "env_var"}`, `{"type": "vault", "origin"}`, `{"type": "keychain", "service", "account"}`, `{"type": "browser_page", "site"}`, `{"type": "keychain_file", "keychain_file": "hermes-<프로필>"}`, `{"type": "bitwarden"}`, `{"type": "aside"}` 가운데 하나. `keychain_file`은 `keychain_password`와 `keychain_unlock`이고, `bitwarden`은 `bitwarden_unlock`, `aside`는 `aside_unlock`이다. `aside`에는 금고 계정 이메일과 식별자를 넣지 않는다), `stores`(요청 명세의 저장소 줄마다 `store`, `selected`, `by`, `reason`, `needed`와 이름 칸: 변수 이름, 사이트 주소, 또는 service와 account), `detail`.
+모든 줄의 칸: `ts`(시간대 있는 ISO 8601), `event`, `request_id`, `path_fp`(토큰 sha256의 앞 16진수 8자), `requester`(다섯 칸 모두), `purpose`, `kind`, `label`, `target_profile`, `storage`(`{"type": "env", "env_var"}`, `{"type": "vault", "origin"}`, `{"type": "keychain", "service", "account"}`, `{"type": "browser_page", "site"}`, `{"type": "keychain_file", "keychain_file": "hermes-<프로필>"}`, `{"type": "bitwarden"}`, `{"type": "aside"}`, `{"type": "inventory"}` 가운데 하나. `keychain_file`은 `keychain_password`와 `keychain_unlock`이고, `bitwarden`은 `bitwarden_unlock`, `aside`는 `aside_unlock`이다. `aside`에는 금고 계정 이메일과 식별자를 넣지 않는다), `stores`(요청 명세의 저장소 줄마다 `store`, `selected`, `by`, `reason`, `needed`와 이름 칸: 변수 이름, 사이트 주소, 또는 service와 account), `detail`.
 
 | 줄 | `detail` |
 |---|---|
@@ -1206,6 +1243,9 @@ Aside는 브라우저이고, 그 안에 비밀번호 금고(Aside Vault)가 있�
 | `cancelled` | `reason`(`user_cancelled`, `parent_gone`, `terminated`). 쓰기 단계에 들어간 뒤이면 `stores`. |
 | `cleanup` | `by`(`server` 또는 `launcher`), `serve_removed` |
 | `vault_unlock` | `target`(`bitwarden` 또는 `aside`), `vault`(Aside 금고 식별자 8자, Bitwarden이거나 정할 수 없으면 `null`), `via`(`keychain`, `link`, `null`), `result`(도구 결과의 `status`), `reason`(도구 결과의 `reason`, 없으면 `null`). 이 다섯 칸뿐이다. |
+| `inventory` | `entry`(`tool` 또는 `command`), `filtered`(`stores`나 `site` 인자를 썼는지 참/거짓만. 인자가 맞지 않아 아무것도 읽지 않았을 때도 참), `stores`(이 프로필의 저장소 줄마다 `store`, `status`, `count`. Aside 줄은 8자 `vault`도. 인자가 맞지 않았으면 빈 목록), `other_profiles`(프로필마다 `profile`과 저장소별 `count`, 키체인 파일은 `exists`). 이 네 칸뿐이다. 사이트, 아이디(가린 것도), 변수 이름, 키체인 항목 이름, `site` 인자의 값은 쓰지 않는다. |
+
+**`inventory` 줄** (`plugin.SecureInput._inventory_audit`, `audit.write_unbound`). 목록 조회(11.10절)를 부를 때마다 세션 프로필의 로그에 한 줄이다. `request_id`, `path_fp`, `purpose`, `label`은 `null`, `kind`는 `inventory`, `storage`는 `{"type": "inventory"}`, `stores`는 빈 목록, `requester`는 도구면 `agent`, 명령이면 `user`다. 줄을 쓰지 못해도 결과는 바뀌지 않고 Hermes 로그에 경고 한 줄(예외의 종류만)이 남는다.
 
 `saved` 줄 `detail.stores`의 Aside 금고 줄(`store: "aside_vault"`)에는 `unlocked_via`가 더 있다. 그 저장이 9.4절 1번에서 잠긴 금고를 키체인 값으로 열었으면 `"keychain"`, 아니면 `null`이다.
 
@@ -1236,6 +1276,11 @@ Aside는 브라우저이고, 그 안에 비밀번호 금고(Aside Vault)가 있�
 | 도구 결과: 키체인 새 항목 안내 (`new_item: true`. 부모에게 가는 결과의 키체인 줄 `new_item`으로 판단한다) | 새 항목입니다. 이 항목을 읽는 프로그램은 아직 없습니다. 값을 쓸 프로그램이 이 항목 이름과 키체인 계정 이름으로 읽게 되어 있는지는 사용자가 그 프로그램의 설정에서 확인해야 합니다. 사용자에게 두 이름을 알려 주고, 키체인 항목의 값은 읽지 마세요. |
 | 화면: 키체인 덮어쓰기 안내 (`exists: true`, `overwrite_allowed: true`) | 이 이름의 항목에 이미 값이 있습니다. 보내면 기존 값을 덮어씁니다. 예전 값은 되돌릴 수 없습니다. |
 | 도구 결과: `secure_input_check`의 `note`, 겹치는 것이 없음 (`plugin.CHECK_NONE_NOTE`) | 겹치는 값이 없습니다. |
+| 목록 조회 `note`의 첫 문장, 명령 글의 끝 문단 (`inventory.NOTE`) | 결과에는 값이 없고, 로그인 아이디는 앞 두 글자 뒤를 `***`로 가렸습니다(이메일은 @ 앞부분만). |
+| 목록 조회 `note`: 잠긴 로그인 백엔드 (`inventory.VAULT_LOCKED_NOTE`) | 잠긴 로그인 금고는 열지 않아 건수를 모릅니다. Bitwarden은 secure_input_vault_unlock으로 연 뒤 다시 조회할 수 있습니다. |
+| 목록 조회 `note`: 잠긴 이 프로필 키체인 파일 (`inventory.KEYCHAIN_LOCKED_NOTE`) | 이 프로필의 키체인이 잠겨 있고 비밀번호가 바뀌어 열지 않았으므로 건수를 모릅니다. secure_input_keychain_unlock으로 연 뒤 다시 조회할 수 있습니다. |
+| 목록 조회 `note`: 남은 임시 키체인 항목 (`inventory.TMP_LEFT_NOTE`) | 남은 임시 키체인 항목이 있습니다. 사용자에게 README의 '남은 임시 키체인 항목' 절의 명령으로 확인해 지우라고 알리세요. |
+| 목록 조회: 인자가 맞지 않음 (`inventory.ARGS_NOTE`) | stores나 site가 맞지 않아 아무것도 조회하지 않았습니다. stores는 hermes_vault, env, keychain, aside_vault와 켜진 본체 로그인 백엔드 이름(예: bitwarden)만 받고, site는 호스트 이름이나 https:// 주소로 적습니다. |
 | 도구 결과: `secure_input_check`의 `note`, `would_overwrite`가 비지 않음 (`plugin.CHECK_OVERWRITE_NOTE`) | 이미 값이 있는 저장 위치가 있습니다: {저장소 한국어 이름 목록}. 사용자에게 덮어써도 되는지 묻고, 된다고 하면 secure_input_request에 overwrite=true를 넘기세요. 넘기지 않으면 요청이 만들어지지 않습니다. |
 | 도구 결과: `secure_input_check`의 `note`, 그 사이트에 로그인이 있음 (`plugin.CHECK_LOGIN_NOTE`) | 이 사이트에 저장된 로그인이 {n}개 있습니다. 같은 아이디로 저장하면 그 로그인을 덮어씁니다. 덮어쓰려면 사용자에게 확인한 뒤 overwrite=true를 넘기세요. 넘기지 않으면 입력 페이지가 같은 아이디를 받지 않습니다. |
 | 도구 결과: 링크를 만들기 전의 거절 (`plugin.WOULD_OVERWRITE_NOTE`) | 이미 값이 있어 요청을 만들지 않았습니다: {저장소 한국어 이름과 대상 이름}. 사용자에게 덮어써도 되는지 묻고, 된다고 하면 overwrite=true로 다시 요청하세요. |
@@ -1484,3 +1529,12 @@ Aside 금고 잠금 해제(11.9절)와 명령 두 개(11.6절)에 관한 사실:
 33. 저장 여부는 Aside 금고의 감사 로그로만 판단한다. 정한 시간 안에 기록이 없으면 "저장됐는지 알 수 없음"으로 알린다. 실패로 단정하지 않는다. Aside는 명령이 끝난 뒤에도 저장을 마칠 수 있기 때문이다.
 34. 저장할 때 Aside가 브라우저 캐시에 평문으로 남기는 파일(금고 항목 응답, 비밀번호 노출 확인 주소)은 그 저장이 만든 것만 지운다. 지우지 못하면 결과 글이 알린다.
 35. 동기화가 켜진 금고 계정(`sync` 참)에 저장하면 그 항목의 암호화된 사본이 Aside 서버로 간다. 이것은 Aside 금고 자체의 동작이고 플러그인이 끌 수 없다. `secure_input_check`는 금고 계정마다 `sync`를 보인다(입력 페이지는 보이지 않는다).
+
+저장된 자격증명 목록 조회(11.10절)에 관한 사실:
+
+36. 에이전트 도구 `secure_input_inventory`와 명령 `/secure-input list`(Slack에서는 `!secure-input list`)는 저장된 자격증명이 저장소마다 몇 개이고 어느 사이트, 어느 `.env` 변수, 어느 키체인 항목에 대한 것인지 보여 준다. 조회 전용이고 값은 읽지 않는다. 결과와 글에는 값, 값의 길이, 값에서 만든 어떤 것도 없다.
+37. 보는 저장소는 Hermes vault(켜져 있으면 Bitwarden 같은 다른 Hermes 로그인 백엔드도), 이 프로필의 `.env`, 이 프로필의 키체인 파일 `hermes-<프로필>`, 로그인 키체인, Aside 금고다. `--store <이름>`(여러 번 쓸 수 있다. `hermes_vault`, `env`, `keychain`, `aside_vault`, `bitwarden` 등)으로 고르고, `--site <호스트>`로 그 사이트와 하위 도메인만 남긴다. 예: `!secure-input list --site example.com`.
+38. 로그인 아이디는 앞 두 글자만 보이고 나머지는 `***`이다(예: `le***@gmail.com`). Aside 금고의 아이디는 암호화되어 있어 보이지 않고 사이트만 보인다. 로그인 칸에 아이디를 쳐야 하면 에이전트는 이 도구가 아니라 Hermes `browser_vault action=list`를 쓴다.
+39. 잠긴 저장소는 열지 않고 "잠김, 건수 모름"으로 보인다. Bitwarden이 잠겨 있으면 `!secure-input bitwarden-unlock`으로, 비밀번호를 바꾼 이 프로필의 키체인이 잠겨 있으면 `!secure-input keychain-unlock`으로 연 뒤 다시 조회한다. 처음 비밀번호(프로필 이름) 그대로인 이 프로필의 키체인 파일은 플러그인이 스스로 열고 센다. 로그인 키체인은 플러그인 항목과 허용 목록 항목만 이름이 보이고, 다른 프로그램의 항목은 건수만 보인다.
+40. 이 대화의 프로필만 사이트와 아이디까지 보이고, 다른 프로필은 건수만 보인다(Hermes vault 건수, `.env` 변수 수, 키체인 파일이 있는지). 다른 프로필의 키체인 파일은 열지도, 잠김을 묻지도 않는다.
+41. 조회할 때마다 플러그인 로그(`logs/secure-input.jsonl`)에 `inventory` 줄 하나가 남는다. 그 줄에는 조회했다는 사실과 저장소별 상태, 건수만 있고 사이트, 아이디, 변수 이름, 키체인 항목 이름은 없다.

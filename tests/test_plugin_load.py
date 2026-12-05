@@ -16,11 +16,13 @@ def test_hermes_loader_registers_tools_command_and_hook():
     on, off = (json.loads(line) for line in proc.stdout.splitlines()[:2])
     assert on["plugins"] == {"secure-input": True} and on["errors"] == {}
     assert on["tools"] == {"secure_input_check": "secure_input", "secure_input_request": "secure_input",
-                           "secure_input_enter_code": "secure_input", "secure_input_vault_unlock": "secure_input"}
+                           "secure_input_enter_code": "secure_input", "secure_input_vault_unlock": "secure_input",
+                           "secure_input_inventory": "secure_input", "secure_input_keychain_unlock": "secure_input"}
     assert on["command_secure_input"] is True and on["hooks"] == ["pre_tool_call"]
     assert on["slack_actions"] == ["'secure_input_open'"]
-    assert list(on["skills"]) == ["secure-input:human-check"]
-    assert on["skills"]["secure-input:human-check"].endswith("skills/human-check/SKILL.md")
+    assert list(on["skills"]) == ["secure-input:human-check", "secure-input:saved-credentials"]
+    for name in ("human-check", "saved-credentials"):
+        assert on["skills"][f"secure-input:{name}"].endswith(f"skills/{name}/SKILL.md")
     d = on["directives"]
     assert d["enter_code"][0] == "block" and d["enter_code"][1].startswith("secure-input: browser_vault enter_code is")
     assert d["enter_code_handle"] == d["enter_code"]  # a handle does not get past the hook

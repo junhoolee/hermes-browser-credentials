@@ -74,7 +74,10 @@ def _hermes_human_wait_ceiling() -> Optional[float]:
     (``tools.approval_human_wait.human_wait_ceiling``; the plugin's wait runs in a ``human_wait_window``), or
     ``None`` when it cannot be read (outside a Hermes install)."""
     try:
-        from tools.approval_human_wait import human_wait_ceiling
+        try:  # Hermes v0.23.5+ moved the human-wait accounting from tools/ to approval/
+            from approval.human_wait import human_wait_ceiling
+        except ImportError:
+            from tools.approval_human_wait import human_wait_ceiling
         value = float(human_wait_ceiling())
     except Exception:  # health: allow BLE001 - a read failure only keeps the deadline-only comparison
         return None
@@ -170,6 +173,39 @@ KEYCHAIN_UNLOCK_DESCRIPTION = (
     "the user a one-time link for the password and waits like secure_input_request. "
     "The result never carries a value or a password."
 )
+# docs/protocol.md 11.10. The description names no document: the agent cannot open one.
+INVENTORY_DESCRIPTION = (
+    "List what is saved, read only: how many credentials each store of this conversation's "
+    "profile holds (Hermes vault and Hermes' other login backends, .env, this profile's keychain file, the login "
+    "keychain, the Aside vault) and for which sites, variable names and keychain items, plus only the counts of "
+    "other profiles. Call it when the user asks how many credentials are saved or for which sites, or to see which "
+    "store holds a site's login. The result never carries a value; login ids are masked (first two characters and "
+    "***); when you show them to the user, wrap each masked login id in backticks (`ex***@example.com`), because "
+    "Slack reads the bare *** as emphasis and breaks it. To type a login id into a login form use Hermes' "
+    "browser_vault action=list, not this tool. This tool never asks anyone for a password. The only store it "
+    "opens by itself is this profile's keychain file, and only while its password is still the first one (the "
+    "profile name), as the plugin's other tools do. Any other locked store shows status locked and count null; "
+    "open it with "
+    "secure_input_vault_unlock (Bitwarden) or secure_input_keychain_unlock (this profile's keychain file) if the "
+    "user wants it counted. 저장된 자격증명 수와 사이트를 값 없이 보여 줍니다.")
+
+INVENTORY_SCHEMA = {
+    "name": "secure_input_inventory",
+    "description": INVENTORY_DESCRIPTION,
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "stores": {"type": "array", "items": {"type": "string"},
+                       "description": "Stores to list; omit for all. hermes_vault, env, keychain (both keychain rows), "
+                                      "aside_vault, or an enabled Hermes login backend name such as bitwarden."},
+            "site": {"type": "string",
+                     "description": "A host name or https:// address: only items on that host or its subdomains. "
+                                    "Stores without sites (env, keychain) and other profiles are left out."},
+        },
+        "required": [],
+    },
+}
+
 KEYCHAIN_UNLOCK_SCHEMA = {
     "name": "secure_input_keychain_unlock",
     "description": KEYCHAIN_UNLOCK_DESCRIPTION,
@@ -525,7 +561,10 @@ def _default_interrupted() -> bool:
 @contextlib.contextmanager
 def _human_wait(session_key: str):
     try:
-        from tools.approval_human_wait import activity_heartbeat, human_wait_window
+        try:  # Hermes v0.23.5+ moved the human-wait accounting from tools/ to approval/
+            from approval.human_wait import activity_heartbeat, human_wait_window
+        except ImportError:
+            from tools.approval_human_wait import activity_heartbeat, human_wait_window
     except Exception:  # health: allow BLE001
         yield lambda: None
         return
@@ -1357,6 +1396,54 @@ class SecureInput:
         return (password or "", chosen) if chosen else ("", None)
 
     # -- user command ----------------------------------------------------------------------------------
+    def inventory_deps(self):
+        """What the inventory reads from outside (docs/protocol.md 11.10), from this plugin's own settings."""
+        from . import inventory
+        return inventory.Deps(profile=self.session_profile(), hermes_root=self.hermes_root(),
+                              security_path=KEYCHAIN_SECURITY, keychain_dir=KEYCHAIN_DIR, lock_probe=LOCK_PROBE,
+                              lock_after=self.keychain_lock_after(), allow_list=self.allow_list(),
+                              aside_enabled=self.setting(SETTING_ASIDE_VAULT, True) is not False,
+                              check_store=self._check_store)
+
+    def inventory(self, args: Any, requester: dict, entry: str) -> dict:
+        """docs/protocol.md 11.10: the public result, and one ``inventory`` log line with the counts only.
+        ``entry``: ``tool`` or ``command``."""
+        from . import inventory
+        args = args if isinstance(args, dict) else {}
+        if set(args) - {"stores", "site"}:
+            result = inventory.refusal(self.session_profile())
+        else:
+            result = inventory.build(self.inventory_deps(), stores=args.get("stores"), site=args.get("site"))
+        filtered = bool(args.get("stores")) or args.get("site") is not None or bool(set(args) - {"stores", "site"})
+        self._inventory_audit(result, requester, entry, filtered)
+        return result
+
+    def _inventory_audit(self, result: dict, requester: dict, entry: str, filtered: bool) -> None:
+        """The ``inventory`` line of docs/protocol.md 12: ``entry``, ``filtered`` (true/false only, never the
+        ``site`` value), each row's ``store``/``status``/``count`` (Aside: its 8-hex ``vault``) and the other
+        profiles' counts. No site, login id, variable name or keychain item name."""
+        from . import audit
+
+        def row(r: dict) -> dict:
+            out = {"store": r.get("store"), "status": r.get("status"), "count": r.get("count")}
+            if r.get("store") == "aside_vault":
+                out["vault"] = r.get("vault")
+            return out
+
+        try:
+            detail = {"entry": entry, "filtered": filtered, "stores": [row(r) for r in result["stores"]],
+                      "other_profiles": [{"profile": p.get("profile"), "stores": [dict(s) for s in p.get("stores")]}
+                                         for p in result["other_profiles"]]}
+            if not audit.write_unbound(self.hermes_root(), self.session_profile(), "inventory", request_id=None,
+                                       requester=requester, purpose=None, kind="inventory", label=None,
+                                       storage={"type": "inventory"}, detail=detail):
+                log.warning("secure-input: the inventory audit line could not be written")
+        except Exception as exc:  # health: allow BLE001 - the audit line never changes the result
+            log.warning("secure-input: the inventory audit line could not be written (%s)", type(exc).__name__)
+
+    def tool_inventory(self, args: dict, **_kw) -> str:
+        return json.dumps(self.inventory(args, self.requester("agent"), "tool"), ensure_ascii=False)
+
     def command(self, raw_args: str, source: Any = None, session_key: str = "", platform: str = "", **_kw) -> str:
         try:
             cmd = parse_command(raw_args or "")
@@ -1366,6 +1453,11 @@ class SecureInput:
             return USAGE
         requester = self.requester("user", platform=platform, session_key=session_key,
                                    user_id=str(getattr(source, "user_id", "") or ""))
+        if cmd.action == "list":
+            from . import inventory
+            result = self.inventory({"stores": list(cmd.stores) or None, "site": cmd.site}, requester, "command")
+            slack = (platform or _session_env("HERMES_SESSION_PLATFORM")) == "slack"
+            return inventory.slack_text(result, prefix="!" if slack else "/")
         if cmd.kind in KEYCHAIN_FILE_KINDS:
             return self._keychain_file_command(cmd, requester)
         if cmd.target is not None:
@@ -1497,6 +1589,7 @@ SKILLS_DIR = Path(__file__).resolve().parent.parent / "skills"
 # Skills shipped with the plugin: (name, description). The agent sees them as "secure-input:<name>".
 BUNDLED_SKILLS = (
     ("human-check", "Use when a login is blocked. Ask the user via link or chat."),
+    ("saved-credentials", "Use when asked what is saved and where. List without values."),
 )
 
 
@@ -1538,9 +1631,13 @@ def register(ctx: Any) -> SecureInput:
                       handler=lambda args, task_id=None, **kw: vault_unlock.tool_vault_unlock(svc, args,
                                                                                             task_id=task_id),
                       description="Bitwarden 또는 Aside 금고를 열기(필요하면 일회용 보안 페이지로 비밀번호를 받음)", emoji="🗝️")
+    ctx.register_tool(name="secure_input_inventory", toolset=TOOLSET, schema=INVENTORY_SCHEMA,
+                      handler=lambda args, **kw: svc.tool_inventory(args, **kw),
+                      description="저장된 자격증명의 건수와 사이트를 값 없이 조회", emoji="📋")
     ctx.register_command("secure-input", svc.command, description="자격증명을 일회용 보안 페이지로 등록",
                          args_hint="key <ENV_VAR> | login <https://사이트> | secret <keychain_item> | "
-                                   "keychain-password | keychain-unlock | bitwarden-unlock | aside-unlock | help")
+                                   "keychain-password | keychain-unlock | bitwarden-unlock | aside-unlock | "
+                                   "list [--store <이름>] [--site <호스트>] | help")
     ctx.register_hook("pre_tool_call", svc.pre_tool_call)
     _register_skills(ctx)
     try:

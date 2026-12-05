@@ -30,7 +30,8 @@ discover_plugins(force=True)
 mgr = get_plugin_manager()
 from tools.registry import registry
 tools = {}
-for name in ("secure_input_check", "secure_input_request", "secure_input_enter_code", "secure_input_vault_unlock"):
+for name in ("secure_input_check", "secure_input_request", "secure_input_enter_code", "secure_input_vault_unlock",
+             "secure_input_inventory", "secure_input_keychain_unlock"):
     entry = registry.get_entry(name, scope=mgr.scope_key)
     tools[name] = None if entry is None else entry.toolset
 loaded = {k: bool(v.enabled) for k, v in mgr._plugins.items() if k == "secure-input"}
@@ -54,6 +55,9 @@ print(json.dumps({"plugins": loaded, "errors": errors, "tools": tools,
                   "skills": {q: str(e["path"]) for q, e in sorted(getattr(mgr, "_plugin_skills", {}).items())
                              if e.get("plugin_key") == "secure-input"}}, ensure_ascii=False))
 """
+
+# Every skill in secure_input.plugin.BUNDLED_SKILLS, qualified and sorted (tests/test_bundled_skills.py keeps them equal).
+SKILLS = ["secure-input:human-check", "secure-input:saved-credentials"]
 
 CONFIG_ON = "plugins:\n  enabled:\n    - secure-input\n"
 CONFIG_OFF = CONFIG_ON + ("  entries:\n    secure-input:\n      settings:\n        intercept_core_code_prompt: false\n"
@@ -89,15 +93,16 @@ def main() -> int:
     dir_on, dir_off = on["directives"], off["directives"]
     ok = (on["plugins"].get("secure-input") is True
           and on["tools"] == {"secure_input_check": "secure_input", "secure_input_request": "secure_input",
-                              "secure_input_enter_code": "secure_input", "secure_input_vault_unlock": "secure_input"}
+                              "secure_input_enter_code": "secure_input", "secure_input_vault_unlock": "secure_input",
+                              "secure_input_inventory": "secure_input", "secure_input_keychain_unlock": "secure_input"}
           and on["command_secure_input"] and "pre_tool_call" in on["hooks"]
           and dir_on["unlock_bitwarden"] and dir_on["unlock_bitwarden"][0] == "block"
           and dir_on["unlock_onepassword"] is None
           and dir_on["enter_code"] and dir_on["enter_code"][0] == "block"
           and dir_on["save_login"] and dir_on["save_login"][0] == "block"
           and dir_on["enter_code_handle"] and dir_on["enter_code_handle"][0] == "block" and dir_on["fill"] is None
-          and list(on.get("skills", {})) == ["secure-input:human-check"]
-          and Path(on["skills"]["secure-input:human-check"]).is_file()
+          and list(on.get("skills", {})) == SKILLS
+          and all(Path(on["skills"][q]).is_file() for q in SKILLS)
           and all(v is None for v in dir_off.values()))
     print("RESULT:", "PASS" if ok else "FAIL")
     return 0 if ok else 1

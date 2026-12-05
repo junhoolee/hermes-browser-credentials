@@ -38,6 +38,7 @@ USAGE = """사용법:
   /secure-input keychain-unlock [--purpose "<문구>"]
   /secure-input bitwarden-unlock [--purpose "<문구>"]
   /secure-input aside-unlock [--purpose "<문구>"]
+  /secure-input list [--store <이름>]... [--site <호스트>]
   /secure-input help
 Slack에서는 / 대신 ! 를 씁니다(!secure-input key EXA_API_KEY).
 값은 명령에 적지 않습니다. 명령은 일회용 입력 페이지 링크를 보내고, 값은 그 페이지에만 입력합니다.
@@ -46,7 +47,8 @@ secret 은 Mac 키체인에 저장할 비밀번호입니다. <keychain_item> 에
 저장 위치는 입력 페이지에서 고릅니다.
 이미 값이 있으면 요청을 만들지 않습니다. 덮어쓰려면 --overwrite 를 붙입니다(login 은 같은 아이디의 로그인을 덮어씁니다).
 keychain-password 는 이 대화 프로필의 키체인 비밀번호를 바꾸고, keychain-unlock 은 잠긴 그 키체인을 엽니다.
-bitwarden-unlock 과 aside-unlock 은 잠긴 Bitwarden 금고와 Aside 금고를 엽니다. 비밀번호가 필요하면 입력 링크를 보냅니다."""
+bitwarden-unlock 과 aside-unlock 은 잠긴 Bitwarden 금고와 Aside 금고를 엽니다. 비밀번호가 필요하면 입력 링크를 보냅니다.
+list 는 저장된 자격증명의 건수와 사이트, 변수 이름을 값 없이 보여 줍니다. --store 는 hermes_vault, env, keychain, aside_vault 나 켜진 로그인 백엔드 이름(예: bitwarden)입니다."""
 
 _OPTIONS = ("--profile", "--purpose", "--label")
 _FLAGS = ("--overwrite",)
@@ -76,6 +78,8 @@ class ParsedCommand:
     label: str = ""
     overwrite: bool = False  # --overwrite: the user agrees to overwrite a value that is already there
     target: Optional[str] = None  # bitwarden-unlock / aside-unlock: "bitwarden" | "aside"
+    stores: tuple = ()  # list: the --store names (checked by secure_input.inventory)
+    site: Optional[str] = None  # list: --site
 
 
 def https_origin(value: str) -> Optional[str]:
@@ -118,6 +122,26 @@ def _parse_purpose_only(action: str, rest: list) -> ParsedCommand:
     return ParsedCommand(action=action, kind=KEYCHAIN_FILE_ACTIONS[action], purpose=purpose)
 
 
+def _parse_list(rest: list) -> ParsedCommand:
+    """``list [--store <이름>]... [--site <호스트>]`` (docs/protocol.md 11.10): the names are checked by the
+    inventory, the same as the tool's arguments."""
+    stores: list = []
+    site = None
+    i = 0
+    while i < len(rest):
+        word = rest[i]
+        if word not in ("--store", "--site") or i + 1 >= len(rest):
+            raise CommandError("list 에는 --store <이름> 과 --site <호스트> 만 쓸 수 있습니다.")
+        if word == "--store":
+            stores.append(rest[i + 1])
+        else:
+            if site is not None:
+                raise CommandError("--site 는 한 번만 씁니다.")
+            site = rest[i + 1]
+        i += 2
+    return ParsedCommand(action="list", stores=tuple(stores), site=site)
+
+
 def parse_command(raw: str) -> ParsedCommand:
     try:
         words = shlex.split(raw or "")
@@ -130,9 +154,11 @@ def parse_command(raw: str) -> ParsedCommand:
     action, rest = words[0], words[1:]
     if action in KEYCHAIN_FILE_ACTIONS or action in VAULT_UNLOCK_ACTIONS:
         return _parse_purpose_only(action, rest)
+    if action == "list":
+        return _parse_list(rest)
     if action not in ("key", "login", "secret"):
         raise CommandError("알 수 없는 하위 명령입니다. key, login, secret, keychain-password, keychain-unlock, "
-                           "bitwarden-unlock, aside-unlock, help 중 하나를 쓰세요.")
+                           "bitwarden-unlock, aside-unlock, list, help 중 하나를 쓰세요.")
     positional: list[str] = []
     opts: dict[str, str] = {}
     overwrite = False

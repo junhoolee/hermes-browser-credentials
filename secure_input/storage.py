@@ -214,7 +214,31 @@ def _run_keychain_file(req: dict) -> int:
     return 0
 
 
+def _run_count(req: dict) -> int:
+    """``phase: "count"`` (docs/protocol.md 8.2, 11.10): how many logins this process' profile (``HERMES_HOME``) has
+    in its Hermes vault. One ``{"event": "count", "store": "hermes_vault", "available", "reason", "count"}`` line,
+    then ``done``. Nothing else of an item (no site, no login id) leaves this process; nothing is written."""
+    home = profile_home()
+    line: dict = {"available": False, "reason": "bad_home", "count": None}
+    if home is not None:
+        try:
+            with contextlib.redirect_stdout(sys.stderr):
+                items = []
+                if (home / "vault" / "vault.json.enc").exists():
+                    from agent.vault_store import VaultStore
+                    items = VaultStore().list_items()
+                line = {"available": True, "reason": None,
+                        "count": sum(1 for i in items if getattr(i, "kind", None) == "login")}
+        except Exception:  # health: allow BLE001 - the reason word only
+            line = {"available": False, "reason": "vault_rejected", "count": None}
+    _emit({"event": "count", "store": "hermes_vault", **line})
+    _emit({"event": "done", "ok": True})
+    return 0
+
+
 def _run(req: dict) -> int:
+    if req.get("phase") == "count":
+        return _run_count(req)
     if req.get("kind") in KEYCHAIN_FILE_KINDS:
         return _run_keychain_file(req)
     phase, kind, chosen = req.get("phase"), req.get("kind"), req.get("stores")
@@ -315,7 +339,7 @@ def request_timeout(request: dict) -> float:
     """The storage process' time limit for ``request`` (docs/protocol.md 8.1): ``PREFLIGHT_AT_CREATE_TIMEOUT_S`` for a
     check (``preflight``, ``inspect``); a save: the chosen stores' sum, the keychain-file kinds the keychain store's
     limit."""
-    if request.get("phase") in ("preflight", "inspect"):
+    if request.get("phase") in ("preflight", "inspect", "count"):
         return PREFLIGHT_AT_CREATE_TIMEOUT_S
     if request.get("kind") in KEYCHAIN_FILE_KINDS:
         return kind_store_timeout_s(request["kind"])
@@ -364,6 +388,11 @@ def _take_line(result: dict, raw: bytes, chosen) -> None:
         result["preflight"][ev["store"]] = line
     elif kind == "store" and ev.get("store") in chosen:
         result["stores"][ev["store"]] = {k: v for k, v in ev.items() if k not in ("event", "store")}
+    elif kind == "count" and ev.get("store") == "hermes_vault":  # docs/protocol.md 11.10: a number, nothing else
+        count = ev.get("count")
+        result.setdefault("count", {})["hermes_vault"] = {
+            "available": ev.get("available") is True, "reason": ev.get("reason") if isinstance(ev.get("reason"), str)
+            else None, "count": count if isinstance(count, int) and not isinstance(count, bool) else None}
     elif kind == "keychain_file":
         keys = KEYCHAIN_FILE_LINE_KEYS["save" if "ok" in ev else "inspect"]
         if "ok" in ev and "lock_after_seconds" in ev:

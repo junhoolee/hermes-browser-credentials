@@ -237,7 +237,7 @@ hermes tools list --platform slack
 
 - `hermes plugins list --user` should show `secure-input` as `enabled`.
 - `hermes plugins doctor secure-input` should print "OK: runtime discovery, manifest parsing, import, and registration passed".
-- `hermes tools list --platform slack` should show `secure_input` as `enabled`. `secure_input` is the toolset that holds this plugin's five tools (`secure_input_check`, `secure_input_request`, `secure_input_enter_code`, `secure_input_keychain_unlock` and `secure_input_vault_unlock`); `enabled` means the agent in Slack conversations can use them.
+- `hermes tools list --platform slack` should show `secure_input` as `enabled`. `secure_input` is the toolset that holds this plugin's six tools (`secure_input_check`, `secure_input_request`, `secure_input_enter_code`, `secure_input_keychain_unlock`, `secure_input_vault_unlock` and `secure_input_inventory`); `enabled` means the agent in Slack conversations can use them.
 - If something differs, see the first entry of [Troubleshooting](#troubleshooting).
 
 Finally restart the gateway. The gateway looks for plugins only once, when it starts, so the tools and the command appear in Slack only after a restart.
@@ -298,7 +298,7 @@ The plugin keeps its own Keychain items in one keychain file per Hermes profile,
 - If you change the password back to the profile name (with the same change request, typing the profile name as the new password), the plugin again unlocks the file by itself.
 - The setting `keychain_lock_after_seconds` sets how long the unlocked file may go unused before it locks: 300 seconds by default, `0` for no time limit, otherwise a whole number from 30 to 86400. Whatever the setting, the file also locks at sleep and when the Mac restarts or you log out; restarting only the gateway does not lock it. A changed value applies to a file when the plugin next creates or unlocks it, or when `secure_input_keychain_unlock` finds it already unlocked. Example: `hermes config set plugins.entries.secure-input.settings.keychain_lock_after_seconds 120`. Any other value is replaced by 300, with a warning line in the Hermes log.
 - A program reads a value by naming the keychain file at the end of the command, for example `security find-generic-password -s hermes-secure-input.exa-api-key -a hermes-secure-input -w ~/Library/Keychains/hermes-default.keychain-db`.
-- This README describes version 0.4.0 of the plugin (`version` in `plugin.yaml`). Plugin-owned items that earlier versions (0.1 and 0.2) saved in the login keychain are not moved to the profile's file, and `secure_input_check` does not look at them. If you still need such a value, enter it again, and delete the old item from the login keychain yourself (see [How to delete from each store](#how-to-delete-from-each-store)).
+- This README describes version 0.5.0 of the plugin (`version` in `plugin.yaml`). Plugin-owned items that earlier versions (0.1 and 0.2) saved in the login keychain are not moved to the profile's file, and `secure_input_check` does not look at them. The list in [Listing what is saved](#listing-what-is-saved) still shows them by name in its default keychain row. If you still need such a value, enter it again, and delete the old item from the login keychain yourself (see [How to delete from each store](#how-to-delete-from-each-store)).
 
 Who can read an unlocked keychain file is in [What it does not protect against](#what-it-does-not-protect-against).
 
@@ -500,7 +500,7 @@ The Keychain also adds a way to fail: the file is locked after the Mac restarts 
 ### Starting a request yourself with a command
 
 To put in an API key, a login or a Keychain password ahead of time, start the link with a command.
-In Slack, Hermes commands start with `!` (like Hermes's own `!restart`), as written below. In the Hermes CLI, write `/secure-input` instead. `key` starts an API key request, `login` a website login request and `secret` a Keychain password request. `keychain-password` and `keychain-unlock` change the password of, and unlock, the keychain file of the conversation's profile (see [The profile keychain and its password](#the-profile-keychain-and-its-password)). `bitwarden-unlock` and `aside-unlock` unlock the Bitwarden vault and the Aside vault (see [Unlocking a Bitwarden vault](#unlocking-a-bitwarden-vault) and [Unlocking an Aside vault](#unlocking-an-aside-vault)).
+In Slack, Hermes commands start with `!` (like Hermes's own `!restart`), as written below. In the Hermes CLI, write `/secure-input` instead. `key` starts an API key request, `login` a website login request and `secret` a Keychain password request. `keychain-password` and `keychain-unlock` change the password of, and unlock, the keychain file of the conversation's profile (see [The profile keychain and its password](#the-profile-keychain-and-its-password)). `bitwarden-unlock` and `aside-unlock` unlock the Bitwarden vault and the Aside vault (see [Unlocking a Bitwarden vault](#unlocking-a-bitwarden-vault) and [Unlocking an Aside vault](#unlocking-an-aside-vault)). `list` sends no link; it lists what is saved (see [Listing what is saved](#listing-what-is-saved)).
 
 ```text
 !secure-input key <variable name> [--profile <profile>] [--purpose "<purpose text>"] [--label "<label>"] [--overwrite]
@@ -510,6 +510,7 @@ In Slack, Hermes commands start with `!` (like Hermes's own `!restart`), as writ
 !secure-input keychain-unlock [--purpose "<purpose text>"]
 !secure-input bitwarden-unlock [--purpose "<purpose text>"]
 !secure-input aside-unlock [--purpose "<purpose text>"]
+!secure-input list [--store <store>]... [--site <host>]
 !secure-input help
 ```
 
@@ -529,7 +530,7 @@ Examples:
 - Keychain item names follow [Keychain item names](#keychain-item-names): an allow-list `id` writes to that existing item, any other name to a plugin-owned item.
 - Without `--label`, the label is the variable name, the site's host name or the Keychain item name. Without `--purpose`, a default purpose text ending in "직접 등록합니다" (registering it myself) is used.
 - The purpose text is one line of up to 200 characters, the label one line of up to 80 characters. If either contains a line break, a control character or an invisible formatting character (Unicode category Cf, for example U+200B zero-width space or U+202E right-to-left override), no link is made, and the refusal does not repeat that text. U+200D, which joins several emoji into one, is also a Cf character, so joined emoji such as the family emoji cannot be used in the purpose or the label. The same rules apply when the agent asks through the tool.
-- The command has no option to choose stores. Stores are switched on and off on the input page.
+- The `key`, `login` and `secret` commands have no option to choose stores. Stores are switched on and off on the input page.
 - `--overwrite` lets the link be made when a store selected in advance already holds a value (see [Values that already exist](#values-that-already-exist)). For `login`, it lets the page accept a username that already has a login for that site.
 - Never put the value in the command. The command only sends the link; the value goes only into the input page.
 - One-time codes cannot be started with a command. The agent sends a one-time code link during a login.
@@ -621,9 +622,111 @@ With two vault accounts, use the table form instead, for example `'{"1a2b3c4d": 
 - If the setting is missing, the tool goes straight to the link.
 - With this setting, the agent can unlock the Aside vault without asking anyone (see [What it does not protect against](#what-it-does-not-protect-against)).
 
+### Listing what is saved
+
+To see how many credentials are saved, and for which sites, variables and Keychain items, ask the agent (for example "which logins are saved?") or send `!secure-input list` (`/secure-input list` in the CLI).
+The agent calls the tool `secure_input_inventory`. The command runs the same code and posts its answer straight into the conversation.
+The list only reads. It reads no value, sends no link, and opens no locked store, with one exception described below.
+
+```text
+!secure-input list [--store <store>]... [--site <host>]
+```
+
+- Without options it lists every store of the conversation's profile and the counts of the other profiles. There is no option for another profile.
+- `--store` picks stores and can be given more than once. It takes `hermes_vault`, `env`, `keychain` (both Keychain rows: this profile's keychain file and the default keychain), `aside_vault`, and the name of a Hermes login backend that is switched on, for example `bitwarden`.
+- `--site` keeps only items on that host or one of its subdomains: `--site example.com` keeps `https://admin.example.com` too, but not `https://badexample.com`. Write a host name with at least one dot, or an `https://` address. Letter case, a trailing dot and the path of an `https://` address do not matter. `--site` can be given only once.
+- With `--site`, the stores that have no sites (`.env` and both Keychain rows) and the other profiles are left out.
+- Another option gives "list 에는 --store <이름> 과 --site <호스트> 만 쓸 수 있습니다." (list takes only --store <name> and --site <host>) and the usage text. A store name or site that the list does not take gives "stores나 site가 맞지 않아 아무것도 조회하지 않았습니다. …" (nothing was listed because stores or site is not right. …). In both cases nothing is read.
+
+Examples:
+
+```text
+!secure-input list
+!secure-input list --site example.com
+!secure-input list --store env --store keychain
+```
+
+What each store shows, for the conversation's profile:
+
+- Hermes vault, and every other Hermes login backend that is switched on (for example Bitwarden): one line per login, with the site, the masked username and "(2차 인증 키 있음)" (2FA key saved) if the login has an authenticator setup key. Only login items are counted.
+- `.env`: the names of the variables that have a value and that Hermes treats as secrets (for example names ending in `_KEY` or `_TOKEN`), plus the variables this plugin saved there, marked "(이 플러그인이 저장)" (saved by this plugin). Other variables are not listed.
+- This profile's keychain file `hermes-<profile>`: the `service` and `account` of each item. Temporary items are not listed; they are counted separately (see [Leftover temporary Keychain items](#leftover-temporary-keychain-items)).
+- The default keychain (`login` on most Macs): this plugin's own items (`service` starting with `hermes-secure-input.`, for example those saved by 0.1 or 0.2) and the allow-list items, marked "허용 목록 항목" (allow-list item). Other programs' items are only counted, and temporary items are counted separately as in the keychain file.
+- The Aside vault: one row per vault account, with its 8-character id, its browser profile names, the number of items and the sites. No usernames.
+
+An answer with made-up data. The English for each kind of line follows the block.
+
+```text
+저장된 자격증명 목록(프로필 example-profile)
+합계 9개(아래 저장소 줄의 개수를 더한 값). 건수를 모르는 저장소: Bitwarden
+Hermes vault 2개, Bitwarden 잠김, .env 2개, 프로필 키체인 hermes-example-profile 1개, 기본 키체인 login 1개, Aside 금고 1a2b3c4d(example-browser) 3개
+
+[Hermes vault] 2개
+- https://admin.example.com `le***@example.com` (2차 인증 키 있음)
+- https://shop.example.net `ex***`
+[Bitwarden] 잠김, 건수 모름. !secure-input bitwarden-unlock으로 연 뒤 다시 조회하세요
+[.env] 2개
+- `EXA_API_KEY` (이 플러그인이 저장)
+- `EXAMPLE_TOKEN`
+[프로필 키체인 hermes-example-profile] 1개
+- `hermes-secure-input.exa-api-key` (계정 `hermes-secure-input`)
+남은 임시 키체인 항목 1개(합계에 넣지 않음): secure-input README의 '남은 임시 키체인 항목' 절의 명령으로 확인해 지우세요.
+[기본 키체인 login] 1개, 다른 프로그램 항목 37개는 이름을 보이지 않고 합계에 넣지 않습니다
+- `backup-script` (계정 `ba***`, 허용 목록 항목)
+[Aside 금고 1a2b3c4d(example-browser)] 3개, 사이트 2곳(한 사이트에 항목이 여럿이거나 주소 없는 항목이 있으면 항목 수와 다릅니다), 아이디는 보이지 않습니다
+- example.com
+- example.org
+
+다른 프로필(건수만, 합계에 넣지 않음): example-other: Hermes vault 4개, .env 1개, 키체인 파일 있음(건수 모름)
+
+결과에는 값이 없고, 로그인 아이디는 앞 두 글자 뒤를 `***`로 가렸습니다(이메일은 @ 앞부분만).
+```
+
+- Line 1: "saved credentials (profile example-profile)". With `--site` it adds ", 사이트 <host>" (site).
+- Line 2: "total 9 (the counts of the store rows below added up). Stores with an unknown count: Bitwarden".
+- Line 3: one short state per store: "N개" (N items), "잠김" (locked), "없음" (not set up; its block below says why) or "확인 못함" (could not check; its block says "확인하지 못했습니다(사유 …)").
+- Then one block per store. "잠김, 건수 모름. !secure-input bitwarden-unlock으로 연 뒤 다시 조회하세요" is "locked, count unknown. Open it with !secure-input bitwarden-unlock, then list again". "다른 프로그램 항목 37개는 이름을 보이지 않고 합계에 넣지 않습니다" is "the names of 37 items of other programs are not shown, and they are not in the total". "사이트 2곳(…), 아이디는 보이지 않습니다" is "2 sites (the item count differs when a site has several items or an item has no address), usernames are not shown". The line about leftover temporary items says they are not in the total, and to check and delete them with the commands of the section with that Korean name.
+- "다른 프로필(건수만, 합계에 넣지 않음)" is "other profiles (counts only, not in the total)": the Hermes vault login count, the `.env` variable count, and "키체인 파일 있음(건수 모름)" (keychain file exists (count unknown)), "없음" (no file) or "확인하지 못함" (could not check).
+- The last paragraph is "the result has no values, and login usernames are masked with `***` after their first two characters (for an email address, only the part before the @)".
+- In the CLI the open command starts with `/` instead of `!`.
+
+**Locked is not the same as 0.**
+
+- "잠김, 건수 모름" (locked, count unknown): the store was not opened, so the plugin does not know how many items it has. It may hold items. Its name is listed after "건수를 모르는 저장소:" (stores with an unknown count) on line 2.
+- "0개" (0 items): the store was read and holds nothing. "아직 없습니다(0개)" (none yet (0 items)): the keychain file of this profile does not exist yet, so it holds nothing.
+- "확인하지 못했습니다(사유 …)" (could not check (reason …)): reading failed, so the count is unknown, as for a locked store. For `store_timeout` the row adds "20초 안에 답이 없음" (no answer within 20 seconds). Each store has its own 20 seconds, and the other profiles together have 30 seconds. A store that fails does not hide the other stores.
+- The Aside vault row says "Aside가 없습니다" (no Aside) or "연결된 금고 계정이 없습니다" (no vault account connected) with 0 items. If the setting `aside_vault_enabled` is `false`, it says "설정에서 꺼져 있어 보지 않았습니다" (switched off in the settings, not looked at) with 0 items, and it is not listed as a store with an unknown count.
+
+**What the total counts.** "합계" (total) adds up the counts of the conversation's profile.
+
+- A login saved in two stores (for example the vault and the Aside vault) is counted twice.
+- Not counted: stores with an unknown count, other programs' items in the default keychain, leftover temporary Keychain items, and the other profiles.
+- The Aside vault count is every active item of that vault account, whatever kind of item it is. That count can differ from the number of sites ("사이트 N곳").
+- A store with more than 20 items shows 20 and then "외 N개" (N more), or for the Aside vault "외 N곳" (N more sites). The whole answer is at most 39,000 characters, one Slack message. If it is longer, fewer items per store are shown (10, 5, then none), and if it is still too long the end is cut off with "... 글이 길어 나머지를 줄였습니다." (the text was long, so the rest was shortened).
+
+**Why the list shows what it shows.**
+
+- **Usernames are masked.** The command's answer is posted to Slack and stays on Slack's servers (see [Why not just paste it into Slack](#why-not-just-paste-it-into-slack)). The tool's result goes to the AI model and stays in the conversation's history. So a username shows only its first two characters followed by `***`. To type a username into a login form, the agent uses Hermes's `browser_vault action=list`, not this list.
+- **The Aside vault shows no usernames.** Aside keeps them encrypted. The plugin reads only the item ids, their state and the site domains from the vault's item index file (`vault.encrypted.db`, opened read-only). To find the vault accounts and their browser profile names, it also reads Aside's two `accounts.json` files and runs `aside host profiles --json` once for each Aside app account that has a vault. That command gives only the profile names and whether they are connected, and it does not open the vault screen. It does not open the Aside vault screen, because that screen makes Aside write passwords into its browser cache (see [What it does not protect against](#what-it-does-not-protect-against)), and it does not unlock the vault.
+- **Other programs' items in the default keychain are only counted.** They are not this plugin's items, and their names can show which services and accounts you use.
+- **Other profiles show only counts.** A profile can belong to another person or another job, so a conversation sees details only of its own profile. The plugin counts another profile's vault logins in a separate process started in that profile's folder, so the conversation's process never loads that profile's vault key. It only checks whether another profile's keychain file exists; it does not open it or ask whether it is locked. To see the details of another profile, run the list in a conversation of that profile.
+- **Locked stores are not opened.** Opening the Bitwarden vault or a keychain file whose password was changed needs your password, and an opened store then stays open for everything that uses it (see [Unlocking a Bitwarden vault](#unlocking-a-bitwarden-vault) and [The profile keychain and its password](#the-profile-keychain-and-its-password)). A list should not do that. To count such a store, open it with `!secure-input bitwarden-unlock` or `!secure-input keychain-unlock`, the command the locked row shows, and list again. Other locked login backends (for example 1Password) show no command; ask the agent to unlock them. The plugin never opens the default keychain.
+- **The exception: this profile's keychain file with its first password.** While the password of the conversation's profile keychain file is still the profile name, the list opens the locked file by itself and counts it, as the plugin's other tools do. The file then stays open until it locks again (see [What it does not protect against](#what-it-does-not-protect-against)).
+
+**Masking rules.**
+
+- A username keeps its first two characters, followed by `***`. There are always three stars, whatever the length: `example-user` shows as `ex***`.
+- An email address is masked only before its last `@`: `lee.example@example.com` shows as `le***@example.com`.
+- If the part to mask has two characters or fewer, no character is shown: `ab` shows as `***`, and `ab@example.com` as `***@example.com`.
+- A phone number follows the same rule: `01012345678` shows as `01***`.
+- A Keychain `account` follows the same rule, except the plugin's own account name `hermes-secure-input`, which is shown in full. Keychain `service` names, `.env` variable names and site addresses are not masked.
+- In the command's answer, masked usernames, Keychain `service` and `account` names and variable names are put in backticks (`` ` ``), with any backtick inside removed. Without them Slack would read `***` as italics and break `le***@example.com`. The tool description also tells the agent to put masked usernames in backticks when it shows them to you.
+
+A list writes one `inventory` line to the audit log (see [Audit log](#audit-log)).
+
 ### When a site asks a question only a person should answer
 
-The plugin ships a skill, `secure-input:human-check`, that tells the agent what to do when a login or task is blocked. The skill is listed to the agent while the plugin is enabled; nothing is copied into `~/.hermes/skills/`.
+The plugin ships two skills. `secure-input:human-check` tells the agent what to do when a login or task is blocked. `secure-input:saved-credentials` tells it how to answer questions about what is saved (how many, which sites, which store) with the read-only inventory, without values. Both skills are listed to the agent while the plugin is enabled; nothing is copied into `~/.hermes/skills/`.
 
 - A missing password, API key or one-time code, or a locked vault or keychain: the agent uses this plugin's tools, so the value goes through a link page and never through chat.
 - A human check the agent must not solve (a CAPTCHA, a picture or receipt quiz, a QR code to scan): the agent captures only the question box, sends the picture to the same chat with `hermes send`, and waits with the page open. You reply in chat with the answer; the agent types it and signs in. The capture never includes the password field.
@@ -691,13 +794,13 @@ The path a value takes, and who cannot see it on each part of the path:
 
 What goes to Slack and what does not:
 
-- Goes: the link address, purpose text, type, label, profile to save to, stores, the variable name or site address or Keychain item name (`service`), reasons the agent gave, and the result status. For a plugin-owned item, the Keychain account name (always `hermes-secure-input`) goes too. For an allow-list entry, its `id`, `label` and `used_by` go too. For a save to the Aside vault, the vault's 8-character id and its browser profile names go too.
-- Does not go: the value (API key, password, authenticator setup key, one-time code, Bitwarden master password, Aside password), the login username, the Keychain account name (`account`) of an allow-list entry, and the email address of an Aside vault account. An allow-list entry's account name appears only on the input page and in this computer's audit log.
+- Goes: the link address, purpose text, type, label, profile to save to, stores, the variable name or site address or Keychain item name (`service`), reasons the agent gave, and the result status. For a plugin-owned item, the Keychain account name (always `hermes-secure-input`) goes too. For an allow-list entry, its `id`, `label` and `used_by` go too. For a save to the Aside vault, the vault's 8-character id and its browser profile names go too. The answer of `!secure-input list` also goes: the sites, masked usernames, variable names and Keychain item names of the conversation's profile, and the counts of the other profiles (see [Listing what is saved](#listing-what-is-saved)).
+- Does not go: the value (API key, password, authenticator setup key, one-time code, Bitwarden master password, Aside password), the full login username, the full Keychain account name (`account`) of an allow-list entry, and the email address of an Aside vault account. The list shows usernames and allow-list account names only masked (`le***@example.com`). An allow-list entry's full account name appears only on the input page and in this computer's audit log.
 
 What the AI model sees and does not see:
 
-- What this plugin gives the model: the result status, request number (`request_id`, also in the audit log), type, label, profile saved to, the result for each store, the variable name or site address or Keychain item name (`service`), the vault item handle, and guidance sentences (short Korean instructions, such as what to tell you next). The vault item handle is a name that points to a saved login item. For a plugin-owned item it also gives the Keychain account name (always `hermes-secure-input`). For an allow-list entry it gives the entry's `id` and `label` (the tool description also has `used_by`). For the Aside vault it gives each vault account's 8-character id, browser profile names, whether sync is on and how many items it has for the site, and, after an unlock, whether the vault was opened with the Keychain value or the link (`via`).
-- What this plugin does not give the model: the value, the login username, the link address, the Keychain account name (`account`) of an allow-list entry, the Bitwarden session token, and the email address and real id of an Aside vault account.
+- What this plugin gives the model: the result status, request number (`request_id`, also in the audit log), type, label, profile saved to, the result for each store, the variable name or site address or Keychain item name (`service`), the vault item handle, and guidance sentences (short Korean instructions, such as what to tell you next). The vault item handle is a name that points to a saved login item. For a plugin-owned item it also gives the Keychain account name (always `hermes-secure-input`). For an allow-list entry it gives the entry's `id` and `label` (the tool description also has `used_by`). For the Aside vault it gives each vault account's 8-character id, browser profile names, whether sync is on and how many items it has for the site, and, after an unlock, whether the vault was opened with the Keychain value or the link (`via`). The tool `secure_input_inventory` gives the facts of the list command's answer as data, plus each login's username type and the time it was saved (see [Listing what is saved](#listing-what-is-saved)).
+- What this plugin does not give the model: the value, the full login username (the list gives it only masked), the link address, the full Keychain account name (`account`) of an allow-list entry (the list gives it only masked), the Bitwarden session token, and the email address and real id of an Aside vault account.
 - However, Hermes itself shows login usernames when it lists saved logins, so the agent can see the usernames saved in the vault. Passwords and authenticator setup keys are not in that list.
 - When Hermes fills a login page with a saved login, it types the password into the page directly; the model does not see it.
 
@@ -751,11 +854,13 @@ Use Funnel only if the device you type values on cannot join the tailnet. If it 
 - Any device that can connect to the input page (see [Who can open a link](#who-can-open-a-link)), or anyone on the internet with Funnel, can open the link first if it has the address, within the open limit. Whoever opens it first cannot see values already saved, but can enter a value of their choosing and have it saved. If you then open the link, you get "이미 열린 링크입니다" (this link was already opened). If you see that without having opened it, ask for a new link and enter the value again.
 - Programs running inside the Hermes computer can reach the input page server directly, without going through Tailscale Serve.
 - The link button is visible to everyone in that Slack conversation.
+- The answer of `!secure-input list` is also visible to everyone in that Slack conversation. It shows the sites with saved logins, the first two characters of each username, and the `.env` variable names and Keychain item names of the conversation's profile. Send the command only in a conversation where that is acceptable.
 - If the computer running Hermes itself is compromised, nothing is protected, because that computer decrypts and saves the values.
 - A saved `.env` is a plain text file. The plugin writes it with permissions that let only the owner read and write it, but programs running as the same user on that computer can read the values.
 - The vault encrypts all saved items (site address, username, password, authenticator setup key) into one file. In the default setup, the key that decrypts that file is the `vault.key` file in the same folder, so programs running as the same user on this computer can use that key to decrypt and read the vault.
 - While a keychain file is unlocked, any program running as the same macOS user can read its items with `security find-generic-password ... -w <keychain file>` without being asked. Hermes's terminal tool is one of them. A locked file cannot be read this way. Allow-list items in the default keychain can be read the same way while that keychain is unlocked.
 - The Keychain cannot tell Hermes profiles apart, because every profile runs as the same macOS user. While profile A's keychain file is unlocked, profile B can read it too. The Keychain's per-item list of allowed programs does not help, because every profile is the same program. After you change the password, the plugin no longer unlocks the file by itself, so once the file locks it stays locked until you unlock it yourself.
+- Listing what is saved (`!secure-input list` or the tool `secure_input_inventory`) also unlocks the conversation's profile keychain file by itself while its password is still the first password, as the plugin's requests and other tools do. The file then stays unlocked until it goes unused for `keychain_lock_after_seconds`, the Mac sleeps or restarts, or you log out, and during that time any program running as the same macOS user can read its items. The list never unlocks a file whose password was changed.
 - If several people use one Hermes computer, do not give the terminal tool or code execution tools to the profiles other people use. Such a profile then reaches the Keychain only through the plugin's tools, and the plugin unlocks only the keychain file of the profile that made the request. To separate people fully, give each person their own macOS user account.
 - An agent that can use the terminal tool can read and overwrite Keychain items directly with the `security` command. The same agent can also edit `keychain_items` in the configuration file itself. What the allow list stops is only the agent passing another item's name to this plugin's tool, for example after being misled by text on a web page.
 - When you save to an existing Keychain item, its old value cannot be recovered. The plugin keeps no copy of it.
@@ -776,7 +881,8 @@ Use Funnel only if the device you type values on cannot join the tailnet. If it 
 
 ## Finding and deleting saved values
 
-There is no way to delete from every store at once. Use the copies record to see where copies are, and delete in each store separately.
+To see what is saved and where, start with the list in [Listing what is saved](#listing-what-is-saved): `!secure-input list`, or `!secure-input list --site example.com` for one site. It shows, per store, the sites, variables and Keychain items of the conversation's profile, and the number of leftover temporary Keychain items. The copies record and the search command below are for what the list does not show: a locked store, the details of another profile, and where a value was saved in the past.
+There is no way to delete from every store at once, and the list deletes nothing. Delete in each store separately.
 
 ### The copies record
 
@@ -809,7 +915,7 @@ Delete a Keychain item by its `service` and `account`. For a plugin-owned item, 
 security delete-generic-password -s hermes-secure-input.exa-api-key -a hermes-secure-input ~/Library/Keychains/hermes-default.keychain-db
 ```
 
-Find the Keychain items this plugin made (its own items, and the temporary items in [Leftover temporary Keychain items](#leftover-temporary-keychain-items)) with the command below, while the keychain file is unlocked (to unlock it yourself, run `security unlock-keychain ~/Library/Keychains/hermes-default.keychain-db`, which asks for the keychain password in the terminal). Put the profile's name in place of `default`. It shows only each item's `service` name, never the value. Allow-list items keep their own names and are not found this way; the copies record lists them. To find items saved by an earlier version, run it without the file path.
+To look by hand, find the Keychain items this plugin made (its own items, and the temporary items in [Leftover temporary Keychain items](#leftover-temporary-keychain-items)) with the command below, while the keychain file is unlocked (to unlock it yourself, run `security unlock-keychain ~/Library/Keychains/hermes-default.keychain-db`, which asks for the keychain password in the terminal). Put the profile's name in place of `default`. It shows only each item's `service` name, never the value. Allow-list items keep their own names and are not found this way; the copies record lists them. To find items saved by an earlier version, run it without the file path.
 
 ```bash
 security dump-keychain ~/Library/Keychains/hermes-default.keychain-db | grep '"svce"<blob>="hermes-secure-input\.'
@@ -827,6 +933,8 @@ The Slack result message at the end of a request and the tool result the agent r
 
 - The temporary-item sentence is added if any try left a temporary item, whatever later tries did.
 - The sentences saying that an existing item's old value may have changed, or that an item was newly created, are added if any try did that, unless a later try saved to that same Keychain item. In that case they are left out, because the item now holds the value reported as saved.
+
+`!secure-input list` tells you whether temporary items are left. When at least one is left in a keychain it could read, it adds the line "남은 임시 키체인 항목 N개(합계에 넣지 않음): secure-input README의 '남은 임시 키체인 항목' 절의 명령으로 확인해 지우세요." (N leftover temporary Keychain items (not in the total): check and delete them with the commands of this section) under the row of this profile's keychain file or of the default keychain. It shows only the number. Use the commands below to see the names and delete the items. A keychain the list could not read (locked, for example) is not checked.
 
 Temporary items of plugin-owned items are in the same profile keychain file. See whether temporary items are left with the command below (put the profile's name in place of `default`; for an allow-list item, leave the file path out). If it prints nothing, none are left.
 
@@ -847,10 +955,11 @@ Every time something happens to a request (made, opened, saved and so on), the p
 - Location: `logs/secure-input.jsonl` in the folder of the profile chosen when the request was made (if none was chosen, the profile of the conversation the request came from). For `default` that is `~/.hermes/logs/secure-input.jsonl`; for another profile, `~/.hermes/profiles/<profile name>/logs/secure-input.jsonl`.
 - If you choose another profile on the input page, the lines from the save onward are written to the logs of both profiles, with the originally requested profile noted as `requested_profile`.
 - The file is created with permissions that let only the owner read and write it.
-- What is recorded: time, event type (made, opened, submitted, saving, saved, handed over, expired, cancelled, failed, server cleanup, vault unlock), request number, a short identifier standing in for the link address, the requester (agent or user, profile, platform, conversation identifier, the messenger's user ID), purpose text, type, label, profile to save to, the stores selected in advance and the reasons the agent gave, the variable name or site address, the Keychain item name (`service`) and Keychain account name (`account`), and failure reasons. The account name is recorded for allow-list entries too, although it is never sent to Slack or the agent.
+- What is recorded: time, event type (made, opened, submitted, saving, saved, handed over, expired, cancelled, failed, server cleanup, vault unlock, list), request number, a short identifier standing in for the link address, the requester (agent or user, profile, platform, conversation identifier, the messenger's user ID), purpose text, type, label, profile to save to, the stores selected in advance and the reasons the agent gave, the variable name or site address, the Keychain item name (`service`) and Keychain account name (`account`), and failure reasons. The account name is recorded for allow-list entries too, although it is never sent to Slack or the agent.
 - A save line (`saved`) has `detail.stores`, recording per store whether it was saved (`saved`), whether an old value was replaced (`replaced`), and the failure reason (`error`). The Keychain entry in `detail.stores` also records whether an item that existed before was written (`main_touched`), whether a missing item was written and so newly created (`main_created`), and whether a temporary item was left (`tmp_left`). For a partial save, `detail.partial` is `true`.
 - The Aside vault entry in `detail.stores` also records whether that save opened the locked vault with the Keychain value (`unlocked_via`: `"keychain"` if it did, otherwise `null`). If the storage process ends without a result (it ran past its limit or died), this field is `null` even if that process opened the vault with the Keychain value, and the audit log then has no record that the vault was opened.
 - Every time the vault unlock tool (`secure_input_vault_unlock`) ends, including when it was started with the commands `bitwarden-unlock` and `aside-unlock`, it writes one vault unlock line (`vault_unlock`) to the log of the conversation's profile. The only exception is a call whose `target` is neither `bitwarden` nor `aside` (reason `unknown_target`), which writes no line. The line's `detail` holds only the target (`target`: `bitwarden` or `aside`), the 8-character Aside vault id (`vault`; `null` for Bitwarden or when it cannot be told), how the vault was opened (`via`: `keychain` if the Keychain value opened it, `link` if the link was used, otherwise `null`), the result word of the tool result (`result`) and the reason (`reason`). If a link was sent, the line's request number is that link request's number; otherwise it is `null`. This line has no identifier standing in for the link address (`null`). Passwords, the vault account's email address and real id, and Keychain item names are not recorded. If the line cannot be written, the tool result does not change.
+- Every list (the tool `secure_input_inventory` or the command `list`, see [Listing what is saved](#listing-what-is-saved)) writes one list line (`inventory`) to the log of the conversation's profile. A list refused because a store name or site was not right writes one too. A `list` command with an option it does not take writes none. The line's `detail` holds only four fields: how the list was started (`entry`: `tool` or `command`), whether stores or a site were given (`filtered`: `true` or `false`, never the site itself), each store row of the conversation's profile with its name, state and count (`stores`: `store`, `status`, `count`, plus the 8-character `vault` for an Aside vault row; empty for a refused list), and the counts of the other profiles (`other_profiles`: per profile, each store's `count`, and `exists` for the keychain file). Sites, usernames (masked or not), variable names and Keychain item names are not recorded. The line's request number, link identifier, purpose and label are `null`. The requester is the agent for the tool and the user for the command. If the line cannot be written, the result does not change, and the Hermes log gets one warning line.
 - A line that ends a request (saved, ended by failure, expired, cancelled) has `detail.keychain_left`, recording what may have been left in the Keychain by this and all earlier tries of the request (`main_touched`, `main_created`, `tmp_left`) and that item's `service`. If none of the three applies, the field is absent. It never contains the Keychain account name. The `keychain_left` in the tool result the agent receives has the same shape.
 - Never recorded: values or their length, website login usernames, the link address itself, encryption keys, ciphertext.
 
