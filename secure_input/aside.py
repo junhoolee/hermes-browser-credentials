@@ -523,13 +523,13 @@ def _marks(text: str) -> dict:
 
 
 def run_statement(cli_account: str, line: str, *, bin_path: Optional[str] = None) -> dict:
-    """Run one statement: ``aside --account uN repl`` with the line and ``exit`` on standard input, then closed.
+    """Run one statement: ``aside --account uN repl`` with one JavaScript line on standard input, then EOF (no exit expression).
     ``{"marks", "timed_out", "rc"}``; past :data:`STATEMENT_TIMEOUT_S` the CLI is killed (Aside may still finish
     the statement)."""
     bin_path = bin_path or aside_bin()
     argv = [str(bin_path), "--account", cli_account, "repl"]
     try:
-        proc = subprocess.run(argv, input=line + "\nexit\n", capture_output=True, text=True, encoding="utf-8",
+        proc = subprocess.run(argv, input=line + "\n", capture_output=True, text=True, encoding="utf-8",
                               errors="replace", timeout=STATEMENT_TIMEOUT_S, check=False)
         marks, rc, timed_out = _marks(proc.stdout), proc.returncode, False
         proc = None

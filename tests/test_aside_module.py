@@ -149,7 +149,8 @@ def test_value_goes_only_on_stdin(fake):
     assert got["marks"]["STATE"] == ["locked"] and got["timed_out"] is False
     call = fake.repl_calls()[-1]
     assert call["argv"] == ["--account", "u0", "repl"]
-    assert call["exit_line"] is True and call["stdin_lines"] == 2
+    # EOF ends piped REPL input; `exit` would itself be evaluated as invalid JavaScript.
+    assert call["exit_line"] is False and call["stdin_lines"] == 1
     assert value not in json.dumps(call) and value not in fake.log_text()
     assert all(value not in k for k in call["env"])
     assert "some aside chatter" not in json.dumps(got)
@@ -302,6 +303,27 @@ def test_left_over_vault_tabs_are_closed_at_the_start(fake, tmp_path):
 
 
 # --- fail-closed statement results (no real CLI or vault) ---------------------------------------------
+
+def test_run_statement_uses_eof_without_an_exit_expression(monkeypatch):
+    """Current Aside executes `exit` as JS and returns rc=1; EOF ends the pipe cleanly."""
+    from types import SimpleNamespace
+    received = []
+    line = 'console.log("M_STATE:locked"); console.log("M_DONE:ok");'
+
+    def offline_cli(argv, **kwargs):
+        received.append(kwargs['input'])
+        bad_trailer = kwargs['input'].splitlines()[1:] != []
+        return SimpleNamespace(
+            stdout='M_STATE:locked\nM_DONE:ok\n',
+            stderr="ReferenceError: 'exit' is not defined" if bad_trailer else '',
+            returncode=1 if bad_trailer else 0,
+        )
+
+    monkeypatch.setattr(aside.subprocess, 'run', offline_cli)
+    result = aside.run_statement('u0', line, bin_path='/offline/aside')
+    assert result['rc'] == 0
+    assert received == [line + '\n']
+    assert result['marks'] == {'STATE': ['locked'], 'DONE': ['ok']}
 
 @pytest.mark.parametrize('marks, rc, timed_out', [
     ({'STATE': ['locked', 'unlocked'], 'DONE': ['ok']}, 0, False),

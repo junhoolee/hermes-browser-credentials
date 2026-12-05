@@ -1159,7 +1159,7 @@ Aside는 브라우저이고, 그 안에 비밀번호 금고(Aside Vault)가 있�
   - 금고 계정마다 한 항목(`aside.Vault`)이다: `id`(2절의 금고 식별자), `profiles`(연결된 프로필 이름들), `account`(이메일, 없으면 이름), `cli_account`(연결된 앱 계정 가운데 가장 작은 번호의 `uN`. 문장은 이 계정으로 돌린다), `profile_paths`(폴더 이름들), `sync`. 같은 금고 계정에 연결된 프로필은 한 항목으로 묶는다. 금고가 연결되지 않은 프로필은 빠진다. 두 파일 가운데 하나라도 없거나 읽지 못하면 빈 목록이다.
   - 실제 `pwmAccountId`, 앱 계정 id, 프로필 UUID는 이 모듈 밖으로 나가지 않는다. 도구 결과, Slack 글, 로그, 감사 로그에는 `id`와 `profiles`만(`Vault.public()`), 입력 페이지의 여는 응답에는 `account`와 `sync`까지(`Vault.choice()`) 나간다.
 - 금고 화면 문장(`aside.build_statement`, `aside.run_statement`):
-  - CLI에는 금고 명령이 없다. `aside --account uN repl`을 띄우고, 한 줄 문장과 `exit`를 표준 입력으로 넘긴 뒤 닫는다. 파이프로 띄운 `repl`은 표준 입력이 닫히기 전에는 문장을 돌리지 않는다. 값(비밀번호)은 그 줄에만 있고 인자와 환경 변수에는 넣지 않는다.
+  - CLI에는 금고 명령이 없다. `aside --account uN repl`을 띄우고, 한 줄 문장과 줄바꿈만 표준 입력으로 넘기고 EOF로 닫는다. `exit` 같은 종료 표현식은 보내지 않는다(현재 Aside는 이를 JavaScript로 실행해 `ReferenceError`와 종료 코드 1을 반환한다). 파이프로 띄운 `repl`은 표준 입력이 닫히기 전에는 문장을 돌리지 않는다. 값(비밀번호)은 그 줄에만 있고 인자와 환경 변수에는 넣지 않는다.
   - 문장의 머리는 `/*hsi:{"op": "<동작>"}*/`다(가짜 `aside`가 읽는다). 값은 `const __v = <JSON 문자열>;`에만 있고, 오류 글은 출력하기 전에 값 문자열을 `<v>`로 바꾼다.
   - 문장은 먼저 새 탭(`about:blank`)에서 금고 화면 주소(`aside.POPUP_URL`)의 남은 탭을 모두 닫고(`Target.closeTarget`, `M_CLOSED:<수>`), 그 탭에서 금고 화면을 연다. 자기가 연 탭은 `try { ... } finally { 탭 닫기 }`로 닫는다.
   - 출력에서는 `M_<키>:<낱말>` 줄만 읽는다. 낱말은 `[a-z0-9_]{1,40}`일 때만 그대로 받고, `M_ERR`은 글을 버리고 있다는 사실만 받는다. 그 밖의 출력은 버린다.
