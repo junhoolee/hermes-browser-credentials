@@ -14,6 +14,26 @@
 // - Save writes; going to the vault page again shows the list with an empty search box and drops an unsaved
 //   form. Nothing else (an unmodelled click throws, as the real screen would not match).
 import fs from 'node:fs';
+import vm from 'node:vm';
+
+// The state preflight now inspects the guarded document, not the snapshot's
+// English Search label. This fixture always models an unlocked rendered vault.
+const popup = 'chrome-extension://clcdgiameigmljcbkkcbjiljinmfkncl/popup.html';
+let href = popup + '#/popup/vault';
+const body = {isConnected: true, children: [{}], parentElement: null,
+  getClientRects: () => [{width: 100, height: 100}],
+  getBoundingClientRect: () => ({width: 100, height: 100}),
+  hasAttribute: () => false, getAttribute: () => null};
+// Offline mock DOM: the shipped-source vault-only search structure is positive
+// evidence even when empty. This is not an actual successful Aside unlock.
+const document = {readyState: 'complete', body};
+const group = {...body, ownerDocument: document, parentElement: body};
+const search = {...body, ownerDocument: document, parentElement: group,
+  type: 'text', disabled: false, readOnly: false,
+  closest: sel => sel === '[data-slot="input-group"]' ? group : null};
+document.querySelectorAll = sel =>
+  sel === '[data-slot="input-group"] input[data-slot="input-group-control"][aria-label]' ? [search] : [];
+const getComputedStyle = () => ({display: 'block', visibility: 'visible', opacity: '1'});
 
 const [stmtFile, itemsFile] = process.argv.slice(2);
 const line = fs.readFileSync(stmtFile, 'utf8').trim();
@@ -94,8 +114,15 @@ const act = (role, name) => ({
 
 const tab = {
   targetId: 't1',
-  async goto() { ui.screen = 'list'; ui.query = ''; ui.selected = null; ui.draft = null; },
-  async close() {}, async evaluate() { return 1; }, async _sendToTarget() {},
+  async goto(url) {
+    href = url === popup ? popup + '#/popup/vault' : url;
+    ui.screen = 'list'; ui.query = ''; ui.selected = null; ui.draft = null;
+  },
+  async close() {},
+  async evaluate(expression) {
+    return vm.runInNewContext(expression, {document, location: {href}, URL, getComputedStyle}, {timeout: 1000});
+  },
+  async _sendToTarget() {},
   async snapshot() { return snapshot(); },
   getByRole: (role, opt) => act(role, opt && opt.name),
   locator: (ref) => ({
