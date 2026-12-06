@@ -1,0 +1,64 @@
+"""docs/protocol.md 11.11 and 1.4 describe ``secure_input_login`` as the code does; docs/integration-notes.md names the
+Hermes internals it leans on."""
+
+from __future__ import annotations
+
+import json
+import re
+from pathlib import Path
+
+from secure_input import login_flow
+from secure_input import plugin as plugin_mod
+from secure_input import timeouts
+
+ROOT = Path(__file__).resolve().parent.parent
+PROTOCOL = (ROOT / "docs" / "protocol.md").read_text()
+NOTES = (ROOT / "docs" / "integration-notes.md").read_text()
+CASES = json.loads((ROOT / "tests" / "fixtures" / "login_pages" / "cases.json").read_text())
+
+
+def section(head: str, text: str = PROTOCOL) -> str:
+    start = text.index(head)
+    level = head.split(" ")[0]
+    nxt = re.search(r"^#{1,%d} " % len(level), text[start + len(head):], re.M)
+    return text[start: start + len(head) + (nxt.start() if nxt else len(text))]
+
+
+def test_section_11_11_sits_before_section_12():
+    assert PROTOCOL.index("### 11.11 로그인 도구 `secure_input_login`") < PROTOCOL.index("## 12. 로그")
+
+
+def test_every_outcome_human_check_and_reason_word_is_documented():
+    s = section("### 11.11 로그인 도구 `secure_input_login`")
+    for word in login_flow.OUTCOMES + login_flow.HUMAN_CHECKS + login_flow.REFUSE_REASONS:
+        assert f"`{word}`" in s, word
+
+
+def test_the_14_shapes_table_matches_the_fixture_table():
+    s = section("#### 11.11.4 화면 꼴 14종")
+    for key, case in CASES.items():
+        row = next((line for line in s.splitlines() if line.startswith(f"| {key} |")), None)
+        assert row is not None, key
+        assert f"`{case['expected']}`" in row, key
+
+
+def test_settings_of_the_login_tool_are_in_1_4():
+    s = section("### 1.4 플러그인 설정")
+    assert f"`{timeouts.SETTING_LOGIN_TIMEOUT}` | {timeouts.LOGIN_TIMEOUT_DEFAULT_S} | 20 이상 300 이하의 정수" in s
+    assert f"`{login_flow.SETTING_HINTS}`" in s
+    assert f"| `{plugin_mod.SETTING_FILL}` | `browser_vault` `action: \"fill\"`" in s
+    for field in login_flow.HINT_FIELDS:
+        assert f"`{field}`" in s, field
+
+
+def test_success_rules_table_exists():
+    s = section("#### 11.11.3 끝의 판정")
+    assert "| 화면 |" in s and "`rejected`" in s and "`success_url_pattern`" in s
+
+
+def test_integration_notes_name_the_hermes_internals_with_file_and_line():
+    s = section("## 6. 저장된 로그인으로 로그인 (`secure_input_login`)", NOTES)
+    for name in ("browser_exec", "browser_vault", "_bound_page_origin", "set_code_prompt_callback", "press_key",
+                 "registry.dispatch"):
+        assert name in s, name
+    assert re.search(r"tools/browser_vault_tool\.py:\d+", s) and re.search(r"tools/browser_use_cli\.py:\d+", s)

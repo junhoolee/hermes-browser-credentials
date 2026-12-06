@@ -48,7 +48,7 @@ export type ScenarioBody = {
 }
 
 export type ScenarioName =
-  | 'A' | 'A2' | 'A3' | 'B' | 'B2' | 'B3' | 'B4' | 'B5' | 'B6' | 'C' | 'D' | 'D2' | 'D3' | 'E' | 'E2' | 'F' | 'G' | 'H' | 'H2'
+  | 'A' | 'A2' | 'A3' | 'B' | 'B2' | 'B3' | 'B4' | 'B5' | 'B6' | 'B7' | 'B8' | 'B9' | 'C' | 'D' | 'D2' | 'D3' | 'E' | 'E2' | 'F' | 'G' | 'H' | 'H2'
 export const SCENARIOS: Record<ScenarioName, ScenarioBody>
 export function savedLine(s: ScenarioBody, store: string, profile: string): Record<string, unknown>
 export function storageFor(s: ScenarioBody, lines: Record<string, unknown>[]): Record<string, unknown>

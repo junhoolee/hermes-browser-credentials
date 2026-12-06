@@ -146,11 +146,12 @@ def test_public_drops_every_field_outside_the_allow_list():
     found = set(_walk(out))
     assert CANARY not in found
     assert not set(VALUE_KEYS) & found
-    assert set(out) == {"success", "profile", "filters", "stores", "other_profiles", "totals", "note"}
+    assert set(out) == {"success", "profile", "filters", "stores", "other_profiles", "totals", "note", "usage",
+                        "sessions"}  # sessions: docs/protocol.md 11.15, its own allow lists (test_sessions_list.py)
     for row in out["stores"]:
         for item in row["items"]:
             assert set(item) <= set(inventory.ITEM_FIELDS)
-    assert len(inventory.ITEM_FIELDS) == 10
+    assert len(inventory.ITEM_FIELDS) == 13  # 10, last_used and uses_30d (11.12), usable (11.13)
 
 
 def test_public_masks_ids_and_non_plugin_keychain_accounts():
@@ -603,6 +604,8 @@ def test_storage_count_phase_says_only_how_many_logins(hermes_root):
     request = {"phase": "count", "kind": "inventory", "stores": [], "request_id": "0" * 32, "profile": "worker"}
     raw = run_storage(sys.executable, home, request)
     assert raw["count"] == {"hermes_vault": {"available": True, "reason": None, "count": 2}}
+    from secure_input import storage
+    request = dict(request, keychain_dir=storage.child_keychain_dir())  # never ~/Library/Keychains (conftest)
     out = subprocess.run([sys.executable, "-P", "-m", "secure_input.storage"], input=json.dumps(request),
                          capture_output=True, text=True, env=_child_env(home), cwd=str(PLUGIN_ROOT), timeout=60).stdout
     assert "example-a" not in out and "example-shop" not in out and CANARY not in out
@@ -1013,9 +1016,9 @@ def test_inventory_schema_and_registration():
         assert gone not in d, gone
     root = Path(plugin_mod.__file__).resolve().parent.parent
     text = (root / "plugin.yaml").read_text()
-    assert "  - secure_input_inventory\n" in text and "version: 0.6.1" in text
-    assert "describes version 0.6.1 of the plugin" in (root / "README.md").read_text()
-    assert "플러그인 0.6.1판" in (root / "README.ko.md").read_text()
+    assert "  - secure_input_inventory\n" in text and "version: 0.7.0" in text
+    assert "describes version 0.7.0 of the plugin" in (root / "README.md").read_text()
+    assert "플러그인 0.7.0판" in (root / "README.ko.md").read_text()
     assert "secure_input_inventory" in (root / "scripts" / "plugin_load_check.py").read_text()
 
 

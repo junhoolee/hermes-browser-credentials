@@ -32,7 +32,7 @@ def test_section_11_10_says_the_backtick_rule_and_the_aside_category_rule():
 def test_section_11_10_lists_exactly_the_allowed_item_fields():
     s = section("### 11.10")
     line = next(ln for ln in s.splitlines() if ln.startswith("- 항목 칸 허용 목록"))
-    assert re.findall(r"`([a-z_]+)`", line) == list(inventory.ITEM_FIELDS)
+    assert re.findall(r"`([a-z0-9_]+)`", line) == list(inventory.ITEM_FIELDS)
 
 
 def test_section_11_10_has_the_constants_with_the_code_values():

@@ -79,6 +79,7 @@ def req(phase="save", kind="keychain_password", **extra):
 def run_raw(python, home, request):
     """Run the storage process like ``run_storage`` does, but keep stdout and stderr (to look for passwords)."""
     env = storage._child_env(Path(home))
+    request = dict(request, keychain_dir=storage.child_keychain_dir())  # never ~/Library/Keychains (conftest)
     p = subprocess.run([str(python), "-P", "-m", "secure_input.storage"], input=json.dumps(request).encode(),
                        capture_output=True, env=env, cwd=str(storage.PLUGIN_ROOT), timeout=30)
     return p.returncode, p.stdout.decode(), p.stderr.decode()

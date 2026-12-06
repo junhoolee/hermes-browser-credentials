@@ -201,16 +201,27 @@ sys.path.append({agent!r})  # like the gateway: hermes_cli importable (RequestSp
 from secure_input.launcher import start_request
 from secure_input.serve import ServeManager
 from secure_input.spec import RequestSpec
+from secure_input import storage
+storage.KEYCHAIN_DIR = {keychain_dir!r}  # the test's temporary keychain folder (docs/protocol.md 8.2)
 spec = RequestSpec.from_dict(json.loads({spec!r}))
-h = start_request(spec, static_dir={static!r}, serve=ServeManager(bin={ts!r}))
+h = start_request(spec, static_dir={static!r}, serve=ServeManager(bin={ts!r}), python={python!r})
 print(json.dumps({{"pid": h.pid, "url": h.url}}), flush=True)
 time.sleep(60)
 """
 
 
+def parent_script(spec_dict, static_dir, fake_tailscale, python=sys.executable) -> str:
+    """The code of a stand-in parent process that starts one request and then waits (the gateway's role). The
+    process is not this pytest process, so conftest's entry guard cannot see its server: it is given this test's
+    temporary keychain folder itself (``storage.KEYCHAIN_DIR``, set by conftest for every test)."""
+    from secure_input import storage
+    return PARENT_SCRIPT.format(repo=str(REPO_ROOT), spec=json.dumps(spec_dict()), static=str(static_dir),
+                                ts=str(fake_tailscale.bin), agent=str(HERMES_AGENT_DIR), python=str(python),
+                                keychain_dir=storage.KEYCHAIN_DIR)
+
+
 def test_cleanup_when_parent_killed(spec_dict, static_dir, fake_tailscale, hermes_root):
-    script = PARENT_SCRIPT.format(repo=str(REPO_ROOT), spec=json.dumps(spec_dict()), static=str(static_dir),
-                                  ts=str(fake_tailscale.bin), agent=str(HERMES_AGENT_DIR))
+    script = parent_script(spec_dict, static_dir, fake_tailscale)
     parent = subprocess.Popen([sys.executable, "-c", script], stdout=subprocess.PIPE, text=True)
     info = json.loads(parent.stdout.readline())
     assert len(active_files(hermes_root)) == 1

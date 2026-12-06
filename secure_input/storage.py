@@ -37,11 +37,23 @@ from typing import Optional
 from . import stores as store_modules
 from .config import (KEYCHAIN_FILE_KINDS, KIND_STORES, PREFLIGHT_AT_CREATE_TIMEOUT_S, STORE_NAMES, STORE_TIMEOUT_S,
                      kind_store_timeout_s)
+from .stores import keychain_file
 from .stores.base import make_row, profile_home
 
 PLUGIN_ROOT = Path(__file__).resolve().parent.parent
 SAVE_KINDS = ("api_key", "login", "secret")
 KILL_GRACE_S = 1.0  # appendix A.9: SIGTERM to the group, SIGKILL one second later
+# Tests only (docs/protocol.md 8.2, 8.4): the keychain folder every server and storage process started from this
+# process gets instead of ~/Library/Keychains. Nothing in the plugin sets it; tests/conftest.py does.
+KEYCHAIN_DIR = None
+
+
+def child_keychain_dir(keychain_dir=None) -> Optional[str]:
+    """The keychain folder to send to a server or storage process: ``keychain_dir``, else :data:`KEYCHAIN_DIR`, when
+    :func:`keychain_file.usable_keychain_dir` accepts it; ``None`` (send nothing: the child uses
+    ``~/Library/Keychains``) otherwise."""
+    value = keychain_dir if keychain_dir is not None else KEYCHAIN_DIR
+    return keychain_file.usable_keychain_dir(value) if value is not None else None
 
 
 def _emit(obj: dict) -> None:
@@ -237,6 +249,13 @@ def _run_count(req: dict) -> int:
 
 
 def _run(req: dict) -> int:
+    # docs/protocol.md 8.2: a test's temporary keychain folder, used instead of ~/Library/Keychains while this
+    # request runs; any other value (none, the real folder, a folder outside the temporary folder) is no folder.
+    with keychain_file.sent_folder(req.get("keychain_dir")):
+        return _run_request(req)
+
+
+def _run_request(req: dict) -> int:
     if req.get("phase") == "count":
         return _run_count(req)
     if req.get("kind") in KEYCHAIN_FILE_KINDS:
@@ -402,12 +421,18 @@ def _take_line(result: dict, raw: bytes, chosen) -> None:
         result["done"] = ev
 
 
-def run_storage(python: str, home: Path, request: dict, timeout: Optional[float] = None) -> dict:
+def run_storage(python: str, home: Path, request: dict, timeout: Optional[float] = None, *,
+                keychain_dir=None) -> dict:
     """Run one storage process and collect what it said: ``{"preflight": {store: line}, "stores": {store: row},
     "done": <done line> | None, "timed_out": bool, "returncode": int}``. Never raises for the process' own
     failures. ``timeout`` defaults to A.9's limit for the request's phase; when it passes, the whole process
-    group is ended and the lines received so far are kept."""
+    group is ended and the lines received so far are kept. ``keychain_dir`` (tests only, docs/protocol.md 8.2): see
+    :func:`child_keychain_dir`; it goes in the request's ``keychain_dir``."""
     chosen = list(request.get("stores") or [])
+    request.pop("keychain_dir", None)
+    folder = child_keychain_dir(keychain_dir)
+    if folder is not None:
+        request["keychain_dir"] = folder
     if timeout is None:
         timeout = request_timeout(request)
     result: dict = {"preflight": {}, "stores": {}, "done": None, "timed_out": False, "returncode": None}

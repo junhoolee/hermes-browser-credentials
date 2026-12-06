@@ -1,6 +1,6 @@
 name: secure-input
-version: 0.6.1
-description: "Collects credentials (API keys, website logins, macOS Keychain passwords, login one-time codes) on a one-time input page served over Tailscale Serve instead of Slack, and saves them to the Hermes vault, a profile .env, or a per-profile macOS keychain file whose password the user can change and unlock through the same page, and can also save a website login to the Aside browser vault and take the password that unlocks a Bitwarden or Aside vault. A read-only inventory lists how many credentials each store holds and for which sites, with no values and masked login ids. Slack only gets a link button, the store and Keychain item names, and the result."
+version: 0.7.0
+description: "Collects credentials (API keys, website logins, macOS Keychain passwords, login one-time codes) on a one-time input page served over Tailscale Serve instead of Slack, and saves them to the Hermes vault, a profile .env, or a per-profile macOS keychain file whose password the user can change and unlock through the same page, and can also save a website login to the Aside browser vault and take the password that unlocks a Bitwarden or Aside vault. A read-only inventory lists how many credentials each store holds and for which sites, with no values and masked login ids. A login tool logs in to a site in one call with a saved login (id, password, one-time code) without the agent seeing the values. Every use of a saved login is written to a usage log that the list and a log command show. You can set where each saved login may be used (chat users, scheduled jobs) and which logins need a person's approval. The list shows the remaining login sessions (browser cookies, cookie files) and a logout command removes them. A per-profile setting enabled_stores limits which stores the plugin and the agent's own login tool may use. Slack only gets a link button, the store and Keychain item names, and the result."
 author: "junhoolee"
 kind: standalone
 provides_tools:
@@ -10,5 +10,7 @@ provides_tools:
   - secure_input_keychain_unlock
   - secure_input_vault_unlock
   - secure_input_inventory
+  - secure_input_login
 provides_hooks:
   - pre_tool_call
+  - post_tool_call

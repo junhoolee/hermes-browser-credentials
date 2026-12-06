@@ -1,0 +1,10 @@
+<!doctype html><html lang=ko><head><meta charset=utf-8><title>example login</title><script src="/common.js"></script></head><body>
+<form id=f><label>Email <input id=u type=email name=username autocomplete=username></label>
+<label>Password <input id=p type=password name=password autocomplete=current-password></label>
+<div id=err role=alert hidden></div><button type=submit>Sign in</button></form>
+<form id=c hidden><p>Two-step verification</p><label>Verification code <input id=otp type=text name=totp inputmode=numeric></label>
+<button type=submit>Verify</button></form>
+<script>$('#f').onsubmit = async (e) => { e.preventDefault();
+  if (await post('login', {identifier: $('#u').value, password: $('#p').value})) { hide('#f'); show('#c'); } else fail(); };
+$('#c').onsubmit = async (e) => { e.preventDefault(); if (await post('code', {code: $('#otp').value})) home(); };</script>
+</body></html>

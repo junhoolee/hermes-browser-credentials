@@ -117,7 +117,7 @@ Hermes 컴퓨터에 Aside가 준비되어 있으면, 사이트 로그인 요청�
 - 그때 입력 페이지에는 vault 줄 아래에 저장 위치 줄 "Aside 금고"가 하나 더 나온다. 에이전트가 저장 위치를 정하지 않으면 처음에는 vault 줄만 켜져 있다. 에이전트가 저장 위치를 정했으면 정한 줄만 켜진 채로 열린다(예: Aside 금고만 적으면 Aside 금고 줄만 켜져 있다. 위 "저장 위치가 미리 켜지는 방식"). 둘 다 켜면 한 번 넣은 로그인이 두 곳에 함께 저장된다.
 - 이 줄은 세 조건이 모두 맞을 때 나온다: 설정 `aside_vault_enabled`가 `false`가 아니고(기본은 켜짐), 플러그인이 Aside 명령줄 도구 `aside`를 찾고, Aside에 금고 계정이 연결된 브라우저 프로필이 하나 이상 있다. 필요한 것은 위 "필요한 것"에 있다.
 - Aside 앱이 떠 있지 않으면 줄은 나오지만 켤 수 없고, 줄에 "Aside 앱이 떠 있지 않습니다."가 나온다. 플러그인은 Aside 앱을 띄우지 않는다.
-- 이 줄은 에이전트가 만든 로그인 요청에만 나온다. `!secure-input login`으로 띄운 로그인 요청에는 나오지 않는다.
+- `!secure-input login`으로 띄운 로그인 요청에도 에이전트의 요청과 같은 규칙으로 이 줄이 나온다. 금고 계정이 하나이면 그 계정이 골라져 있고, 여럿이면 페이지에서 고른다(0.6.1까지는 이 명령의 페이지에 이 줄이 없었다).
 - 이 줄을 내지 않으려면 `hermes config set plugins.entries.secure-input.settings.aside_vault_enabled false`를 실행한다. 다음 요청부터 적용된다.
 
 **금고 계정.** Aside에서는 브라우저 프로필 하나 이상이 금고 계정 하나에 연결되고, 금고는 그 계정에 딸려 있다. 플러그인은 브라우저 프로필이 아니라 금고 계정 단위로 일한다.
@@ -139,6 +139,17 @@ Hermes 컴퓨터에 Aside가 준비되어 있으면, 사이트 로그인 요청�
 
 **잠긴 Aside 금고.** 저장할 때 금고가 잠겨 있으면 플러그인은 설정 `aside_password_keychain_item`의 Aside 비밀번호로 한 번 열어 본다(아래 "Aside 금고 열기"). 이때 링크는 보내지 않는다. 그래도 잠겨 있으면 Aside 금고에 아무것도 쓰지 않고 결과는 `vault_locked`다.
 
+**링크를 만들기 전의 잠금 확인.** Aside 금고 줄이 켜진 채로 시작하는 로그인 요청(에이전트가 고른 경우, 또는 아래 "저장 위치 제한(`enabled_stores`)"이 Aside 금고만 남긴 경우)은 링크를 만들기 전에 페이지가 보일 수 있는 금고 계정마다 잠금 상태를 읽는다. 잠긴 계정은 위와 같이 `aside_password_keychain_item` 값으로 한 번 열어 본다. 상태를 읽으려면 계정마다 Aside 금고 화면을 열어야 하므로 그만큼 링크가 늦게 뜬다. 잠금 판정은 이번 판에서 Aside 프레임워크 `1.0.1125.1`(금고 확장 `1.26.1124.1745`)로 쟀다.
+
+- 열린 계정이 하나도 없으면 링크를 만들지 않는다. 에이전트는 오류 코드 `aside_vault_locked`(상태를 읽지 못했으면 `aside_vault_state_unknown`)와 함께 `secure_input_vault_unlock`을 `target` `aside`로 불러 금고를 연 뒤 다시 요청하라는 안내를 받는다. 명령 `!secure-input login`은 "Aside 금고가 잠겨 있어 링크를 만들지 않았습니다. `aside-unlock` 명령으로 금고를 연 뒤 다시 요청하세요."라고 답한다.
+- Aside 앱이 떠 있지 않으면 링크를 만들지 않는다(`aside_not_running`). Aside 앱을 연 뒤 다시 요청한다. 다른 금고 화면 작업이 끝나지 않았으면 링크를 만들지 않는다(`aside_busy`). 잠시 뒤 다시 요청한다.
+- 일부 계정만 열려 있으면 열린 계정만 고를 수 있게 링크를 만들고, 링크 메시지에 "열려 있지 않은 Aside 금고 {n}개는 고를 수 없습니다."가 붙는다. 에이전트의 결과에도 같은 수가 `aside_excluded`로 실린다.
+- `secure_input_check`도 같은 조건에서 금고 계정마다 `state`(`locked`, `unlocked`, `unknown`)를 읽기만 해서 보인다.
+
+**실패한 제출은 링크 메시지에 보인다.** 입력 페이지가 열려 있는 동안 저장하지 못한 제출이 있으면 Slack 링크 메시지에 한 줄이 붙는다. 예: "2번째 제출을 저장하지 못했습니다(사유 Aside 금고: …). 같은 페이지에서 다시 보낼 수 있습니다. 남은 시도 3번." 요청은 열려 있으므로 에이전트가 이 줄에 따로 답하지 않아도 된다.
+
+**페이지에서 고칠 수 없는 저장 위치 실패는 요청을 바로 끝낸다.** 켠 저장 위치가 모두 저장 위치 쪽 사유(예: 저장 직전에 다시 잠긴 Aside 금고의 `vault_locked`, `aside_not_running`, `keychain_locked`)로 실패했고, 바꿔 켤 수 있는 다른 저장 위치가 그 요청에 없으면, 다시 보내기를 기다리지 않고 요청을 바로 끝낸다. 페이지는 저장 위치마다 사유를 적은 끝 화면 "저장하지 못했습니다"를 보이고, 에이전트의 안내는 사유와 새 요청 전에 할 일을 말한다(`vault_locked`이면 `secure_input_vault_unlock`으로 금고를 연 뒤 새 요청). 0.6.x까지는 이런 요청이 열린 채로 남았고, 페이지는 원인을 고친 뒤 다시 보내라고 했다.
+
 **저장됐는지 아는 방법.** Aside 금고 저장의 시한은 120초다. vault와 함께 켜면 Hermes vault의 30초에 더해진다(아래 "링크의 수명").
 
 - 플러그인은 저장됐는지를 화면이 아니라 Aside 금고가 스스로 남기는 변경 기록(감사 로그)으로만 정한다. Aside는 플러그인이 기다리기를 그친 뒤에도 저장을 마칠 수 있기 때문이다.
@@ -149,12 +160,12 @@ Hermes 컴퓨터에 Aside가 준비되어 있으면, 사이트 로그인 요청�
 
 | 저장 위치 | 값을 쓰는 곳 |
 |---|---|
-| Hermes vault | Hermes 브라우저. Hermes 본체의 `browser_vault fill`이 저장된 로그인을 로그인 칸에 넣는다. |
-| Bitwarden | Hermes 브라우저. Hermes 본체의 `browser_vault fill`이 Bitwarden에서 로그인을 꺼내 넣는다. 이 플러그인은 Bitwarden 금고를 여는 일만 한다(아래 "Bitwarden 금고 열기"). |
+| Hermes vault | Hermes 브라우저. 에이전트가 이 플러그인의 `secure_input_login`을 부르면 한 번의 호출로 저장된 로그인으로 로그인한다(아래 "저장된 로그인으로 로그인하기"). |
+| Bitwarden | Hermes 브라우저. 같은 방식으로 `secure_input_login`이 Bitwarden에 든 로그인도 쓴다. Bitwarden 금고는 먼저 열려 있어야 한다(아래 "Bitwarden 금고 열기"). |
 | Aside 금고 | Aside 브라우저. Aside가 자기 금고에서 로그인을 채운다. |
 | Mac 키체인, `.env` | 스크립트와 API 호출. 스크립트는 `security` 명령으로 키체인 값을 읽고, Hermes는 API 키를 `.env`에서 읽는다. |
 
-이 플러그인에는 저장된 비밀번호나 키를 브라우저 칸에 넣는 도구가 없다. 플러그인이 로그인 화면에 직접 넘기는 값은 일회용 코드 하나뿐이고, 그것도 Hermes 본체의 `browser_vault enter_code`를 거친다.
+`secure_input_login`은 비밀번호와 코드를 직접 읽지 않는다. 비밀번호 채우기와 일회용 코드 입력은 Hermes 본체의 `browser_vault`에 맡기므로 값은 저장 위치에서 페이지로 바로 간다. 에이전트가 저장된 로그인을 `browser_vault fill`로 직접 채우는 호출은 기본으로 막히고, 에이전트는 `secure_input_login`을 쓰라는 안내를 받는다(설정 `intercept_core_fill`, 아래 "Hermes 본체의 입력 방식 가로채기"). 저장된 결제 카드와 주소를 `browser_vault fill`로 채우는 호출은 막지 않는다.
 
 ## 필요한 것
 
@@ -237,7 +248,7 @@ hermes tools list --platform slack
 
 - `hermes plugins list --user`에서 `secure-input`이 `enabled`로 보여야 한다.
 - `hermes plugins doctor secure-input`은 "OK: runtime discovery, manifest parsing, import, and registration passed"를 출력해야 한다.
-- `hermes tools list --platform slack`에서 `secure_input`이 `enabled`로 보여야 한다. `secure_input`은 이 플러그인의 도구 여섯 개(`secure_input_check`, `secure_input_request`, `secure_input_enter_code`, `secure_input_keychain_unlock`, `secure_input_vault_unlock`, `secure_input_inventory`)를 묶은 도구 모음이다. `enabled`는 Slack 대화의 에이전트가 이 도구를 쓸 수 있다는 뜻이다.
+- `hermes tools list --platform slack`에서 `secure_input`이 `enabled`로 보여야 한다. `secure_input`은 이 플러그인의 도구 일곱 개(`secure_input_check`, `secure_input_request`, `secure_input_enter_code`, `secure_input_keychain_unlock`, `secure_input_vault_unlock`, `secure_input_inventory`, `secure_input_login`)를 묶은 도구 모음이다. `enabled`는 Slack 대화의 에이전트가 이 도구를 쓸 수 있다는 뜻이다.
 - 결과가 다르면 아래 "문제 해결"의 첫 줄을 본다.
 
 마지막으로 게이트웨이를 다시 시작한다. 게이트웨이는 시작할 때 한 번만 플러그인을 찾는다. 그래서 다시 시작해야 Slack 대화에서 도구와 명령이 보인다.
@@ -282,7 +293,7 @@ hermes gateway restart
 첫 줄이 "✗ Gateway is not running"이면 지금 그 프로필의 대화를 처리하는 게이트웨이가 없으므로, `hermes -p default gateway status`로 `default`의 게이트웨이가 도는지부터 본다.
 그 밖의 첫 줄이면 그 프로필은 자기 게이트웨이를 따로 띄운 것이므로, 그 프로필을 바꾼 뒤에는 `hermes gateway restart` 대신 `hermes -p <프로필> gateway restart`로 그 게이트웨이를 다시 시작한다.
 
-플러그인 설정(아래 "Hermes 본체의 입력 방식 가로채기"의 세 설정, `keychain_items`, 아래 "시간 제한 바꾸기"의 두 시한, `use_funnel`, `https_port`, `keychain_lock_after_seconds`, `aside_vault_enabled`, `aside_password_keychain_item`)은 프로필마다 따로 있다. 플러그인은 요청이 나온 대화의 프로필 설정을 읽는다. 값을 저장할 프로필의 설정은 읽지 않는다.
+플러그인 설정(아래 "Hermes 본체의 입력 방식 가로채기"의 네 설정, `keychain_items`, 아래 "시간 제한 바꾸기"의 두 시한, `use_funnel`, `https_port`, `keychain_lock_after_seconds`, `aside_vault_enabled`, `aside_password_keychain_item`, 아래 "0.7.0에서 새로 생긴 설정"의 설정)은 프로필마다 따로 있다. 플러그인은 요청이 나온 대화의 프로필 설정을 읽는다. 값을 저장할 프로필의 설정은 읽지 않는다.
 
 ### 프로필 키체인과 그 비밀번호
 
@@ -300,7 +311,7 @@ hermes gateway restart
 - 비밀번호를 프로필 이름으로 되돌리면(같은 바꾸기 요청에서 새 비밀번호에 프로필 이름을 넣는다) 플러그인이 다시 스스로 파일을 연다.
 - 설정 `keychain_lock_after_seconds`는 열린 파일을 쓰지 않은 채 얼마가 지나면 잠글지 정한다. 기본값은 300초이고, `0`이면 시간으로는 잠그지 않고, 그 밖에는 30부터 86400까지의 정수를 받는다. 설정과 관계없이 잠자기에 들어갈 때와 Mac을 재시동하거나 로그아웃했을 때도 잠긴다. 게이트웨이만 다시 시작해서는 잠기지 않는다. 바꾼 값은 플러그인이 다음에 그 파일을 만들거나 열 때, 또는 `secure_input_keychain_unlock`이 이미 열린 파일을 만났을 때 걸린다. 예: `hermes config set plugins.entries.secure-input.settings.keychain_lock_after_seconds 120`. 그 밖의 값은 300으로 바뀌고 Hermes 로그에 경고가 한 줄 남는다.
 - 프로그램은 명령 끝에 키체인 파일을 적어 값을 읽는다. 예: `security find-generic-password -s hermes-secure-input.exa-api-key -a hermes-secure-input -w ~/Library/Keychains/hermes-default.keychain-db`.
-- 이 README는 플러그인 0.6.1판(`plugin.yaml`의 `version`)을 설명한다. 그 전 판(0.1, 0.2)이 로그인 키체인에 만든 전용 항목은 프로필 파일로 옮겨지지 않고, `secure_input_check`도 그 항목을 보지 않는다. 아래 "저장된 자격증명 목록 보기"의 목록은 그 항목을 기본 키체인 줄에 이름으로 보여 준다. 그 값이 아직 필요하면 다시 넣고, 로그인 키체인의 옛 항목은 직접 지운다(아래 "저장 위치마다 지우는 방법").
+- 이 README는 플러그인 0.7.0판(`plugin.yaml`의 `version`)을 설명한다. 그 전 판(0.1, 0.2)이 로그인 키체인에 만든 전용 항목은 프로필 파일로 옮겨지지 않고, `secure_input_check`도 그 항목을 보지 않는다. 아래 "저장된 자격증명 목록 보기"의 목록은 그 항목을 기본 키체인 줄에 이름으로 보여 준다. 그 값이 아직 필요하면 다시 넣고, 로그인 키체인의 옛 항목은 직접 지운다(아래 "저장 위치마다 지우는 방법").
 
 열린 키체인 파일을 누가 읽을 수 있는지는 아래 "막지 못하는 것"에 있다.
 
@@ -374,12 +385,14 @@ mv ~/hermes-secure-input ~/.Trash/
 
 ### Hermes 본체의 입력 방식 가로채기(기본으로 켜짐, 끌 수 있음)
 
-이 플러그인은 켜져 있는 동안 Hermes 본체의 세 동작을 막는다. 대신 에이전트에게 이 플러그인의 도구를 쓰라고 알린다.
-세 설정 모두 기본값은 켜짐이다. 따로 설정하지 않으면 세 동작을 모두 막는다.
+이 플러그인은 켜져 있는 동안 Hermes 본체의 네 동작을 막는다. 대신 에이전트에게 이 플러그인의 도구를 쓰라고 알린다.
+네 설정 모두 기본값은 켜짐이다. 따로 설정하지 않으면 네 동작을 모두 막는다.
 이 가로채기는 대화가 Slack인지 CLI인지 가리지 않는다. 플러그인이 켜진 프로필의 모든 대화에 적용된다.
+막는 것은 에이전트가 직접 부른 호출뿐이다. 이 플러그인이 스스로 부르는 `browser_vault` 호출(예: `secure_input_login` 안의 호출)은 막히지 않는다.
 
-- 로그인 일회용 코드 입력(`browser_vault`의 `enter_code`): Slack 대화에서는 Hermes 본체가 이 코드를 Slack 모달로 묻기 때문에 막는다.
-- 로그인 정보 저장(`browser_vault`의 `save_login`): Slack 대화에서는 Hermes 본체에 이 정보를 받을 입력 창이 없다. 그래서 본체는 터미널에서 `hermes vault add`로 직접 넣으라고 안내한다. 이 플러그인은 본체의 그 동작을 막고, 에이전트가 입력 페이지 링크를 띄우게 한다.
+- 저장된 로그인 채우기(`browser_vault`의 `fill` 가운데 로그인 항목), 설정 `intercept_core_fill`, 0.7.0에서 새로 생김: 에이전트에게 `secure_input_login`을 쓰라고 알린다(아래 "저장된 로그인으로 로그인하기"). 저장된 결제 카드와 주소는 그대로 채운다. Hermes 목록에 없는 핸들의 호출(예: 비밀번호 관리 앱이 잠겨 있을 때)도 무엇인지 가를 수 없으므로 막는다.
+- 로그인 일회용 코드 입력(`browser_vault`의 `enter_code`), 설정 `intercept_core_code_prompt`: Slack 대화에서는 Hermes 본체가 이 코드를 Slack 모달로 묻기 때문에 막는다.
+- 로그인 정보 저장(`browser_vault`의 `save_login`), 설정 `intercept_core_save_login`: Slack 대화에서는 Hermes 본체에 이 정보를 받을 입력 창이 없다. 그래서 본체는 터미널에서 `hermes vault add`로 직접 넣으라고 안내한다. 이 플러그인은 본체의 그 동작을 막고, 에이전트가 입력 페이지 링크를 띄우게 한다.
 - Bitwarden 잠금 해제(`browser_vault`의 `action: "unlock"`, `backend: "bitwarden"`), 설정 `intercept_core_unlock`: Slack 대화에서는 Hermes 본체가 마스터 비밀번호를 물을 방법이 없어서 이 호출은 금고를 열지 못하고 끝난다. 이 플러그인은 이 호출을 막고, 에이전트가 `secure_input_vault_unlock`을 부르게 한다(아래 "Bitwarden 금고 열기"). 1Password 잠금 해제는 막지 않는다.
 
 CLI 대화에서는 Hermes 본체가 일회용 코드와 로그인 정보를 그 CLI 화면 안의 입력 칸에서 직접 묻는다. 코드는 입력한 그대로 보이고, 로그인 정보는 아이디를 받은 뒤 비밀번호를 가려서 받는다. 이 본체 방식은 Slack을 거치지 않는다.
@@ -392,12 +405,18 @@ CLI 대화에서는 Hermes 본체가 일회용 코드와 로그인 정보를 그
 다른 프로필에 적용하려면 위의 규칙대로 `hermes -p <프로필> config set ...`으로 쓴다.
 
 ```bash
+hermes config set plugins.entries.secure-input.settings.intercept_core_fill false
 hermes config set plugins.entries.secure-input.settings.intercept_core_code_prompt false
 hermes config set plugins.entries.secure-input.settings.intercept_core_save_login false
 hermes config set plugins.entries.secure-input.settings.intercept_core_unlock false
 ```
 
 다시 켜려면 같은 명령의 `false`를 `true`로 바꿔 실행한다. 이것도 다음 도구 호출부터 적용된다.
+
+네 설정과 상관없이 남는 확인이 둘 있다.
+
+- `intercept_core_fill`이나 `intercept_core_code_prompt`를 `false`로 둬도, 에이전트가 직접 부른 `fill`과 핸들 있는 `enter_code`는 아래 "저장된 로그인을 쓸 수 있는 곳과 승인"을 따른다. 쓸 수 있는 곳이 아닌 곳에서 쓰는 로그인은 그대로 막힌다. 승인 필요 로그인도 본체의 채우기가 승인을 물을 수 없으므로 막히고, 그 로그인의 쓸 수 있는 곳에 적힌 예약 작업만 지나간다.
+- 설정 `enabled_stores`(아래 "저장 위치 제한")에 `hermes_vault`가 없거나 설정이 틀린 프로필에서는 `browser_vault`의 `list`, `fill`, `save_login`, `enter_code`가 막힌다.
 
 ## 사용법
 
@@ -408,6 +427,7 @@ hermes config set plugins.entries.secure-input.settings.intercept_core_unlock fa
 - API 키가 없을 때(환경 변수가 비어 있거나 서비스가 인증 오류를 낼 때) 에이전트는 `secure_input_request` 도구를 API 키 종류로 부른다.
 - 로그인 화면은 열었는데 그 사이트의 저장된 로그인이 없을 때 에이전트는 같은 도구를 사이트 로그인 종류로 부른다.
 - 이 Mac의 스크립트가 키체인에서 읽는 비밀번호가 필요할 때 에이전트는 같은 도구를 키체인 비밀번호 종류로 부른다.
+- 로그인 화면을 열었고 그 사이트의 저장된 로그인이 있으면 에이전트는 `secure_input_login`을 부른다. 이 도구는 링크 없이 로그인한다(아래 "저장된 로그인으로 로그인하기").
 - 로그인 도중 사이트가 일회용 코드를 물을 때 에이전트는 `secure_input_enter_code` 도구를 부른다.
 - Hermes의 Bitwarden 금고나 Aside 금고가 잠겨 있으면 에이전트는 `secure_input_vault_unlock` 도구를 부른다(아래 "Bitwarden 금고 열기", "Aside 금고 열기").
 - 에이전트는 API 키, 사이트 로그인, 키체인 비밀번호를 요청하기 전에 `secure_input_check`를 불러 값이 이미 있는지 본다(위 "이미 값이 있을 때").
@@ -454,7 +474,7 @@ hermes config set plugins.entries.secure-input.settings.intercept_core_unlock fa
 넷째, 에이전트가 결과를 받는다. 결과에는 값이 없다. 그 뒤의 일은 종류마다 다르다.
 에이전트가 받는 항목은 아래 "보안" 절의 "이 플러그인이 모델에게 주는 것"에 있다.
 
-- 사이트 로그인: 저장되면 에이전트는 그 vault 항목으로 로그인 화면을 채우고 하던 일을 이어 간다.
+- 사이트 로그인: 저장되면 에이전트는 결과의 안내를 따른다. 안내는 저장된 항목의 핸들로 `secure_input_login`을 부를지 말한다. 그 뒤 하던 일을 이어 간다.
 - 일회용 코드: 전달되면 Hermes가 코드를 로그인 화면의 코드 칸에 넣고, 에이전트는 하던 일을 이어 간다.
 - 키체인 비밀번호: 저장되면 에이전트는 저장한 키체인 항목의 이름을 받는다. 그 값을 읽는 스크립트는 Mac 키체인에서 바로 읽는다.
 - API 키: 저장되어도 에이전트는 그 키가 필요한 일을 이어 가지 않는다. 아래 "API 키를 저장한 뒤 할 일"을 사용자에게 알린다.
@@ -498,7 +518,7 @@ hermes gateway restart
 ### 사용자가 Slack 명령으로 직접 띄우는 경우
 
 API 키, 로그인, 키체인 비밀번호를 미리 넣어 두고 싶으면 명령으로 링크를 띄운다.
-Slack에서는 명령 앞에 `/` 대신 `!` 기호를 쓴다. Hermes CLI에서는 `/secure-input`으로 쓴다. `keychain-password`는 그 대화 프로필의 키체인 파일 비밀번호를 바꾸고, `keychain-unlock`은 그 파일의 잠금을 푼다(위 "프로필 키체인과 그 비밀번호"). `bitwarden-unlock`과 `aside-unlock`은 Bitwarden 금고와 Aside 금고를 연다(아래 "Bitwarden 금고 열기", "Aside 금고 열기"). `list`는 링크를 보내지 않고 저장된 것의 목록을 보여 준다(아래 "저장된 자격증명 목록 보기").
+Slack에서는 명령 앞에 `/` 대신 `!` 기호를 쓴다. Hermes CLI에서는 `/secure-input`으로 쓴다. `keychain-password`는 그 대화 프로필의 키체인 파일 비밀번호를 바꾸고, `keychain-unlock`은 그 파일의 잠금을 푼다(위 "프로필 키체인과 그 비밀번호"). `bitwarden-unlock`과 `aside-unlock`은 Bitwarden 금고와 Aside 금고를 연다(아래 "Bitwarden 금고 열기", "Aside 금고 열기"). `list`는 링크를 보내지 않고 저장된 것의 목록을 보여 준다(아래 "저장된 자격증명 목록 보기"). `log`, `scope`, `approval`, `logout`도 링크를 보내지 않는다. 각각 아래 "저장된 로그인을 쓴 기록", "저장된 로그인을 쓸 수 있는 곳과 승인", "남은 세션과 지우기"에 있다.
 
 ```text
 !secure-input key <변수 이름> [--profile <프로필>] [--purpose "<목적 문구>"] [--label "<이름표>"] [--overwrite]
@@ -509,6 +529,13 @@ Slack에서는 명령 앞에 `/` 대신 `!` 기호를 쓴다. Hermes CLI에서�
 !secure-input bitwarden-unlock [--purpose "<목적 문구>"]
 !secure-input aside-unlock [--purpose "<목적 문구>"]
 !secure-input list [--store <저장소>]... [--site <호스트>]
+!secure-input log [<사이트>]
+!secure-input scope [apply]
+!secure-input scope <사이트> allow|deny user <me|플랫폼:사용자 id> [--login <번호>]
+!secure-input scope <사이트> allow|deny job <이름> [--login <번호>]
+!secure-input scope <사이트> clear [--login <번호>]
+!secure-input approval <사이트> on|off [--login <번호>]
+!secure-input logout <사이트> [--confirm]
 !secure-input help
 ```
 
@@ -646,7 +673,7 @@ hermes config set plugins.entries.secure-input.settings.aside_password_keychain_
 
 대화 프로필의 저장 위치마다 보이는 것은 이렇다.
 
-- Hermes vault와, 켜져 있는 다른 Hermes 로그인 백엔드(예: Bitwarden): 로그인마다 한 줄에 사이트, 가린 아이디, 인증 앱 설정 키가 있으면 "(2차 인증 키 있음)"이 보인다. 로그인 항목만 센다.
+- Hermes vault와, 켜져 있는 다른 Hermes 로그인 백엔드(예: Bitwarden): 로그인마다 한 줄에 사이트, 가린 아이디, 인증 앱 설정 키가 있으면 "(2차 인증 키 있음)"이 보인다. 로그인 항목만 센다. 명령의 답에서는 로그인 줄 끝에 마지막으로 쓴 때와 최근 30일 횟수, 쓸 수 있는 곳이 붙는다(아래 "저장된 로그인을 쓴 기록", "저장된 로그인을 쓸 수 있는 곳과 승인").
 - `.env`: 값이 있고 Hermes가 비밀로 보는 이름(예: `_KEY`나 `_TOKEN`으로 끝나는 이름)의 변수, 그리고 이 플러그인이 저장한 변수의 이름이 보인다. 이 플러그인이 저장한 변수에는 "(이 플러그인이 저장)"이 붙는다. 그 밖의 변수는 보이지 않는다.
 - 이 프로필의 키체인 파일 `hermes-<프로필>`: 항목마다 service와 account가 보인다. 파일이 잠겨 있어도 열지 않고 같은 이름과 건수를 보이며, 머리 줄에 "잠겨 있어 열지 않고 이름만 읽었습니다"가 붙는다. 키체인 항목에는 사이트 주소나 로그인 아이디가 없다(이 플러그인 항목의 account는 늘 `hermes-secure-input`). 임시 항목은 목록에 넣지 않고 따로 센다(아래 "남은 임시 키체인 항목").
 - 기본 키체인(대부분의 Mac에서 `login`): 이 플러그인의 항목(service가 `hermes-secure-input.`로 시작하는 항목. 예: 0.1, 0.2판이 저장한 항목)과 허용 목록 항목이 이름으로 보인다. 허용 목록 항목에는 "허용 목록 항목"이 붙는다. 다른 프로그램의 항목은 개수만 세고, 임시 항목은 키체인 파일처럼 따로 센다. 잠겨 있어도 키체인 파일처럼 열지 않고 이름과 건수를 보인다.
@@ -705,7 +732,7 @@ Hermes vault 2개, Bitwarden 잠김, .env 2개, 프로필 키체인 hermes-examp
 
 **목록이 이렇게 보이는 이유.**
 
-- **아이디를 가린다.** 명령의 답은 Slack에 올라가 Slack 서버에 남는다(위 "왜 Slack을 거치지 않는가"). 도구의 결과는 AI 모델에게 가고 대화 기록에 남는다. 그래서 아이디는 앞 두 글자와 `***`만 보인다. 로그인 칸에 아이디를 쳐야 할 때 에이전트는 이 목록이 아니라 Hermes 본체의 `browser_vault action=list`를 쓴다.
+- **아이디를 가린다.** 명령의 답은 Slack에 올라가 Slack 서버에 남는다(위 "왜 Slack을 거치지 않는가"). 도구의 결과는 AI 모델에게 가고 대화 기록에 남는다. 그래서 아이디는 앞 두 글자와 `***`만 보인다. 로그인할 때 에이전트는 `secure_input_login`을 부르고, 이 도구가 가리지 않은 아이디를 직접 넣는다. 에이전트도 이 목록도 가리지 않은 아이디가 필요 없다.
 - **Aside 금고는 아이디를 보이지 않는다.** Aside는 아이디를 암호화해 둔다. 플러그인은 금고의 항목 색인 파일(`vault.encrypted.db`, 읽기 전용으로 열고 금고 폴더에 파일을 만들지 않음)에서 항목 id, 상태, 사이트 도메인만 읽는다. 금고 계정과 그 브라우저 프로필 이름을 알려고 Aside의 `accounts.json` 파일 두 개도 읽고, 금고가 연결된 Aside 앱 계정마다 `aside host profiles --json`을 한 번씩 실행한다. 이 명령은 프로필 이름과 연결 여부만 돌려주고 금고 화면을 열지 않는다. 플러그인은 Aside 금고 화면을 열지 않는다. 그 화면을 열면 Aside가 비밀번호를 브라우저 캐시에 남기기 때문이다(아래 "막지 못하는 것"). 금고를 열지도 않는다.
 - **기본 키체인의 다른 프로그램 항목은 개수만 센다.** 그 항목은 이 플러그인의 항목이 아니고, 그 이름만으로도 어떤 서비스와 계정을 쓰는지 드러날 수 있기 때문이다.
 - **다른 프로필은 건수만 보인다.** 프로필은 다른 사람이나 다른 일의 것일 수 있으므로, 대화는 자기 프로필의 자세한 내용만 본다. 다른 프로필의 vault 로그인 수는 그 프로필 폴더에서 따로 띄운 프로세스가 센다. 그래서 대화의 프로세스는 다른 프로필의 vault 열쇠를 읽지 않는다. 다른 프로필의 키체인 파일은 있는지만 보고, 열거나 잠겼는지 묻지 않는다. 다른 프로필의 자세한 내용은 그 프로필의 대화에서 목록을 본다.
@@ -724,9 +751,135 @@ Hermes vault 2개, Bitwarden 잠김, .env 2개, 프로필 키체인 hermes-examp
 
 목록을 보면 감사 로그에 `inventory` 줄 하나가 남는다(아래 "기록").
 
+### 저장된 로그인으로 로그인하기
+
+에이전트는 먼저 브라우저 도구(기본 브라우저 세션)로 사이트의 로그인 화면을 연 뒤 `secure_input_login`을 한 번 부른다. 이 한 번의 호출로 플러그인이 저장된 아이디를 넣고, 아이디만 묻는 화면을 넘기고, Hermes 본체가 비밀번호를 채우게 하고, 제출하고, 로그인에 2차 인증 키가 저장돼 있으면 일회용 코드까지 넣는다. "로그인 상태 유지" 화면에서는 예를 누르고, 계정 고르기 화면에서는 저장된 아이디의 타일을 누른다.
+
+- 도구의 인자는 `site`(로그인 화면의 호스트, 예: `login.example.invalid`, 또는 주소)와 `handle`(저장된 로그인의 핸들) 둘뿐이다. 둘 다 주면 `handle`이 앞선다. 선택자, 좌표, 넣을 글자는 받지 않는다.
+- 도구는 Hermes 본체의 저장된 로그인 목록에서 로그인을 찾는다. 그래서 Hermes vault와 Hermes에 연결된 비밀번호 관리 앱(예: Bitwarden)의 로그인을 쓴다. Aside 금고에만 있는 로그인은 이 도구가 아니라 Aside 브라우저가 채운다.
+- 비밀번호와 코드는 Hermes 본체의 `browser_vault` `fill`과 `enter_code`로만 페이지에 들어간다. 플러그인은 이 값을 읽지 않는다. 아이디는 비밀이 아니므로 플러그인이 직접 넣고, 결과와 기록에는 가린 꼴만 남긴다.
+- 플러그인은 페이지의 호스트가 로그인의 저장 주소와 같을 때만 아이디를 넣는다. 페이지가 다른 호스트로 넘어가면 그 페이지에서는 아무것도 넣거나 누르지 않는다. 페이지 주소가 저장 주소가 아니고 호스트도 다르면 `origin_mismatch`로 멈춘다.
+- 한 번의 호출에는 시간 상한이 있다. 설정 `login_timeout_seconds`이고, 기본 90초이며 20 이상 300 이하의 정수를 받는다. 아래 승인을 기다린 시간은 세지 않는다.
+- `ok`가 아닌 끝에서는 페이지의 비밀번호 칸과 코드 칸을 비운다.
+
+결과에는 `success`(참/거짓), `outcome`, `final_url`(끝난 뒤 주소에서 쿼리, 조각, 사용자 정보를 뗀 것)만 있다. 화면 글, 입력칸 값, 가리지 않은 아이디는 들어가지 않는다.
+
+| `outcome` | 뜻 | 할 일 |
+|---|---|---|
+| `ok` | 로그인했다 | 없음 |
+| `no_login` | 그 사이트나 핸들에 저장된 로그인이 없다 | 사이트 로그인 요청으로 받는다 |
+| `ambiguous` | 그 사이트에 로그인이 여럿이다. 아무것도 넣지 않았다 | `candidates`(가린 아이디와 핸들) 가운데 하나의 핸들로 다시 부른다 |
+| `origin_mismatch` | 페이지가 저장된 사이트가 아니다 | 맞는 로그인 화면을 연다 |
+| `no_field` | 로그인 칸을 찾지 못했다(예: 프레임 안의 로그인 칸은 지원하지 않는다) | 아래 사이트 힌트가 도움이 될 수 있다 |
+| `needs_human` | 사람이 해야 한다. `human_check`가 까닭을 말한다: `captcha`(보안 문자), `device_approval`(휴대폰 승인 대기, 코드 칸 없음), `code_without_key`(코드 칸이 나왔지만 저장된 2차 인증 키가 없음), `unknown`(그 밖) | 아래 "사람이 풀어야 하는 확인 문제가 나올 때". 코드는 `secure_input_enter_code`로 받는다 |
+| `rejected` | 사이트가 로그인을 거절했다(제출한 뒤에도 비밀번호나 코드 화면이 그대로) | 사용자에게 알린다. 되풀이해 다시 부르지 않는다 |
+| `refused` | 여기서는 이 로그인을 쓸 수 없다. `reason`: `scope`, `approval_denied`, `approval_timeout`, `store_disabled`, `config_error` | 아래 "저장된 로그인을 쓸 수 있는 곳과 승인", "저장 위치 제한" |
+| `timeout` | `login_timeout_seconds`를 넘었다 | 다시 부르거나 설정을 올린다 |
+
+**사이트 힌트(`login_hints`).** 도구가 읽지 못하는 사이트에는 플러그인 설정으로 힌트를 줄 수 있다. 도구 인자가 아니므로 에이전트는 힌트를 정할 수 없다. 사이트 주소(`https://host[:port]`)마다 `identifier_selector`, `next_selector`, `submit_selector`(CSS 선택자, 1자에서 200자), `success_url_pattern`(정규식, 1자에서 200자. 끝난 뒤 주소가 맞을 때만 `ok`), `allow_new_password`(`true`이면 `autocomplete="new-password"` 비밀번호 칸도 쓴다)를 적는다. 비밀번호가 들어갈 칸은 그래도 Hermes 본체가 고른다. 지어낸 예:
+
+```bash
+hermes config set plugins.entries.secure-input.settings.login_hints '{"https://login.example.invalid": {"identifier_selector": "#user", "submit_selector": "button[type=submit]"}}'
+```
+
+틀린 사이트 항목은 그 항목만 빠지고, Hermes 로그에 항목 번호와 칸 이름만 적힌 경고가 한 줄 남는다. 표가 아닌 값은 통째로 무시하고 경고 한 줄을 남긴다.
+
+### 저장된 로그인을 쓴 기록
+
+저장된 로그인을 채우려 할 때마다(성공, 거절, 실패 모두) 플러그인은 대화 프로필의 감사 로그에 `login_use` 줄 하나를 쓴다(아래 "기록"). `secure_input_login`, 핸들을 준 `secure_input_enter_code`, 에이전트가 직접 부른 `browser_vault`의 `fill`이나 `enter_code`(막혔거나, 막기를 끈 곳에서 지나간 것)가 모두 들어간다. 예약 작업도 같은 방식으로 작업 이름과 함께 남는다.
+
+기록되지 않는 것: 저장된 결제 카드와 주소 채우기, `list`, `save_login`, `unlock`, Aside 브라우저의 자동 입력, 스크립트가 키체인이나 금고에서 직접 읽는 것, 사람이 브라우저에 직접 넣는 것. 모두 이 플러그인을 거치지 않는다.
+
+보는 곳:
+
+- `!secure-input list`의 답에서 로그인 줄 끝에 "마지막 사용 2026-12-06 16:37, 최근 30일 2회" 또는 "사용 기록 없음"이 붙는다. 성공(`ok`)한 줄만 센다. 기록 줄과 로그인은 저장 위치, 사이트, 가린 아이디로 맞추므로, 한 사이트에 가린 꼴이 같은 로그인이 둘이면 두 로그인이 같은 수를 보인다.
+- 최근 30일에 거절된 시도가 있으면 맨 위에 까닭별 건수가 한 줄로 나온다. 예: "거절된 시도 2건(최근 30일): 쓸 수 없는 곳에서 1건, 직접 채우려 해서 막음 1건." 기록을 시작한 지 30일이 안 됐으면 "최근 30일 횟수는 기록을 시작한 2026-12-06부터 셉니다."가 이어진다.
+- `!secure-input log <사이트>`는 그 호스트와 하위 도메인의 줄을 최신순으로 20건까지 보인다. 한 줄에는 시각, 결과, 시킨 곳(예약 작업 이름이나 채팅 사용자 id), 가린 아이디, 들어온 길이 있다. 칸을 비우지 못한 줄에는 "입력칸을 비우지 못함(비밀번호가 페이지에 남았을 수 있음)"이 붙는다. 그 사이트의 쓸 수 있는 곳과 승인을 바꾼 일, 세션을 지운 일도 같은 목록에 나온다. 사이트 없이 `!secure-input log`를 보내면 모든 사이트를 보인다. 답은 모델을 거치지 않고 대화에 바로 올라간다.
+
+줄을 쓰지 못해도 로그인과 그 결과는 바뀌지 않는다.
+
+### 저장된 로그인을 쓸 수 있는 곳과 승인
+
+저장된 로그인마다 쓸 수 있는 곳(채팅 사용자, 예약 작업)을 적어 둘 수 있다. 적히지 않은 곳에서 쓰려 하면 값을 풀기 전에 거절하고 아무것도 채우지 않는다. 웹 페이지에 심긴 지시에 속은 에이전트가 관계없는 곳에 로그인하는 것을 막는 장치다.
+
+- 쓸 수 있는 곳은 `<프로필 폴더>/secure-input/login-scopes.json`(주인만 읽고 쓰는 권한)에 둔다. 이 파일에는 값이 없고, 로그인은 저장 위치, 사이트, 아이디의 해시로 찾는다.
+- 쓸 수 있는 곳을 정하지 않은 로그인은 설정 `login_scope_default`를 따른다. `open`(기본)이면 0.6.1처럼 어디서든 쓰고, `closed`면 거절한다. 그 밖의 값은 `closed`로 보고 경고 한 줄을 남긴다.
+- 이 플러그인의 페이지로 Hermes vault에 새로 저장한 로그인은 그 요청을 만든 채팅 사용자를 처음 쓸 수 있는 곳으로 적는다(요청에 사용자 id가 있을 때만). 덮어쓰기는 쓸 수 있는 곳을 그대로 둔다.
+- 확인은 `secure_input_login`, 핸들을 준 `secure_input_enter_code`, 막기를 끈 곳에서 에이전트가 직접 부른 `browser_vault` `fill`이나 `enter_code`에서 돈다. 거절되면 `refused`와 `reason` `scope`로 끝나고, `login_use` 줄 하나를 쓰고, 대화에 사이트만 적은 한 줄을 올린다. **대화가 없는 호출(예약 작업 등)은 Slack 알림이 없다.** 그 거절은 기록과 `!secure-input list`, `!secure-input log` 맨 위의 "거절된 시도" 줄에만 보인다.
+
+명령(대화에 바로 답한다. 에이전트 도구에는 쓸 수 있는 곳이나 승인을 바꾸는 인자가 없다):
+
+```text
+!secure-input scope
+!secure-input scope apply
+!secure-input scope login.example.invalid allow user me
+!secure-input scope login.example.invalid allow job example-job
+!secure-input scope login.example.invalid deny user slack:UEXAMPLE1
+!secure-input scope login.example.invalid clear
+!secure-input approval login.example.invalid on
+```
+
+- `scope`는 로그인마다 쓸 수 있는 곳과 승인 필요 여부를 보이고, 정하지 않은 로그인에는 제안을 보인다. 제안은 명령을 친 사용자와, 기록상 그 로그인을 쓴 예약 작업이다. 거절된 시도는 제안에 넣지 않는다. `scope apply`는 보인 제안을 한 번에 확정한다.
+- `allow`와 `deny`는 사용자(`me`, 또는 `<플랫폼>:<사용자 id>`)나 예약 작업(이름)을 더하고 뺀다. `clear`는 정하지 않은 상태로 되돌린다. 한 사이트에 로그인이 여럿이면 `--login <번호>`를 붙인다. 번호가 없으면 번호 붙은 후보를 보이고 아무것도 바꾸지 않는다.
+- **설정 `owners`**는 무엇을 바꾸는 명령(`scope apply`, `allow`, `deny`, `clear`, `approval`)과 `logout`을 쓸 수 있는 사람을 정한다. `"<플랫폼>:<사용자 id>"` 목록으로 적는다. 예: `hermes config set plugins.entries.secure-input.settings.owners '["slack:UEXAMPLE1"]'`. 없으면 이 프로필과 대화하는 누구나 쓴다. 값이 틀리면(목록이 아님, 빈 목록, 꼴이 틀린 항목) 아무도 바꾸거나 지우거나 승인할 수 없고, 명령은 설정이 틀렸다고 답한다. 보기만 하는 명령(`scope`, `list`, `log`)은 누구나 쓴다.
+
+**승인.** `!secure-input approval <사이트> on`으로 로그인을 승인 필요로 둔다. 그 로그인을 대화에서 쓰기 전에 Hermes가 그 대화에 "저장된 로그인 사용 승인: `<호스트>` 아이디 `<가린 아이디>`" 승인 버튼을 띄운다.
+
+- 버튼은 180초 기다린다. 그 안에 답이 없으면 `approval_timeout`, 거절하면 `approval_denied`다. 한 번의 승인은 그 한 번의 호출에만 쓰이고, 다음 로그인은 다시 묻는다.
+- `owners`가 있으면 그 턴을 시킨 사람이 `owners`에 있을 때만 묻는다. 없으면 묻지 않고 `approval_denied`로 거절한다.
+- 예약 작업에는 묻지 않는다. 그 로그인의 쓸 수 있는 곳에 적힌 작업은 승인 없이 지나가고, 그 밖의 작업은 거절된다.
+- **승인 버튼을 누를 수 있는 사람**: 그 대화에 들어온 누구나, 그리고 그 턴을 시킨 사용자와 Hermes 관리자다. 누가 눌렀는지는 플러그인이 아니라 Hermes 본체가 본체 설정 `approvals.approvers`(기본 `["*"]`, 대화의 모든 사람)로 확인한다. 한 사람만 누르게 하려면 `approvals.approvers`를 그 사람으로 좁힌다. 이 설정은 이 플러그인만이 아니라 Hermes 본체의 모든 승인에 걸린다.
+
+### 남은 세션과 지우기
+
+로그인한 뒤 그 사이트의 세션은 브라우저 쿠키에 남는다. `!secure-input list`에는 "남은 세션" 덩어리가 붙는다.
+
+- 로그인이 저장된 사이트마다 Aside 브라우저 프로필별 쿠키 수와 가장 늦은 만료. 쿠키 값은 읽지 않는다.
+- 설정 `session_files`에 적은 쿠키 파일(스크립트가 저장한 파일)의 파일 이름과 저장 시각.
+- Hermes 본체 브라우저가 고정 프로필 폴더(본체 설정 `browser.user_data_dir`)를 쓰면 "쿠키가 보관됩니다" 한 줄.
+- 목록은 Aside의 쿠키 파일을 읽으므로, 브라우저가 방금 받은 쿠키는 Aside가 그 파일에 쓴 뒤에야 보인다. 측정에서는 3초에서 25.7초까지 걸렸다.
+
+`!secure-input logout <사이트> [--confirm]`은 그 사이트의 세션을 지운다. 명령으로만 쓰고, 세션을 지우는 에이전트 도구는 없다.
+
+- 모든 Aside 브라우저 프로필에서 그 사이트의 쿠키를 지우고 프로필별로 지운 수를 답한다. 저장된 로그인은 지우지 않는다. 그 사이트에 저장된 로그인이 남아 있으면 답 끝에 저장소별 개수가 한 줄로 나온다.
+- 쿠키의 호스트가 사이트의 호스트나 그 하위 도메인이면 맞고, 사이트 상위 도메인의 도메인 쿠키(점으로 시작)도 맞는다. 그래서 `logout app.example.com`은 `.example.com` 쿠키도 지우고, 답은 `example.com`과 그 개수를 적고 같은 도메인의 다른 사이트도 다시 로그인해야 할 수 있다고 알린다. 아래 미리 보기에도 같은 줄이 나온다.
+- **한계**: 다른 도메인의 로그인 제공자(통합 로그인)로 로그인하는 사이트는 제공자 쪽 쿠키가 남아 비밀번호 없이 다시 로그인될 수 있다. 제공자 사이트도 따로 `logout`한다.
+- `session_files`에 그 사이트의 쿠키 파일이 있으면 `--confirm` 없는 `logout`은 아무것도 지우지 않고, 지울 것과 그 파일을 쓰는 예약 작업을 보여 준다. `--confirm`을 붙이면 쿠키를 지우고 그 파일을 휴지통(`~/.Trash`)으로 옮긴다. 같은 이름의 파일은 덮어쓰지 않는다. 그 파일을 쓰는 작업은 다시 로그인할 때까지 멈춘다.
+- 설정 `aside_cookie_logout`을 `false`로 두면 Aside 쿠키를 지우지 않는다(목록은 그대로 센다).
+- `owners`가 있으면 그 사용자만 `logout`을 쓴다. 파일 이름과 작업 이름을 보이므로 `--confirm` 없는 미리 보기도 같다. 다른 사람은 "이 명령으로 지우는 일은 설정 owners 에 적힌 사용자만 할 수 있습니다. 아무것도 지우지 않았습니다."를 받는다.
+- 다른 Aside 작업이 금고 화면 잠금을 30초 넘게 잡고 있으면 아무것도 지우지 않고 다시 부르라고 답한다.
+
+지어낸 `session_files` 예. `path`는 절대 경로이고(`~` 허용), `jobs`는 빼도 된다:
+
+```bash
+hermes config set plugins.entries.secure-input.settings.session_files '[{"id": "example-cookies", "path": "~/example-job/cookies.json", "site": "app.example.invalid", "jobs": ["example-job"]}]'
+```
+
+틀린 항목은 그 항목만 빠지고 번호와 칸 이름만 적힌 경고가 한 줄 남는다. 같은 `id`가 다시 나오면 뒤의 항목을 뺀다.
+
+### 저장 위치 제한(`enabled_stores`)
+
+설정 `enabled_stores`는 한 프로필에서 이 플러그인과 Hermes 본체의 로그인 도구가 쓸 저장 위치를 좁힌다. 저장 위치 이름의 목록을 받는다: `hermes_vault`, `aside_vault`, `env`, `keychain`과 Hermes에 연결한 비밀번호 관리 앱 이름(예: `bitwarden`, `onepassword`). Hermes 본체가 자기 금고를 부르는 이름 `local`은 받지 않으니 `hermes_vault`로 적는다. 설정이 없으면 지금처럼 모든 저장 위치를 쓴다. 요청마다 다시 읽으므로 게이트웨이를 다시 시작하지 않는다.
+
+예: 로그인을 Aside 금고에만 두는 팀.
+
+```bash
+hermes config set plugins.entries.secure-input.settings.enabled_stores '["aside_vault"]'
+```
+
+- 사이트 로그인 요청에는 Aside 금고 줄 하나만 켜진 채 고정돼 나온다. 이 컴퓨터에서 Aside 금고를 쓸 수 없으면 요청을 만들지 않는다. Hermes vault에 대신 저장하지 않는다.
+- API 키와 키체인 비밀번호 요청은 링크를 만들지 않고, 그 종류가 이 프로필에서 꺼져 있다고 답한다.
+- `!secure-input list`에는 Aside 금고 줄만 있고 다른 프로필의 건수도 없다.
+- 목록 밖 저장 위치를 지정한 요청은 링크를 만들기 전에 거절한다.
+- 설정 `aside_vault_enabled: false`는 `enabled_stores`에 있어도 Aside 금고를 끈다.
+
+**이 설정에 오타가 나면 그 프로필에서 저장된 로그인을 쓰는 일(예약 작업 포함)이 설정을 고칠 때까지 멈추고, 막는 답이 고칠 설정 이름을 말한다.** 틀린 값(목록이 아님, 빈 목록, 모르는 이름)은 모든 저장 위치로 돌아가지 않는다. 모든 요청, 목록, 금고 열기, 코드 도구가 "설정 오류"와 설정 이름 `enabled_stores`를 답하고, Hermes 본체 `browser_vault`의 `list`, `fill`, `save_login`, `enter_code`도 막힌다. 좁히려고 넣은 설정이 틀렸을 때 모두 허용하면 좁히려던 뜻과 반대가 되기 때문이다.
+
+**`hermes_vault`가 설정에 없으면 비밀번호 관리 앱이 남아 있어도 본체 `browser_vault`의 `list`, `fill`, `save_login`, `enter_code`가 막히고, 남은 저장 위치의 로그인은 `secure_input_login`과 `secure_input_enter_code`로 쓴다.** 플러그인은 본체가 그 호출에 어느 저장 위치를 쓸지 가를 수 없으므로 막는다. 이 막기는 `intercept_core_*` 설정과 상관없이 돈다. `secure_input_login`과 `secure_input_enter_code`는 로그인의 저장 위치를 먼저 보고, 목록 밖 저장 위치의 로그인은 `refused`/`store_disabled`(설정이 틀리면 `config_error`)로 거절한다.
+
 ### 사람이 풀어야 하는 확인 문제가 나올 때
 
-플러그인에는 스킬 두 개가 들어 있다. `secure-input:human-check`는 로그인이나 작업이 막혔을 때 에이전트가 할 일을 적는다. `secure-input:saved-credentials`는 무엇이 저장돼 있는지(몇 개, 어느 사이트, 어느 저장소)를 묻는 질문에 읽기 전용 목록 조회로 값 없이 답하는 법을 적는다. 두 스킬은 플러그인이 켜져 있는 동안 에이전트의 스킬 목록에 보이고, `~/.hermes/skills/`에 복사되지는 않는다.
+플러그인에는 스킬 두 개가 들어 있다. `secure-input:human-check`는 저장된 로그인으로 로그인하는 법과, 로그인이나 작업이 막히거나 거절됐을 때 에이전트가 할 일을 적는다. `secure-input:saved-credentials`는 무엇이 저장돼 있는지(몇 개, 어느 사이트, 어느 저장소)와 누가 저장된 로그인을 썼는지를 묻는 질문에 값 없이 답하는 법을 적는다. 두 스킬은 플러그인이 켜져 있는 동안 에이전트의 스킬 목록에 보이고, `~/.hermes/skills/`에 복사되지는 않는다.
 
 - 비밀번호, API 키, 일회용 코드가 없거나 금고나 키체인이 잠겨 있으면: 에이전트는 이 플러그인의 도구를 쓴다. 값은 링크 페이지로만 오가고 채팅에는 나오지 않는다.
 - 에이전트가 풀면 안 되는 확인 문제(보안 문자, 그림이나 영수증 문제, 휴대폰으로 찍을 QR 코드)가 나오면: 에이전트는 문제 부분만 캡처해 `hermes send`로 같은 채팅에 올리고, 페이지를 연 채 기다린다. 사용자가 채팅에 답을 쓰면 에이전트가 입력하고 로그인을 마친다. 캡처에는 비밀번호 칸이 들어가지 않는다.
@@ -780,6 +933,31 @@ hermes config set plugins.entries.secure-input.settings.submit_timeout_seconds 6
 - 긴 시한을 쓰려면 같은 프로필에서 도구 호출 시한도 함께 올린다. 예: `hermes config set timeouts.tools.sequential_call 900`.
 - `!secure-input` 명령으로 띄운 요청은 도구 호출이 아니라서 이 시한이 걸리지 않고 경고도 남지 않는다.
 
+## 0.6.x에서 0.7.0으로 올리기
+
+내려받은 폴더를 새로 받은 뒤(`git -C ~/hermes-secure-input pull`) 게이트웨이를 다시 시작한다(`hermes gateway restart`). 그래야 새 도구 `secure_input_login`과 새 명령이 보인다. 달라지는 것은 이렇다.
+
+- **에이전트가 저장된 로그인을 `browser_vault fill`로 직접 채우는 호출은 기본으로 막힌다.** 에이전트는 대신 `secure_input_login`을 부른다. 결제 카드와 주소는 그대로 `browser_vault fill`로 채운다. 막기를 끄려면 `hermes config set plugins.entries.secure-input.settings.intercept_core_fill false`를 실행한다. 그때도 로그인마다 쓸 수 있는 곳은 그대로 적용된다(위 "Hermes 본체의 입력 방식 가로채기").
+- **Aside 금고 줄이 켜진 채로 시작하는 로그인 요청은 링크를 만들기 전에 금고 잠금을 확인한다.** 그만큼 링크가 늦게 뜨고, 열린 금고 계정이 없으면 링크를 만들지 않는다(위 "Aside 금고에 로그인 저장하기"의 "링크를 만들기 전의 잠금 확인").
+- **입력 페이지에서 고칠 수 없는 저장 위치 실패는 이제 요청을 바로 끝낸다.** 0.6.x까지는 요청이 열린 채로 남았고, 페이지가 원인을 고친 뒤 다시 보내라고 했다. 이제 페이지는 "저장하지 못했습니다"를 보이고, 원인을 고친 뒤 새 링크를 요청한다. 페이지가 열려 있는 동안의 실패한 제출은 이제 Slack 링크 메시지에 사유와 남은 시도 횟수로 보인다.
+- `!secure-input login`도 에이전트의 요청처럼 Aside 금고 줄을 낸다.
+- 옮길 것은 없다. 기본값 `login_scope_default: open`에서는 쓸 수 있는 곳을 정하지 않은 로그인을 지금처럼 어디서든 쓴다. 아래 새 설정은 모두 선택이다.
+
+### 0.7.0에서 새로 생긴 설정
+
+모든 설정은 대화 프로필의 `plugins.entries.secure-input.settings.<이름>`에 두고, 부를 때마다 다시 읽으므로 게이트웨이를 다시 시작하지 않는다. 링크를 만들기 전의 Aside 잠금 확인과 링크 메시지의 실패한 제출 줄에는 설정이 없다.
+
+| 설정 | 기본값 | 틀린 값일 때 |
+|---|---|---|
+| `intercept_core_fill` | 켜짐 | `false`가 아니면 모두 켜짐으로 본다(경고 없음) |
+| `login_timeout_seconds` | 90(20 이상 300 이하의 정수) | 90을 쓰고 Hermes 로그에 경고 한 줄 |
+| `login_hints` | 없음 | 틀린 사이트 항목만 빼고 번호와 칸 이름만 적은 경고 한 줄. 표가 아니면 통째로 무시하고 경고 한 줄 |
+| `login_scope_default` | `open`(`open` 또는 `closed`) | `closed`로 보고 경고 한 줄 |
+| `owners` | 없음: 이 프로필과 대화하는 누구나 | 아무도 쓸 수 있는 곳과 승인을 바꾸거나, 승인하거나, `logout`할 수 없다. 명령은 설정이 틀렸다고 답한다 |
+| `session_files` | 없음 | 틀린 항목만 빼고 번호와 칸 이름만 적은 경고 한 줄. 같은 `id`가 다시 나오면 뒤의 항목을 뺀다 |
+| `enabled_stores` | 없음: 모든 저장 위치 | 닫힌다. 모든 요청, 목록, 금고 열기, 코드 도구가 거절하며 `enabled_stores`를 말하고, 본체 `browser_vault`의 `list`, `fill`, `save_login`, `enter_code`도 막힌다 |
+| `aside_cookie_logout` | 켜짐 | `false`가 아니면 모두 켜짐으로 본다(경고 없음) |
+
 ## 보안: 값이 지나가는 길
 
 값이 지나가는 길과 구간마다 누가 값을 볼 수 없는지는 아래와 같다.
@@ -799,7 +977,7 @@ Slack으로 가는 것과 가지 않는 것은 이렇다.
 
 AI 모델이 보는 것과 보지 않는 것은 이렇다.
 
-- 이 플러그인이 모델에게 주는 것: 결과 상태, 요청 번호, 종류, 이름표, 저장한 프로필, 저장 위치마다의 결과, 변수 이름이나 사이트 주소나 키체인 항목 이름(service), vault 항목 핸들, 안내 문장. vault 항목 핸들은 저장된 로그인 항목을 가리키는 이름표다. 이 플러그인 전용 항목이면 키체인 계정 이름(고정값 `hermes-secure-input`)도 준다. 허용 목록 항목이면 그 항목의 `id`와 `label`을 준다(도구 설명에는 `used_by`도 있다). Aside 금고에 관해서는 금고 계정마다 8자 식별자, 브라우저 프로필 이름, 동기화가 켜져 있는지, 그 사이트의 항목 수를 주고, 잠금 해제 뒤에는 키체인 값과 링크 가운데 무엇으로 열었는지(`via`)를 준다. 도구 `secure_input_inventory`는 목록 명령의 답에 든 사실을 자료로 주고, 로그인마다 아이디 종류와 저장한 시각을 더 준다(아래 "저장된 자격증명 목록 보기").
+- 이 플러그인이 모델에게 주는 것: 결과 상태, 요청 번호, 종류, 이름표, 저장한 프로필, 저장 위치마다의 결과, 변수 이름이나 사이트 주소나 키체인 항목 이름(service), vault 항목 핸들, 안내 문장. vault 항목 핸들은 저장된 로그인 항목을 가리키는 이름표다. 이 플러그인 전용 항목이면 키체인 계정 이름(고정값 `hermes-secure-input`)도 준다. 허용 목록 항목이면 그 항목의 `id`와 `label`을 준다(도구 설명에는 `used_by`도 있다). Aside 금고에 관해서는 금고 계정마다 8자 식별자, 브라우저 프로필 이름, 동기화가 켜져 있는지, 그 사이트의 항목 수를 주고, 잠금 해제 뒤에는 키체인 값과 링크 가운데 무엇으로 열었는지(`via`)를 준다. 도구 `secure_input_inventory`는 목록 명령의 답에 든 사실을 자료로 주고, 로그인마다 아이디 종류와 저장한 시각을 더 준다(아래 "저장된 자격증명 목록 보기"). 도구 `secure_input_login`은 `success`, `outcome`, 쿼리를 뗀 끝난 뒤 주소만 주고, 결과에 따라 `human_check`, `reason`, `candidates`(핸들과 가린 아이디)를 더 준다.
 - 이 플러그인이 모델에게 주지 않는 것: 값, 가리지 않은 로그인 아이디(목록은 가려서만 준다), 링크 주소, 허용 목록 항목의 가리지 않은 키체인 계정 이름(account. 목록은 가려서만 준다), Bitwarden 세션 토큰, Aside 금고 계정의 이메일 주소와 실제 id.
 - 다만 Hermes 본체는 저장된 로그인 목록을 보여 줄 때 로그인 아이디를 함께 보여 준다. 그래서 에이전트는 vault에 저장된 로그인 아이디를 볼 수 있다. 비밀번호와 인증 앱 설정 키는 그 목록에 나오지 않는다.
 - 저장된 로그인으로 로그인 화면을 채울 때도 비밀번호는 Hermes가 화면에 직접 넣는다. 그 비밀번호는 모델에게 보이지 않는다.
@@ -885,7 +1063,7 @@ Funnel은 값을 입력할 기기를 tailnet에 넣을 수 없을 때만 쓴다.
 - Hermes 컴퓨터 한 대를 여러 사람이 쓰면, 다른 사람이 쓰는 프로필에는 터미널 도구와 코드 실행 도구를 주지 않는다. 그러면 그 프로필은 플러그인의 도구로만 키체인에 닿고, 플러그인은 요청한 프로필의 키체인 파일만 연다. 사람마다 완전히 나누려면 사람마다 macOS 사용자 계정을 따로 둔다.
 - 터미널 도구를 쓸 수 있는 에이전트는 `security` 명령으로 키체인 항목을 직접 읽고 덮어쓸 수 있다. 같은 에이전트는 설정 파일의 `keychain_items`도 스스로 고칠 수 있다. 허용 목록이 막는 것은 에이전트가 이 플러그인의 도구에 다른 항목의 이름을 넘기는 경우뿐이다. 예를 들어 웹 페이지의 글에 속아 엉뚱한 이름을 넘기는 경우다.
 - 기존 키체인 항목에 저장하면 그 항목의 예전 값은 되돌릴 수 없다. 플러그인은 예전 값을 따로 보관하지 않는다.
-- 한국어 라벨만 붙은 일회용 코드 입력칸은 Hermes가 코드 칸으로 인식하지 못할 수 있다(예: 네이버의 "일회용 번호" 칸). 그러면 링크는 오지 않는다. 에이전트는 코드를 채팅으로 묻지 않는다. 에이전트는 이 사이트의 코드 칸은 자동 입력이 되지 않는다고 알린 뒤, 코드가 필요 없는 다른 로그인 방법을 쓰거나 로그인을 멈춘다. 이 플러그인의 로그인 요청 도구 설명에는, 일회용 번호로 로그인하는 방식이나 QR 방식이 따로 있는 사이트에서는 아이디와 비밀번호 방식을 쓰라는 문장이 늘 들어 있다. 플러그인이 로그인 화면을 보고 판단하는 것은 아니다.
+- `secure_input_login`은 한국어 이름표만 붙은 일회용 코드 칸에 Hermes에게 코드 입력을 맡기기 전에 `autocomplete="one-time-code"`를 붙여 Hermes가 그 칸을 알아보게 한다. 이것은 플러그인의 시험 페이지에서만 확인했고 실제 사이트에서는 확인하지 않았다. 이 도구를 거치지 않으면, 한국어 라벨만 붙은 일회용 코드 입력칸은 Hermes가 코드 칸으로 인식하지 못할 수 있다(예: 네이버의 "일회용 번호" 칸). 그러면 링크는 오지 않는다. 에이전트는 코드를 채팅으로 묻지 않는다. 에이전트는 이 사이트의 코드 칸은 자동 입력이 되지 않는다고 알린 뒤, 코드가 필요 없는 다른 로그인 방법을 쓰거나 로그인을 멈춘다. 이 플러그인의 로그인 요청 도구 설명에는, 일회용 번호로 로그인하는 방식이나 QR 방식이 따로 있는 사이트에서는 아이디와 비밀번호 방식을 쓰라는 문장이 늘 들어 있다. 플러그인이 로그인 화면을 보고 판단하는 것은 아니다.
 - 같은 macOS 사용자로 도는 프로그램은 열려 있는 키체인과 `.env` 파일에 닿고(위 항목들), Aside 앱을 거쳐 열려 있는 Aside 금고도 쓸 수 있다. 이 플러그인은 그것을 막지 못한다.
 - Bitwarden 금고가 열려 있는 동안, 곧 금고를 연 때와 Hermes가 마지막으로 그 금고에서 읽은 때 가운데 늦은 때부터 30분이 지날 때까지, 돌고 있는 Hermes 프로세스 안의 그 프로필의 모든 대화가 그 Bitwarden 계정의 어느 항목이든 꺼낼 수 있다(위 "Bitwarden 금고 열기").
 - Bitwarden CLI(`bw`)는 값을 환경 변수로 받는다. 그래서 `bw login --apikey`가 도는 동안에는 개인 API 키의 두 값(`BW_CLIENTID`, `BW_CLIENTSECRET`)이, `bw unlock`이 도는 동안에는 마스터 비밀번호가 그 `bw` 프로세스의 환경 변수에 있다. 같은 macOS 사용자로 도는 프로그램은 그동안 그 프로세스의 환경을 볼 수 있다(예: `ps -E`). 명령 인자에는 값이 없다. Bitwarden CLI가 다른 길을 주지 않으므로 이 플러그인은 이것을 막지 못한다. Hermes 본체도 `bw unlock`에 같은 방식으로 값을 넘긴다.
@@ -898,6 +1076,10 @@ Funnel은 값을 입력할 기기를 tailnet에 넣을 수 없을 때만 쓴다.
 - Aside가 다른 때(예: 스스로 로그인을 채울 때) 남기는 캐시 파일과, 플러그인의 동작이 시작되기 전부터 있던 캐시 파일은 플러그인이 지우지 않는다.
 - 같은 아이디의 로그인이 있는지 보려고 플러그인은 Aside 금고 화면의 검색창에 사이트의 호스트 이름을 넣는다. 그 호스트 이름은 Aside 방문 기록에 남는다. 비밀번호와 아이디는 검색창에 넣지 않는다.
 - 저장한 값이 Aside의 `Sessions` 폴더 파일에서 보이면, 브라우저가 쓰는 파일이라 플러그인은 그 파일을 지우지 않는다. 그때 결과에 "Aside 브라우저의 세션 파일에 이번에 넣은 값이 남아 있을 수 있습니다."가 붙는다.
+- 로그인마다 쓸 수 있는 곳, 승인, `owners`, `enabled_stores`는 실수와 웹 페이지에 심긴 지시에 속은 에이전트를 막는다. 같은 macOS 사용자로 도는 프로그램(에이전트의 터미널 도구 등)은 막지 못한다. 그런 프로그램은 범위 파일(`secure-input/login-scopes.json`), 설정 파일의 플러그인 설정, 감사 로그를 고칠 수 있고, 위에 적은 대로 저장 위치를 읽을 수 있으며, `session_files`에 적은 쿠키 파일도 읽을 수 있다. 에이전트에게 터미널 도구가 있으면 이 설정들은 그 에이전트를 믿는 만큼만 지켜 준다.
+- 사용 기록은 이 플러그인이나 Hermes 본체 `browser_vault`를 거친 사용만 남긴다. Aside 브라우저의 자동 입력, 스크립트가 키체인이나 금고에서 직접 읽는 것, 사람이 브라우저에 직접 넣는 것은 `login_use` 줄을 남기지 않는다.
+- 본체 설정 `approvals.approvers`를 좁히지 않으면 승인 버튼은 그 대화에 들어온 누구나 누를 수 있다(위 "저장된 로그인을 쓸 수 있는 곳과 승인").
+- `logout`은 사이트에 맞는 쿠키만 지운다. 다른 도메인의 로그인 제공자 쿠키는 남는다(위 "남은 세션과 지우기").
 - Slack 버튼 메시지를 보내는 데에는 Hermes 게이트웨이의 내부 기능을 쓴다. Hermes가 바뀌어 그 기능이 없어지면 버튼 대신 링크 주소가 들어간 일반 글 메시지가 간다. 그때도 값은 Slack으로 가지 않는다.
 
 ## 저장한 값 찾기와 지우기
@@ -977,7 +1159,8 @@ security delete-generic-password -s hermes-secure-input.tmp.0123456789ab -a herm
 - 금고 열기 도구(`secure_input_vault_unlock`)는 부를 때마다, 명령 `bitwarden-unlock`, `aside-unlock`으로 부른 때에도, 끝나면 대화의 프로필 로그에 금고 열기 줄(`vault_unlock`) 하나를 쓴다. `target`이 `bitwarden`도 `aside`도 아닌 호출(사유 `unknown_target`)만은 줄을 쓰지 않는다. `detail`에는 대상(`target`: `bitwarden` 또는 `aside`), Aside 금고 식별자 8자(`vault`, Bitwarden이거나 정할 수 없으면 `null`), 연 길(`via`: 키체인 값으로 열었으면 `keychain`, 링크를 썼으면 `link`, 그 밖이면 `null`), 도구 결과의 결과 낱말(`result`), 사유(`reason`)만 있다. 링크를 보냈으면 줄의 요청 번호가 그 링크 요청의 번호이고, 보내지 않았으면 `null`이다. 이 줄에는 링크 주소를 대신하는 식별값이 없다(`null`). 비밀번호, 금고 계정의 이메일과 실제 id, 키체인 항목 이름은 남지 않는다. 이 줄을 쓰지 못해도 도구 결과는 바뀌지 않는다.
 - 목록 조회(도구 `secure_input_inventory`나 명령 `list`. 위 "저장된 자격증명 목록 보기")는 부를 때마다 대화 프로필의 로그에 목록 조회 줄(`inventory`) 하나를 쓴다. 저장소 이름이나 사이트가 맞지 않아 거절된 조회도 한 줄을 쓴다. 받지 않는 옵션이 붙은 `list` 명령은 줄을 쓰지 않는다. 줄의 `detail`에는 네 칸만 있다. 어떻게 불렀는지(`entry`: `tool` 또는 `command`), 저장소나 사이트를 골랐는지(`filtered`: `true` 또는 `false`. 사이트 자체는 남지 않는다), 대화 프로필의 저장소 줄마다 이름, 상태, 건수(`stores`: `store`, `status`, `count`, Aside 금고 줄이면 8자 `vault`도. 거절된 조회면 빈 목록), 다른 프로필의 건수(`other_profiles`: 프로필마다 저장소별 `count`, 키체인 파일이면 `exists`)다. 사이트, 아이디(가린 것도), 변수 이름, 키체인 항목 이름은 남지 않는다. 이 줄의 요청 번호, 링크 주소를 대신하는 식별값, 목적 문구, 이름표는 `null`이다. 요청자는 도구면 에이전트, 명령이면 사용자다. 이 줄을 쓰지 못해도 결과는 바뀌지 않고, Hermes 로그에 경고가 한 줄 남는다.
 - 요청을 끝내는 줄(저장, 실패로 끝남, 만료, 취소)의 `detail.keychain_left`에는 그 요청의 앞선 시도까지 합쳐 키체인에 남았을 수 있는 것(`main_touched`, `main_created`, `tmp_left`)과 그 항목의 service가 남는다. 셋 가운데 하나도 없으면 이 칸은 없다. 이 칸에는 키체인 계정 이름을 넣지 않는다. 에이전트가 받는 도구 결과의 `keychain_left`도 같은 모양이다.
-- 절대 남지 않는 것: 값과 값의 길이, 사이트 로그인의 아이디, 링크 주소 자체, 암호화 열쇠, 암호문.
+- 저장된 로그인을 쓸 때마다 `login_use` 줄(위 "저장된 로그인을 쓴 기록"), 쓸 수 있는 곳이나 승인을 바꿀 때마다 `scope_change` 줄, `logout`마다 `session_logout` 줄 하나가 남는다. 이 줄에는 사이트, 가린 아이디, 결과, 시킨 곳이 있고 값은 없다.
+- 절대 남지 않는 것: 값과 값의 길이, 가리지 않은 사이트 로그인 아이디, 링크 주소 자체, 암호화 열쇠, 암호문.
 
 ## 문제 해결
 
@@ -1001,7 +1184,7 @@ security delete-generic-password -s hermes-secure-input.tmp.0123456789ab -a herm
 
 #### 키체인 저장 위치가 `keychain_locked`("키체인이 잠겨 있고 비밀번호가 바뀌어 스스로 열 수 없음")로 실패한다
 
-프로필의 키체인 파일이 잠겨 있고, 비밀번호가 처음 비밀번호가 아니다. 아무것도 쓰지 않았다. `!secure-input keychain-unlock`으로 열거나 에이전트에게 키체인을 열어 달라고 한 뒤, 같은 페이지에서 다시 보낸다. 키체인 저장 위치를 끄고 보낼 수도 있다. 위 "프로필 키체인과 그 비밀번호"를 본다.
+프로필의 키체인 파일이 잠겨 있고, 비밀번호가 처음 비밀번호가 아니다. 아무것도 쓰지 않았다. 요청에 쓸 수 있는 다른 저장 위치가 남아 있으면(API 키의 `.env`) 페이지는 열려 있다. `!secure-input keychain-unlock`으로 열거나 에이전트에게 키체인을 열어 달라고 한 뒤 같은 페이지에서 다시 보내거나, 키체인 저장 위치를 끄고 보낸다. 키체인이 그 요청이 쓸 수 있는 유일한 저장 위치였으면(키체인 비밀번호 요청) 요청은 "저장하지 못했습니다"로 바로 끝난다. 키체인을 연 뒤 새 링크를 요청한다. 위 "프로필 키체인과 그 비밀번호"를 본다.
 
 #### API 키 칸 아래에 "API 키에는 영문, 숫자, 기호, 공백만 넣을 수 있습니다."가 나온다
 
@@ -1059,6 +1242,14 @@ Hermes 컴퓨터가 값을 받았지만 켠 저장 위치에 하나도 쓰지 �
 
 플러그인이 꺼져 있거나, 그 대화의 프로필에 설치되지 않았거나, 게이트웨이를 다시 시작하지 않았다. 그 프로필을 대상으로 `hermes -p <프로필> plugins list --user`와 `hermes -p <프로필> tools list --platform slack`을 확인하고 게이트웨이를 다시 시작한다.
 
+#### 에이전트가 `browser_vault`가 막혔다고 한다("secure-input: browser_vault … is blocked here …" 또는 "설정 오류: … `enabled_stores` …")
+
+"secure-input: browser_vault fill is blocked here for a saved login"으로 시작하는 글은 0.7.0의 기본 막기다. 에이전트는 `secure_input_login`을 불러야 한다(위 "저장된 로그인으로 로그인하기"). `enabled_stores`를 말하는 글은 그 프로필의 저장 위치 목록에 `hermes_vault`가 없거나 목록이 틀렸다는 뜻이다. "설정 오류"라고 하면 `enabled_stores` 값을 고친다(위 "저장 위치 제한"). 고칠 때까지 그 프로필에서는 저장된 로그인을 쓸 수 없고, 예약 작업도 같다.
+
+#### 로그인이 `refused`로 끝나거나, 대화에 "… 저장된 로그인을 쓰려는 요청을 막았습니다 …"가 나온다
+
+이 대화나 작업에서 그 로그인을 쓸 수 없거나(`scope`), 승인이 거절됐거나 180초 안에 오지 않았거나(`approval_denied`, `approval_timeout`), 그 로그인의 저장 위치가 `enabled_stores`에 없다(`store_disabled`, `config_error`). `!secure-input scope`로 쓸 수 있는 곳을, `!secure-input log <사이트>`로 거절된 시도를 본 뒤 위 "저장된 로그인을 쓸 수 있는 곳과 승인"대로 바꾼다.
+
 #### Slack에 버튼 대신 링크 주소가 들어간 일반 글 메시지가 왔다
 
 플러그인이 Slack 버튼 메시지를 보내지 못해 일반 글 메시지로 대신 보냈다. 링크는 똑같이 쓸 수 있고, 값은 Slack으로 가지 않는다.
@@ -1070,7 +1261,8 @@ Hermes 컴퓨터가 값을 받았지만 켠 저장 위치에 하나도 쓰지 �
 - Bitwarden `needs_api_key`: Bitwarden CLI가 한 번도 로그인하지 않았고, 개인 API 키가 이 프로필의 키체인 파일에 없다. 링크는 보내지 않았다. 위 "Bitwarden 금고 열기"처럼 에이전트가 두 값을 받게 한다.
 - Bitwarden `login_failed`: 개인 API 키로 로그인하지 못했다. 두 키 값과 `bw config server`로 정한 서버 주소를 확인한다.
 - Bitwarden `unlock_failed`: Bitwarden이 마스터 비밀번호를 받아들이지 않았거나(사유 `bw_rejected`), Bitwarden CLI가 로그인되어 있지 않았다(사유 `not_logged_in`). `bw_rejected`이면 새 링크를 요청해 마스터 비밀번호를 다시 넣는다. `not_logged_in`이면 다시 요청한다. 다음 호출이 개인 API 키로 먼저 로그인한다.
-- Aside `vault_locked`: 저장할 때 Aside 금고가 잠겨 있었고, `aside_password_keychain_item`의 키체인 값으로 열리지 않았거나 그 설정이 없다. Aside 금고에는 아무것도 쓰지 않았다. 금고를 연 뒤(`!secure-input aside-unlock`) 다시 요청한다.
+- Aside `vault_locked`: 저장할 때 Aside 금고가 잠겨 있었고, `aside_password_keychain_item`의 키체인 값으로 열리지 않았거나 그 설정이 없다. Aside 금고에는 아무것도 쓰지 않았다. 켠 다른 저장 위치가 로그인을 받지 못했으면 요청은 바로 끝났다. 금고를 연 뒤(`!secure-input aside-unlock`) 새 링크를 요청한다.
+- Aside `aside_vault_locked`나 `aside_vault_state_unknown`(또는 답 "Aside 금고가 잠겨 있어 링크를 만들지 않았습니다…"): 링크를 만들기 전의 확인에서 열린 금고 계정이 없어 링크를 만들지 않았다. 금고를 연 뒤(`!secure-input aside-unlock`, 또는 에이전트가 `secure_input_vault_unlock`을 `target` `aside`로 부름) 다시 요청한다. `aside_busy`: 다른 금고 화면 작업이 끝나지 않았다. 잠시 뒤 다시 요청한다.
 - Aside `exists`: 고른 금고 계정에 같은 사이트, 같은 아이디의 항목이 이미 있고, 요청이 덮어쓰기를 허용하지 않았다. Aside 금고에는 아무것도 쓰지 않았다. 그 항목의 비밀번호를 바꾸려면 에이전트에게 덮어써도 된다고 알리고 다시 요청한다.
 - Aside `ambiguous`: 고른 금고 계정에 같은 사이트, 같은 아이디의 항목이 둘 이상 있다. Aside 금고에는 아무것도 쓰지 않았다. Aside 금고에서 남는 항목을 지운 뒤 다시 요청한다.
 - Aside `unknown`: 플러그인이 시간 안에 Aside 금고에서 이번 저장의 기록을 찾지 못해 로그인이 저장됐는지 알 수 없다. Aside 금고에서 직접 확인한다.
@@ -1083,6 +1275,8 @@ Hermes 컴퓨터가 값을 받았지만 켠 저장 위치에 하나도 쓰지 �
 ```bash
 ~/.hermes/hermes-agent/.venv/bin/python -m pytest tests -q
 ```
+
+시험을 돌려도 `~/Library/Keychains`의 실제 키체인 파일은 열지 않는다. 시험마다, 자식 프로세스까지 임시 키체인 폴더를 따로 쓴다.
 
 화면 빌드와 시험은 Node.js 22(`node --version` 출력 `v22.23.1`)와 npm 10.9.8에서 확인했다. 다른 주 버전은 확인하지 않았다. Node.js는 [Node.js 내려받기 페이지](https://nodejs.org/en/download)에서 설치한다.
 입력 페이지 화면을 고친 뒤에는 `ui/` 폴더에서 다시 빌드한다. 빌드 결과는 `secure_input/static/`에 쓰이고, 이 폴더를 함께 커밋한다.

@@ -1,0 +1,7 @@
+<!doctype html><html lang=ko><head><meta charset=utf-8><title>example login</title><script src="/common.js"></script></head><body>
+<div><label>Username <input id=u type=text name=user autocomplete=username></label>
+<label>Password <input id=p type=password name=pass autocomplete=current-password></label>
+<div id=err role=alert hidden></div><p>Press Enter to sign in</p></div>
+<script>$('#p').addEventListener('keydown', async (e) => { if (e.key !== 'Enter') return;
+  if (await post('login', {identifier: $('#u').value, password: $('#p').value})) home(); else fail(); });</script>
+</body></html>

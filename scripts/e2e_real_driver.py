@@ -41,6 +41,7 @@ _HERMES_AGENT = os.environ.get("SECURE_INPUT_HERMES_AGENT_DIR") or str(
 sys.path.append(_HERMES_AGENT)  # agent.vault_store for the read-back check (appended: never shadows the repo)
 
 from helpers.fake_tailscale import FakeTailscale  # noqa: E402
+from secure_input import storage  # noqa: E402
 from secure_input.launcher import start_request  # noqa: E402
 from secure_input.profiles import resolve_profile_home  # noqa: E402
 from secure_input.serve import ServeManager  # noqa: E402
@@ -113,6 +114,10 @@ def main() -> int:
 
     tmp = Path(tempfile.mkdtemp(prefix="si-e2e-"))
     try:
+        # The server's storage processes use a keychain folder in the temp folder, never ~/Library/Keychains
+        # (docs/protocol.md 8.2): a test runner's guard cannot see a server this driver starts.
+        (tmp / "keychains").mkdir()
+        storage.KEYCHAIN_DIR = str(tmp / "keychains")
         root = tmp / "hermes"
         for name in ("worker", "sage"):
             (root / "profiles" / name).mkdir(parents=True)

@@ -256,6 +256,10 @@ export default function App() {
           // retryable result, so the request ended (secure_input/server.py _apply_save). A keychain item may
           // have changed (main_touched), so the page cannot say the value was not sent (A.12, reader round 6, X1).
           end('result_unknown', undefined, open, keychainFacts())
+        } else if (e instanceof ApiError && e.code === 'store_failed') {
+          // The server ended the request: every store the value went to failed on the store's side (protocol 6.3).
+          const list = (Array.isArray(e.data?.stores) ? e.data.stores : []) as UnavailableStore[]
+          end('store_failed', undefined, open, { ...keychainFacts(), failedStores: list })
         } else if (e instanceof ApiError && TERMINAL.has(e.code)) {
           end(endReasonFor(e.code), e.serverMessage, open, keychainFacts())
         } else if (e instanceof ApiError && e.code === 'storage_failed' && e.data?.result_unknown === true) {

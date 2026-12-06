@@ -28,6 +28,7 @@ import subprocess
 from functools import partial
 from typing import Any, Callable, Optional
 
+from . import store_policy
 from .stores import keychain_file
 
 log = logging.getLogger(__name__)
@@ -127,7 +128,12 @@ def tool_vault_unlock(svc: Any, args: dict, *, task_id: Optional[str] = None,
     extra: dict = {"audit": info} if target == "aside" else {}
     raw = args.get("purpose")
     purpose = None
-    if "aside_vault" in args and args.get("aside_vault") is not None and target != "aside":
+    policy = svc.policy()  # docs/protocol.md 11.14: a wrong setting, or a vault this profile does not use
+    refused = store_policy.refusal(policy, AUDIT_KINDS[target][0], "금고를 열지 않았습니다")
+    if refused is not None:
+        out = _result(target, "failed", reason="config_error" if policy.state == "error" else "store_disabled",
+                      note=refused, **({"via": None} if target == "aside" else {}))
+    elif "aside_vault" in args and args.get("aside_vault") is not None and target != "aside":
         out = _result(target, "failed", reason="aside_vault_not_for_target", note=ASIDE_VAULT_ARG_NOTE)
     else:
         if target == "aside" and args.get("aside_vault") is not None:

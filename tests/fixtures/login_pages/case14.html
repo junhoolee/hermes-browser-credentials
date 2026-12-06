@@ -1,0 +1,13 @@
+<!doctype html><html lang=ko><head><meta charset=utf-8><title>example login</title><script src="/common.js"></script></head><body>
+<div id=pick><h2>계정 선택</h2><ul>
+<li role=button data-email="example-other@example.invalid" tabindex=0>Example Other<br>example-other@example.invalid</li>
+<li role=button data-email="example-user@example.invalid" tabindex=0>Example User<br>example-user@example.invalid</li>
+<li role=button tabindex=0>다른 계정 사용</li></ul></div>
+<form id=s2 hidden><p id=who></p><label>비밀번호 <input id=p type=password name=password autocomplete=current-password></label>
+<div id=err role=alert hidden></div><button type=submit>다음</button></form>
+<script>let chosen = '';
+document.querySelectorAll('li[data-email]').forEach((li) => { li.onclick = () => { chosen = li.dataset.email;
+  $('#who').textContent = chosen; hide('#pick'); show('#s2'); }; });
+$('#s2').onsubmit = async (e) => { e.preventDefault();
+  if (await post('login', {identifier: chosen, password: $('#p').value})) home(); else fail(); };</script>
+</body></html>

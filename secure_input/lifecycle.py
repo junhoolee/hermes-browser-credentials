@@ -33,6 +33,7 @@ HTTP_STATUS = {
     "saving_in_progress": 409,
     "store_unavailable": 422,
     "wrong_password": 422,  # keychain_password, keychain_unlock: the keychain password was wrong (counts)
+    "store_failed": 422,  # a store-side failure the page cannot fix ended the request (docs/protocol.md 6.3)
 }
 
 
@@ -207,6 +208,14 @@ class Lifecycle:
             else:
                 self.failed_save = True  # back in opened: a passed window now ends window_passed_after_failed_save
             return self.state
+
+    def end_now(self, detail: str) -> bool:
+        """``opened`` -> ``failed`` with ``detail``: a submit failed on the store's side and nothing on the page can
+        fix it (docs/protocol.md 6.3). Only an ``opened`` request; returns whether this call ended it."""
+        with self._lock:
+            if self.state != "opened":
+                return False
+            return self._finish("failed", detail)
 
     def succeed(self, status: str) -> None:
         assert status in ("saved", "delivered")

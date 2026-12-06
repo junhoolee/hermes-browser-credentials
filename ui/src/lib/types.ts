@@ -210,3 +210,5 @@ export type EndReason =
   | 'unreachable'
   /** Saving started but the page cannot tell how it ended: the reply was lost, or the server said result_unknown. */
   | 'result_unknown'
+  /** 422 store_failed (protocol 3.4, 6.3): every store it went to failed on the store's side; the request ended. */
+  | 'store_failed'

@@ -22,9 +22,20 @@ log = logging.getLogger(__name__)
 
 
 def enter_code(svc: Any, args: dict, *, task_id: Optional[str] = None) -> str:
-    from agent.vault_backends import unlock
+    from . import store_policy
 
     handle = str((args or {}).get("handle") or "")
+    if handle:  # a saved login: its store and where it may be used, before Hermes is asked for a code
+        from . import scope  # docs/protocol.md 11.13, 11.14: refused/store_disabled or config_error, one login_use line
+        refused = scope.check_code(svc, handle, task_id=task_id)
+        if refused is not None:
+            return refused
+    refused = store_policy.refusal(svc.policy(), "otp_code", "코드를 받지 않았습니다")
+    if refused is not None:  # docs/protocol.md 11.14: no core login store, or a wrong setting; Hermes is not called
+        return json.dumps({"success": False, "error": "store_disabled", "note": refused,
+                           "secure_input": {"request_id": None}}, ensure_ascii=False)
+    from agent.vault_backends import unlock
+
     call_args: dict[str, Any] = {"action": "enter_code"}
     if handle:
         call_args["handle"] = handle
@@ -49,4 +60,8 @@ def enter_code(svc: Any, args: dict, *, task_id: Optional[str] = None) -> str:
         from .plugin import NO_CODE_FIELD_NOTE
         result["note"] = NO_CODE_FIELD_NOTE
     result["secure_input"] = {"request_id": svc.last_code_request}
+    if handle:  # a saved login's code: one usage line (docs/protocol.md 11.12)
+        from . import usage
+        usage.record_result(svc, handle, raw, via="enter_code_tool", requester=svc.requester("agent"),
+                            task_id=task_id)
     return json.dumps(result, ensure_ascii=False)

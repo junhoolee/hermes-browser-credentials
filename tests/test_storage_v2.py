@@ -325,6 +325,7 @@ def raw_run(python, home, request):
     """The grandchild as the server starts it, returning (exit code, stdout lines)."""
     env = dict(os.environ, HERMES_HOME=str(home), PYTHONDONTWRITEBYTECODE="1",
                PYTHONPATH=os.pathsep.join([str(storage.PLUGIN_ROOT), str(storage.hermes_agent_dir())]))
+    request = dict(request, keychain_dir=storage.child_keychain_dir())  # never ~/Library/Keychains (conftest)
     p = subprocess.run([str(python), "-P", "-m", "secure_input.storage"], input=json.dumps(request).encode(),
                        capture_output=True, env=env, cwd=str(storage.PLUGIN_ROOT), timeout=60)
     return p.returncode, p.stdout.decode(), p.stderr.decode()

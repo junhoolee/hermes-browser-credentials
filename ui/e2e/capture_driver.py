@@ -41,6 +41,7 @@ sys.dont_write_bytecode = True
 sys.path.append(os.environ.get("SECURE_INPUT_HERMES_AGENT_DIR") or str(Path.home() / ".hermes" / "hermes-agent"))
 
 from helpers.fake_tailscale import FakeTailscale  # noqa: E402
+from secure_input import storage  # noqa: E402
 from secure_input.launcher import start_request  # noqa: E402
 from secure_input.serve import ServeManager  # noqa: E402
 from secure_input.spec import RequestSpec  # noqa: E402
@@ -67,10 +68,15 @@ def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--scenario", choices=sorted(SCENARIOS), required=True)
     ap.add_argument("--mode", choices=("form", "opened", "timeout"), default="form")
+    ap.add_argument("--python", default=sys.executable, help="interpreter for the server and storage processes")
     args = ap.parse_args()
 
     tmp = Path(tempfile.mkdtemp(prefix="si-capture-"))
     try:
+        # The server's storage processes use a keychain folder in the temp folder, never ~/Library/Keychains
+        # (docs/protocol.md 8.2): a test runner's guard cannot see a server this driver starts.
+        (tmp / "keychains").mkdir()
+        storage.KEYCHAIN_DIR = str(tmp / "keychains")
         root = tmp / "hermes"
         root.mkdir()
         for name in ("worker", "sage"):
@@ -82,7 +88,7 @@ def main() -> int:
                                       "session_key": "capture-session", "user_id": "U-CAPTURE"},
                            hermes_root=str(root), **s)
         ttls = {"submit": TIMEOUT_SUBMIT_S} if args.mode == "timeout" else None
-        handle = start_request(spec, serve=serve, _test_ttls=ttls)
+        handle = start_request(spec, serve=serve, _test_ttls=ttls, python=args.python)
         deadline = None
         if args.mode == "opened":
             # Someone (here: the driver) already opened the link once.

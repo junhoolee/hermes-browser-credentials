@@ -39,13 +39,15 @@ def _start_server(spec_dict, static_dir, fake_tailscale, tmp_path, monkeypatch, 
     agent_dir = hermes_agent_dir()
     env["PYTHONPATH"] = os.pathsep.join([str(PLUGIN_ROOT)] + ([str(agent_dir)] if agent_dir else []))
     env["PYTHONUNBUFFERED"] = "1"
+    # as the launcher: the test keychain folder (never ~/Library/Keychains, conftest) is taken before the start
+    folder = __import__("secure_input.storage", fromlist=["x"]).child_keychain_dir()
     proc = subprocess.Popen([sys.executable, "-P", "-m", "secure_input.server"], stdin=subprocess.PIPE,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd=str(PLUGIN_ROOT))
     token = "r36OrphanToken0123456789abcdefghijklmnopq"
     cfg = {"spec": RequestSpec.from_dict(spec_dict()).to_dict(), "token": token, "request_id": os.urandom(16).hex(),
            "static_dir": str(static_dir), "public_host": "orphan.example-tailnet.ts.net",
            "tailscale_bin": str(fake_tailscale.bin), "parent_pid": os.getpid(), "active_file": None,
-           "python": str(python), "ttls": ttls}
+           "python": str(python), "ttls": ttls, "keychain_dir": folder}
     proc.stdin.write((json.dumps(cfg) + "\n").encode())
     proc.stdin.flush()
     proc.stdout.close()  # the parent's end of the pipe is gone before "ready"

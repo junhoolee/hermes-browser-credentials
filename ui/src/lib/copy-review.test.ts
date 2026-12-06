@@ -207,7 +207,7 @@ describe('a 403 from api/open has no screen of its own', () => {
   it('the end screens are exactly these', () => {
     expect(Object.keys(END_HEADING).sort()).toEqual([
       'already_opened', 'already_submitted', 'cancelled', 'deadline_passed', 'expired', 'result_unknown',
-      'too_many_attempts', 'unreachable', 'unusable',
+      'store_failed', 'too_many_attempts', 'unreachable', 'unusable',
     ])
   })
 })

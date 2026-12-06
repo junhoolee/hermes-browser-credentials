@@ -12,6 +12,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Optional
 
+from . import sessions
 from .profiles import ProfileError, resolve_profile_home
 from .stores import keychain_file
 from .stores.keychain import FIXED_ACCOUNT, SERVICE_PREFIX, TMP_PREFIX
@@ -19,7 +20,9 @@ from .stores.keychain import FIXED_ACCOUNT, SERVICE_PREFIX, TMP_PREFIX
 MASK = "***"
 # docs/protocol.md 11.10: the only fields an item may carry (never a value, its length, a label or a handle).
 ITEM_FIELDS = ("site", "identifier", "identifier_type", "has_otp", "env_var", "saved_by_plugin", "service",
-               "account", "listed", "saved_at")
+               "account", "listed", "saved_at", "last_used", "uses_30d", "usable")
+# ``usable``: where a saved login may be used, as the command's text (docs/protocol.md 11.13); only the command's list
+# carries it (secure_input.scope.annotate_inventory), never the agent's list tool.
 # The fields of a store row, by store (any other store name: a Hermes login backend, the default shape).
 ROW_FIELDS = {
     # locked: a note only (true, false, null); a keychain is read by name locked or not, never opened.
@@ -31,7 +34,9 @@ ROW_FIELDS = {
 DEFAULT_ROW_FIELDS = ("store", "status", "reason", "count", "items")
 OTHER_PROFILE_STORE_FIELDS = {"keychain_file": ("store", "exists", "count")}
 DEFAULT_OTHER_PROFILE_STORE_FIELDS = ("store", "count")
-RESULT_FIELDS = ("success", "profile", "filters", "stores", "other_profiles", "totals", "note")
+RESULT_FIELDS = ("success", "profile", "filters", "stores", "other_profiles", "totals", "note", "usage",
+                 "sessions")
+USAGE_FIELDS = ("refused_30d", "since", "since_within_30d")  # docs/protocol.md 11.12 (secure_input.usage)
 
 
 def _mask_part(part: str) -> str:
@@ -122,7 +127,22 @@ def public(raw: dict) -> dict:
         "totals": {"counted": _scalar(totals.get("counted")), "uncounted_stores": _strings(totals.get(
             "uncounted_stores")) or []},
         "note": _scalar(raw.get("note")),
+        "usage": (dict({k: _scalar(raw["usage"].get(k)) for k in USAGE_FIELDS},
+                       refused_by_reason=_reason_counts(raw["usage"].get("refused_by_reason")))
+                  if isinstance(raw.get("usage"), dict) else None),
+        "sessions": sessions.public_block(raw.get("sessions")),  # docs/protocol.md 11.15
     }
+
+
+_REASON_WORD_RE = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
+
+
+def _reason_counts(value: Any) -> dict:
+    """``{reason word: count}`` of the refused attempts (docs/protocol.md 11.12): other keys and values are dropped."""
+    if not isinstance(value, dict):
+        return {}
+    return {k: v for k, v in value.items() if isinstance(k, str) and _REASON_WORD_RE.fullmatch(k)
+            and isinstance(v, int) and not isinstance(v, bool) and v > 0}
 
 
 # --- what the collectors use (tests replace it) -----------------------------------------------------------------
@@ -143,6 +163,13 @@ class Deps:
     # (profile home, storage request) -> run_storage's answer: the storage process in another profile (8.5)
     check_store: Optional[Callable[[Path, dict], dict]] = None
     site: Optional[str] = None  # the site filter's host, set by build()
+    # The setting enabled_stores (docs/protocol.md 11.14): the stores this profile uses; ``None``: not set (every store)
+    enabled: Optional[frozenset] = None
+    # docs/protocol.md 11.15 (secure_input/sessions.py): the parsed session_files, whether the Hermes browser keeps
+    # a fixed profile folder, and the clock of the cookie counts
+    session_files: list = field(default_factory=list)
+    browser_kept: Callable[[], Optional[bool]] = field(default=lambda: None)
+    sessions_now: Optional[float] = None
 
     def home(self) -> Optional[Path]:
         try:
@@ -603,9 +630,9 @@ def _failed(store: str, **extra):
     return lambda why: [_row_of(store, "unavailable", why, None, **extra)]
 
 
-def refusal(profile: str) -> dict:
+def refusal(profile: str, note: str = ARGS_NOTE) -> dict:
     return public({"success": False, "profile": profile, "filters": {"stores": None, "site": None}, "stores": [],
-                   "other_profiles": [], "totals": {"counted": 0, "uncounted_stores": []}, "note": ARGS_NOTE})
+                   "other_profiles": [], "totals": {"counted": 0, "uncounted_stores": []}, "note": note})
 
 
 def build(deps: Deps, stores: Any = None, site: Any = None) -> dict:
@@ -626,8 +653,8 @@ def build(deps: Deps, stores: Any = None, site: Any = None) -> dict:
         return refusal(deps.profile)
     deps.site = host
 
-    def want(name: str) -> bool:
-        return chosen is None or name in chosen
+    def want(name: str) -> bool:  # a store outside enabled_stores has no row and no total (docs/protocol.md 11.14)
+        return (chosen is None or name in chosen) and (deps.enabled is None or name in deps.enabled)
 
     timeout = STORE_TIMEOUT_S
     tasks: list = []
@@ -688,9 +715,12 @@ def build(deps: Deps, stores: Any = None, site: Any = None) -> dict:
         note.append(KEYCHAIN_NOTE)
     if any(isinstance(r.get("tmp_left"), int) and r["tmp_left"] > 0 for r in rows):
         note.append(TMP_LEFT_NOTE)
+    blk = sessions.block(sessions.login_sites(rows, host), files=deps.session_files, browser_kept=deps.browser_kept(),
+                         site=host, now=deps.sessions_now)  # docs/protocol.md 11.15
     return public({"success": True, "profile": deps.profile, "filters": {"stores": chosen, "site": host},
                    "stores": rows, "other_profiles": other_rows,
-                   "totals": {"counted": counted, "uncounted_stores": uncounted}, "note": " ".join(note)})
+                   "totals": {"counted": counted, "uncounted_stores": uncounted}, "note": " ".join(note),
+                   "sessions": blk})
 
 
 # --- the Slack text (the command's answer) --------------------------------------------------------------------
@@ -768,7 +798,8 @@ def _item_ko(row: dict, item: dict) -> str:
         parts.append(_code(item["identifier"]))
     if item.get("has_otp"):
         parts.append("(2차 인증 키 있음)")
-    return " ".join(parts)
+    from .usage import item_text
+    return " ".join(parts) + item_text(item) + (f", {item['usable']}" if item.get("usable") else "")
 
 
 def _store_block(row: dict, prefix: str, fold: int) -> list:
@@ -811,8 +842,10 @@ def _text(result: dict, prefix: str, fold: int) -> str:
     if (result.get("filters") or {}).get("site"):
         head += f", 사이트 {result['filters']['site']}"
     uncounted = [_store_ko(r) for r in rows if r.get("count") is None]  # named as their rows are
-    lines = [head, f"합계 {totals.get('counted')}개(아래 저장소 줄의 개수를 더한 값)" + (
-        f". 건수를 모르는 저장소: {', '.join(uncounted)}" if uncounted else "")]
+    from .usage import list_head_lines
+    lines = [head, *list_head_lines(result.get("usage"), prefix),
+             f"합계 {totals.get('counted')}개(아래 저장소 줄의 개수를 더한 값)" + (
+                 f". 건수를 모르는 저장소: {', '.join(uncounted)}" if uncounted else "")]
     lines.append(", ".join(f"{_store_ko(r)} {_short_status_ko(r)}" for r in rows))
     lines.append("")
     if not rows and (result.get("filters") or {}).get("site"):
@@ -823,6 +856,9 @@ def _text(result: dict, prefix: str, fold: int) -> str:
     if others:
         lines.append("")
         lines.append("다른 프로필(건수만, 합계에 넣지 않음): " + "; ".join(_other_ko(p) for p in others))
+    session_lines = sessions.text_lines(result.get("sessions"), prefix, fold)  # docs/protocol.md 11.15
+    if session_lines:
+        lines += [""] + session_lines
     lines.append("")
     lines.append(NOTE)  # the result's note speaks to the agent; the blocks above already say what to do
     return "\n".join(lines)

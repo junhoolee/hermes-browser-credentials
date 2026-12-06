@@ -10,7 +10,8 @@
 //
 // CAPTURE_ONLY=unchanged takes only the screens this card does not change (one-time code, end screens);
 // with CAPTURE_PROTOCOL=1 and STATIC_ROOT=<baseline bundle> the same tests capture the baseline page, so
-// the two sets can be compared byte for byte (criterion 8).
+// the two sets can be compared byte for byte (criterion 8). CAPTURE_ONLY=aside takes the unlock screens and the
+// login's Aside row; CAPTURE_ONLY=policy takes the login page under the setting enabled_stores (fixtures B7-B9).
 
 import { mkdir, writeFile } from 'node:fs/promises'
 import path from 'node:path'
@@ -113,7 +114,7 @@ for (const scheme of ['light', 'dark'] as const) {
 
     // ---- Screens this card changes (plan 4.2 "다시 시험한다" and the four reader-test fixes) ----
     test.describe('changed', () => {
-      test.skip(ONLY === 'unchanged' || ONLY === 'aside', 'only the unchanged screens were asked for')
+      test.skip(ONLY === 'unchanged' || ONLY === 'aside' || ONLY === 'policy', 'only the unchanged screens were asked for')
 
       test('login form: fixed vault row, replace rule, setup-key warning', async ({ page }) => {
         await open(page, 'B')
@@ -405,7 +406,7 @@ for (const scheme of ['light', 'dark'] as const) {
 
     // ---- Bitwarden and Aside unlock, and the login's Aside vault row (CAPTURE_ONLY=aside takes only these) ----
     test.describe('aside', () => {
-      test.skip(ONLY === 'unchanged' || ONLY === 'changed', 'only other screens were asked for')
+      test.skip(ONLY === 'unchanged' || ONLY === 'changed' || ONLY === 'policy', 'only other screens were asked for')
       const login = async (page: Page) => {
         await page.getByLabel('이메일 주소').fill('tester@example.invalid')
         await page.getByLabel('비밀번호', { exact: true }).fill('SECRET-CANARY-password')
@@ -495,9 +496,80 @@ for (const scheme of ['light', 'dark'] as const) {
       }
     })
 
+    // ---- The login page under enabled_stores (requirement 6-2; CAPTURE_ONLY=policy takes only these) ----
+    test.describe('policy', () => {
+      test.skip(ONLY !== 'all' && ONLY !== 'policy', 'only other screens were asked for')
+      const login = async (page: Page) => {
+        await page.getByLabel('이메일 주소').fill('tester@example.invalid')
+        await page.getByLabel('비밀번호', { exact: true }).fill('SECRET-CANARY-password')
+      }
+
+      test('login, enabled_stores [aside_vault]: one fixed Aside row, one vault account', async ({ page }) => {
+        await open(page, 'B7')
+        await login(page)
+        await capture(page, scheme, 'login-policy-aside-one')
+      })
+
+      test('login, enabled_stores [aside_vault]: one fixed Aside row, two vault accounts', async ({ page }) => {
+        await open(page, 'B8')
+        await login(page)
+        await capture(page, scheme, 'login-policy-aside-two')
+      })
+
+      test('login command page: the Hermes vault row and the Aside row turned on, two vault accounts', async ({ page }) => {
+        await open(page, 'B9')
+        await login(page)
+        await page.getByRole('checkbox', { name: 'Aside 금고' }).click()
+        await capture(page, scheme, 'login-policy-command')
+      })
+    })
+
+    // ---- A submit a store-side failure ended (requirement 7-8; CAPTURE_ONLY=storefailed takes only these) ----
+    // "after": the server's new answer 422 store_failed. "before": the answer the same submit got until then
+    // (422 storage_failed with the Aside row's vault_locked), for the side-by-side with the parent bundle.
+    test.describe('storefailed', () => {
+      test.skip(ONLY !== 'all' && ONLY !== 'storefailed', 'only other screens were asked for')
+      const sendLogin = async (page: Page) => {
+        await page.getByLabel('이메일 주소').fill('tester@example.invalid')
+        await page.getByLabel('비밀번호', { exact: true }).fill('SECRET-CANARY-password')
+        await page.getByTestId('submit').click()
+      }
+
+      test('login, Aside vault only, vault locked at save: after', async ({ page }) => {
+        await open(page, 'B7', {
+          submitReplies: [{
+            status: 422,
+            body: {
+              ok: false, error_code: 'store_failed', message: '저장 위치를 쓸 수 없어 이 요청을 끝냈습니다. 새 링크를 요청하세요.',
+              stores: [{ store: 'aside_vault', reason: 'vault_locked' }],
+            },
+          }],
+        })
+        await sendLogin(page)
+        await expect(page.getByTestId('end-screen')).toBeVisible()
+        await capture(page, scheme, 'login-store-failed-after')
+      })
+
+      test('login, Aside vault only, vault locked at save: before', async ({ page }) => {
+        await open(page, 'B7', {
+          submitReplies: [{
+            status: 422,
+            body: {
+              ok: false, error_code: 'storage_failed', message: '값을 저장하지 못했습니다. 다시 시도해 주세요.',
+              result_unknown: false,
+              stores: [{ store: 'aside_vault', saved: false, replaced: false, error: 'vault_locked' }],
+            },
+          }],
+        })
+        await sendLogin(page)
+        await page.waitForTimeout(500)
+        await capture(page, scheme, 'login-store-failed-before')
+      })
+    })
+
     // ---- Screens this card does not change: compared with the baseline bundle (criterion 8) ----
     test.describe('unchanged', () => {
-      test.skip(ONLY === 'changed' || ONLY === 'aside', 'only the changed screens were asked for')
+      test.skip(ONLY === 'changed' || ONLY === 'aside' || ONLY === 'policy', 'only the changed screens were asked for')
 
       test('one-time code: form, filled, done', async ({ page }) => {
         // A protocol 1 page ignores the extra `target.stores` field, so the same fixture serves both bundles.

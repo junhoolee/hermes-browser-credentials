@@ -1,0 +1,10 @@
+<!doctype html><html lang=ko><head><meta charset=utf-8><title>example login</title><script src="/common.js"></script></head><body>
+<form id=f><label>Email <input id=u type=email name=username autocomplete=username></label>
+<label>Password <input id=p type=password name=password autocomplete=current-password></label>
+<div id=err role=alert hidden></div><button type=submit>Sign in</button></form>
+<div id=kmsi hidden><h2>로그인 상태를 유지하시겠습니까?</h2><p>로그인 상태 유지를 선택하면 다음에 다시 묻지 않습니다.</p>
+<button id=yes type=button>예</button> <button id=no type=button>아니요</button></div>
+<script>$('#f').onsubmit = async (e) => { e.preventDefault();
+  if (await post('login', {identifier: $('#u').value, password: $('#p').value})) { hide('#f'); show('#kmsi'); } else fail(); };
+$('#yes').onclick = home; $('#no').onclick = home;</script>
+</body></html>

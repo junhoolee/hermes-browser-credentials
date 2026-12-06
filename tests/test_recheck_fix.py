@@ -317,7 +317,10 @@ def test_rc2_through_the_server_the_last_failure_rows_reach_the_end(spec_dict, s
     assert (status, meta["reason"]) == ("expired", "window_passed_after_failed_save")
     assert _kc(meta["stores"])["main_touched"] is True
     text = result_text(card(), status, meta)
-    assert text.startswith(AFTER_FAILED_SLACK) and text.endswith(f" {TOUCHED_SLACK} {TMP_SLACK}")
+    # 7-9: the failed attempt follows the keychain sentences, which are still said once each
+    tried = "실패한 제출: 1번째 .env: env_write_failed; Mac 키체인: keychain_verify_failed."
+    assert text.startswith(AFTER_FAILED_SLACK) and text.endswith(f" {TOUCHED_SLACK} {TMP_SLACK} {tried}")
+    assert text.count(TOUCHED_SLACK) == 1 and text.count(TMP_SLACK) == 1
     last = [x for x in audit(hermes_root) if x["event"] == "expired"][-1]
     assert last["detail"]["reason"] == "window_passed_after_failed_save"
     assert canary not in json.dumps(audit(hermes_root))

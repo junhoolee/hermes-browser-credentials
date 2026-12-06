@@ -180,14 +180,15 @@ def test_write_env_bad_home_changes_no_file(home, tmp_path, canary):
 # --- storage grandchild: one JSON line on stdout -----------------------------------------------------------
 
 def test_storage_grandchild_prints_only_json_lines_without_the_value(hermes_root, canary):
-    from secure_input.storage import PLUGIN_ROOT, hermes_agent_dir
+    from secure_input.storage import PLUGIN_ROOT, child_keychain_dir, hermes_agent_dir
 
+    folder = child_keychain_dir()  # never ~/Library/Keychains (conftest)
     env = dict(os.environ, HERMES_HOME=str(hermes_root),
                PYTHONPATH=os.pathsep.join([str(PLUGIN_ROOT), str(hermes_agent_dir())]))
     proc = subprocess.run([sys.executable, "-P", "-m", "secure_input.storage"], cwd=str(PLUGIN_ROOT), env=env,
                           input=json.dumps({"phase": "save", "kind": "api_key", "stores": ["env"],
                                             "request_id": "0" * 32, "env_var": "EXA_API_KEY", "value": canary,
-                                            "masked_check": True}).encode(),
+                                            "masked_check": True, "keychain_dir": folder}).encode(),
                           capture_output=True, timeout=60)
     out = proc.stdout.decode()
     assert [json.loads(x) for x in out.splitlines()] == [

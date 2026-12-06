@@ -30,6 +30,8 @@ from pathlib import Path
 from typing import Any, Callable, Optional
 from urllib.parse import unquote
 
+from .attempts import (ENDED_CODE, KEYCHAIN_FILE_END_WORDS, attempt_entry, attempt_event, ends_request,
+                       store_words)
 from .audit import AuditLog
 from .config import (ASIDE_PASSWORD_MAX_CHARS, BITWARDEN_PASSWORD_MAX_CHARS, KEYCHAIN_FILE_KINDS, KIND_STORES,
                      LOGIN_IDENTIFIER_TYPES, MAX_BODY_BYTES, PROTOCOL_VERSION, SECURITY_HEADERS, STORE_NAMES)
@@ -63,6 +65,7 @@ MESSAGES = {
     "saving_in_progress": "저장 중입니다. 저장이 끝날 때까지 기다려 주세요.",
     "store_unavailable": "지금 쓸 수 없는 저장 위치가 있어 아무 데도 저장하지 않았습니다.",
     "wrong_password": "비밀번호가 맞지 않습니다. 다시 입력해 주세요.",
+    "store_failed": "저장 위치를 쓸 수 없어 이 요청을 끝냈습니다. 새 링크를 요청하세요.",
     "not_found": "찾을 수 없습니다.",
     "gone": "이 링크는 더 이상 쓸 수 없습니다.",
     "bad_origin": "허용되지 않은 출처의 요청입니다.",
@@ -134,7 +137,8 @@ class ServerContext:
                  store: Optional[StoreFn] = None, on_terminal: Optional[TerminalCallback] = None,
                  python: str = sys.executable, profiles: Optional[list[str]] = None,
                  ttls: Optional[dict] = None, masked_check: Optional[Callable] = None,
-                 keychain_lock_after_s: Any = None, https_port: int = HTTPS_PORT_DEFAULT):
+                 keychain_lock_after_s: Any = None, https_port: int = HTTPS_PORT_DEFAULT,
+                 keychain_dir: Optional[str] = None, on_attempt: Optional[Callable[[dict], None]] = None):
         self.spec = spec
         # docs/protocol.md 1.4: the plugin read and checked the setting; checked again here (silently: 300).
         self.keychain_lock_after_s = keychain_lock_after(keychain_lock_after_s)
@@ -156,9 +160,14 @@ class ServerContext:
         self.key = ServerKey()
         self.wall = wall
         self.profiles = profiles if profiles is not None else list_profiles(spec.hermes_root)
-        self.store: StoreFn = store or (lambda home, req: run_storage(python, home, req))
+        # keychain_dir (tests only, docs/protocol.md 8.2): the folder the launcher sent; run_storage checks it again.
+        self.store: StoreFn = store or (lambda home, req: run_storage(python, home, req, keychain_dir=keychain_dir))
         self.masked_check = masked_check or _masked_value_check  # returns Hermes' check or None
         self.on_terminal = on_terminal
+        # docs/protocol.md 11: one ``attempt_failed`` line per failed submit that leaves the request open, and every
+        # failed submit in order for the end result (``attempts``). Reason words and store names only.
+        self.on_attempt = on_attempt
+        self.attempts: list = []
         self.audit = AuditLog(spec, token, request_id, now=wall)
         self.submit_lock = asyncio.Lock()
         self._terminal_lock = threading.Lock()
@@ -211,6 +220,8 @@ class ServerContext:
             full["keychain_left"] = dict(left)
         if self.unavailable_reasons:
             full["unavailable_reasons"] = sorted(self.unavailable_reasons)
+        if self.attempts:
+            full["attempts"] = [dict(a, stores=[dict(x) for x in a["stores"]]) for a in self.attempts]
         if state not in ("saved", "delivered"):
             full.setdefault("reason", self.lc.detail)
         if self.on_terminal:
@@ -554,14 +565,54 @@ class ServerContext:
             return _error_body("deadline_passed")
         if cat == "unavailable":
             self.unavailable_reasons.update(u["reason"] for u in out["unavailable"] if isinstance(u.get("reason"), str))
-            self.audit.write("failed", detail={"error_code": "store_unavailable", "stores": out["unavailable"],
-                                               "attempt": self.lc.failures, "final": False}, profile=profile)
+            failed = store_words(out["unavailable"], "reason")
+            word = ends_request(failed, self.spec.stores, self._usable())
+            if word is not None:  # 7-8: nothing on the page can fix it
+                return self._end_now(word, failed, profile)
+            self._attempt_failed("store_unavailable", stores=failed, audit_detail={"stores": out["unavailable"]},
+                                 audit_profile=profile)
             return 422, {"ok": False, "error_code": "store_unavailable", "message": MESSAGES["store_unavailable"],
                          "stores": out["unavailable"]}
         if cat == "masked":
             return self.fail("masked_value", profile)
+        failed = store_words(rows, "error")
+        word = ends_request(failed, self.spec.stores, self._usable())
+        if word is not None:  # 7-8: every store it went to refused it on the store's side, nothing else to use
+            return self._end_now(word, failed, profile, rows=rows)
         return self.fail("storage_failed", profile, body_extra={"result_unknown": False, "stores": public},
-                         audit_extra={"stores": [_audit_row(r) for r in rows]})
+                         audit_extra={"stores": [_audit_row(r) for r in rows]}, stores=failed)
+
+    def _usable(self) -> dict:
+        """Store name -> whether the create-time check found it usable (``store_status``)."""
+        return {s: st.get("available") is True for s, st in self.store_status.items()}
+
+    def _end_now(self, word: str, failed: list, profile: Optional[str], rows: Optional[list] = None,
+                 code: str = ENDED_CODE) -> tuple:
+        """docs/protocol.md 6.3 (7-8): a submit the page cannot fix ends the request ``failed`` with ``word`` as the
+        end reason, at once. The page gets 422 ``store_failed`` (``code``: the answer word the page gets); the
+        parent gets the end report with this attempt last in ``attempts``. Called back in ``opened`` (after
+        ``end_saving("retry")``)."""
+        self.attempts.append(attempt_entry(len(self.attempts) + 1, code, failed))
+        self.lc.end_now(word)
+        detail: dict = {"error_code": code,
+                        "stores": [_audit_row(r) for r in rows] if rows is not None else [dict(f) for f in failed]}
+        self.report_terminal(meta={"stores": rows} if rows is not None else None, profile=profile, detail=detail)
+        return 422, {"ok": False, "error_code": ENDED_CODE, "message": MESSAGES[ENDED_CODE],
+                     "stores": [{"store": f["store"], "reason": f["error"]} for f in failed]}
+
+    def _attempt_failed(self, code: str, *, stores=(), audit_detail: Optional[dict] = None,
+                        audit_profile: Optional[str] = None) -> None:
+        """A failed submit that leaves the request open (docs/protocol.md 6.3, 11): its log line (``failed``,
+        ``final: false``), its entry in ``attempts`` and one ``attempt_failed`` line for the parent."""
+        entry = attempt_entry(len(self.attempts) + 1, code, list(stores))
+        self.attempts.append(entry)
+        det = {"error_code": code, **(audit_detail or {}), "attempt": self.lc.failures, "final": False}
+        self.audit.write("failed", detail=det, profile=audit_profile)
+        if self.on_attempt is not None:
+            try:
+                self.on_attempt(attempt_event(entry, self.lc.failures))
+            except Exception:  # health: allow BLE001 - a lost line must not fail the submit
+                pass
 
     def _apply_keychain_file(self, raw: dict, profile: str) -> tuple[int, dict]:
         """docs/protocol.md 6.3 for ``keychain_password`` and ``keychain_unlock``: the storage process' one
@@ -600,9 +651,10 @@ class ServerContext:
         if self.lc.end_saving("retry") != "opened":  # outside the window: the deferred reason, or expired
             self.report_terminal(profile=profile)
             return _error_body("deadline_passed")
-        if error in ("keychain_state_changed", "keychain_missing"):
-            self.audit.write("failed", detail={"error_code": "store_unavailable", "reason": error,
-                                               "attempt": self.lc.failures, "final": False}, profile=profile)
+        if error in KEYCHAIN_FILE_END_WORDS:  # 7-8: the page cannot fix a keychain that changed or went away
+            # The page keeps its own answer for this (it already stops offering to send, ui/src/App.tsx stale);
+            # the request ends so the agent and the link message know at once.
+            self._end_now(error, [], profile, code="store_unavailable")
             return 422, {"ok": False, "error_code": "store_unavailable", "message": MESSAGES["store_unavailable"],
                          "stores": [], "reason": error}
         if error == "wrong_password":
@@ -611,17 +663,25 @@ class ServerContext:
                          audit_extra={"reason": error})
 
     def fail(self, code: str, profile: Optional[str], body_extra: Optional[dict] = None,
-             audit_extra: Optional[dict] = None) -> tuple[int, dict]:
-        """A failed submit that counts toward the five (A.3). Returns ``(status, body)``."""
+             audit_extra: Optional[dict] = None, stores=()) -> tuple[int, dict]:
+        """A failed submit that counts toward the five (A.3). Returns ``(status, body)``. ``stores``: ``[{"store",
+        "error"}]`` of the stores the submit went to (its ``attempts`` entry, docs/protocol.md 11). Under the end
+        lock, like the save's result: the deadline watcher cannot end and report the request between counting this
+        failure and recording its attempt (the end report would miss it)."""
+        with self._end_lock:
+            return self._fail(code, profile, body_extra, audit_extra, stores)
+
+    def _fail(self, code: str, profile: Optional[str], body_extra: Optional[dict], audit_extra: Optional[dict],
+              stores) -> tuple[int, dict]:
         final = self.lc.record_failure(code)
-        det = {"error_code": code, **(audit_extra or {}), "attempt": self.lc.failures, "final": False}
         if final == code:
-            self.audit.write("failed", detail=det,
-                             profile=profile if code in ("storage_failed", "masked_value") else None)
+            self._attempt_failed(code, stores=stores, audit_detail=audit_extra,
+                                 audit_profile=profile if code in ("storage_failed", "masked_value") else None)
             status, body = _error_body(code)
             body.update(body_extra or {})
             return status, body
-        det["final"] = True
+        self.attempts.append(attempt_entry(len(self.attempts) + 1, code, list(stores)))
+        det = {"error_code": code, **(audit_extra or {}), "attempt": self.lc.failures, "final": True}
         self.report_terminal(detail=det)
         return _error_body(final)
 
@@ -1034,12 +1094,17 @@ def _bg(fn):
 
 # --- process entry point -------------------------------------------------------------------------
 
+_EMIT_LOCK = threading.Lock()
+
+
 def _emit(obj: dict) -> None:
     """One result line for the parent. A parent that is gone (closed pipe) must not end the calling thread:
-    the supervise loop then sees the missing parent and ends the request."""
+    the supervise loop then sees the missing parent and ends the request. The storage thread and the submit path
+    (``attempt_failed``) and the main thread write lines, so one lock keeps each line whole."""
     try:
-        sys.stdout.write(json.dumps(obj) + "\n")
-        sys.stdout.flush()
+        with _EMIT_LOCK:
+            sys.stdout.write(json.dumps(obj) + "\n")
+            sys.stdout.flush()
     except (OSError, ValueError):
         pass
 
@@ -1096,7 +1161,8 @@ def main() -> int:
     ctx = ServerContext(spec, token=token, request_id=request_id, static_dir=cfg["static_dir"],
                         public_host=cfg["public_host"], port=port, on_terminal=on_terminal,
                         python=cfg.get("python") or sys.executable, ttls=cfg.get("ttls"),
-                        keychain_lock_after_s=cfg.get("keychain_lock_after_s"), https_port=https_port)
+                        keychain_lock_after_s=cfg.get("keychain_lock_after_s"), https_port=https_port,
+                        keychain_dir=cfg.get("keychain_dir"), on_attempt=_emit)
 
     config = uvicorn.Config(create_app(ctx, on_response_sent=stop.set), log_level="warning", access_log=False,
                             server_header=False, date_header=False, lifespan="off", ws="none",

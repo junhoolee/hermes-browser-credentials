@@ -31,7 +31,7 @@ mgr = get_plugin_manager()
 from tools.registry import registry
 tools = {}
 for name in ("secure_input_check", "secure_input_request", "secure_input_enter_code", "secure_input_vault_unlock",
-             "secure_input_inventory", "secure_input_keychain_unlock"):
+             "secure_input_inventory", "secure_input_keychain_unlock", "secure_input_login"):
     entry = registry.get_entry(name, scope=mgr.scope_key)
     tools[name] = None if entry is None else entry.toolset
 loaded = {k: bool(v.enabled) for k, v in mgr._plugins.items() if k == "secure-input"}
@@ -43,15 +43,57 @@ from hermes_cli.plugins import _get_pre_tool_call_directive_details as directive
 def d(args):
     r = directive("browser_vault", args)
     return None if r is None or getattr(r, "action", None) is None else [r.action, (r.message or "")[:60]]
+__import__("importlib").import_module("tools.browser_vault_tool")  # registers browser_vault (the loader alone does not import Hermes' tools)
+# One saved item of each kind in this temp HERMES_HOME's vault (fake values): the fill block asks Hermes' list for the kind.
+from agent.vault_store import get_vault_store
+_store = get_vault_store()
+_site = "https://login.example.invalid"
+saved = {
+    "login": _store.add_item("login", "example-login", {"identifier_type": "email", "identifier": "example-user@example.invalid",
+                                                        "password": "hermes-secure-input-test-pw"}, origin=_site).id,
+    "payment": _store.add_item("payment", "example-card", {"card_number": "4111111111111111", "exp_month": "01",
+                                                           "exp_year": "2099", "cvc": "000"}, origin=_site).id,
+    "address": _store.add_item("address", "example-address", {"address_line1": "1 Example Road", "city": "Example",
+                                                              "postal_code": "00000", "country": "XX"}, origin=_site).id,
+}
+import time as _time
+_t0 = _time.monotonic()
+_fill_login = d({"action": "fill", "handle": saved["login"]})
+fill_check_seconds = round(_time.monotonic() - _t0, 4)
 directives = {"enter_code": d({"action": "enter_code"}), "enter_code_handle": d({"action": "enter_code", "handle": "v1"}),
               "save_login": d({"action": "save_login"}), "fill": d({"action": "fill", "handle": "v1"}),
+              "fill_login": _fill_login, "fill_payment": d({"action": "fill", "handle": saved["payment"]}),
+              "fill_address": d({"action": "fill", "handle": saved["address"]}),
+              "list": d({"action": "list"}),
               "unlock_bitwarden": d({"action": "unlock", "backend": "bitwarden"}),
               "unlock_onepassword": d({"action": "unlock", "backend": "onepassword"})}
+# The plugin's own ctx.dispatch_tool: Hermes' handler answers (no browser here: an unknown handle), not the hook.
+from hermes_cli.plugins_context import PluginContext
+raw = PluginContext(mgr._plugins["secure-input"].manifest, mgr).dispatch_tool(
+    "browser_vault", {"action": "fill", "handle": "hermes-secure-input-test-none"})
+plugin_fill = {"blocked": "secure-input:" in raw, "reached_handler": "No vault item" in raw}
+# The usage log (docs/protocol.md 11.12) through Hermes' real tool path: the agent's direct fill leaves one login_use
+# line (blocked, or let through when the block is off), the plugin's own ctx.dispatch_tool leaves none. An unknown
+# handle keeps Hermes' fill from opening a browser.
+import os as _os
+from pathlib import Path as _Path
+def _vias():
+    p = _Path(_os.environ["HERMES_HOME"]) / "logs" / "secure-input.jsonl"
+    lines = [json.loads(t) for t in p.read_text().splitlines() if t.strip()] if p.exists() else []
+    return [x["detail"].get("via") for x in lines if x.get("event") == "login_use"]
+import model_tools
+_none = {"action": "fill", "handle": "hermes-secure-input-test-none"}
+_n0 = len(_vias())
+model_tools.handle_function_call("browser_vault", dict(_none), task_id="si-load")
+_n1 = len(_vias())
+PluginContext(mgr._plugins["secure-input"].manifest, mgr).dispatch_tool("browser_vault", dict(_none))
+usage_lines = {"agent_fill": _vias()[_n0:_n1], "plugin_fill": _vias()[_n1:]}
 print(json.dumps({"plugins": loaded, "errors": errors, "tools": tools,
                   "command_secure_input": get_plugin_command_handler("secure-input") is not None,
                   "hooks": hooks,
                   "slack_actions": [repr(a) for a, _cb, plugin in getattr(mgr, "_slack_action_handlers", []) if plugin == "secure-input"],
-                  "directives": directives,
+                  "directives": directives, "plugin_fill": plugin_fill, "fill_check_seconds": fill_check_seconds,
+                  "usage_lines": usage_lines,
                   "skills": {q: str(e["path"]) for q, e in sorted(getattr(mgr, "_plugin_skills", {}).items())
                              if e.get("plugin_key") == "secure-input"}}, ensure_ascii=False))
 """
@@ -61,7 +103,8 @@ SKILLS = ["secure-input:human-check", "secure-input:saved-credentials"]
 
 CONFIG_ON = "plugins:\n  enabled:\n    - secure-input\n"
 CONFIG_OFF = CONFIG_ON + ("  entries:\n    secure-input:\n      settings:\n        intercept_core_code_prompt: false\n"
-                          "        intercept_core_save_login: false\n        intercept_core_unlock: false\n")
+                          "        intercept_core_save_login: false\n        intercept_core_unlock: false\n"
+                          "        intercept_core_fill: false\n")
 
 
 def run(config_text: str) -> dict | None:
@@ -94,13 +137,18 @@ def main() -> int:
     ok = (on["plugins"].get("secure-input") is True
           and on["tools"] == {"secure_input_check": "secure_input", "secure_input_request": "secure_input",
                               "secure_input_enter_code": "secure_input", "secure_input_vault_unlock": "secure_input",
-                              "secure_input_inventory": "secure_input", "secure_input_keychain_unlock": "secure_input"}
-          and on["command_secure_input"] and "pre_tool_call" in on["hooks"]
+                              "secure_input_inventory": "secure_input", "secure_input_keychain_unlock": "secure_input",
+                              "secure_input_login": "secure_input"}
+          and on["command_secure_input"] and "pre_tool_call" in on["hooks"] and "post_tool_call" in on["hooks"]
           and dir_on["unlock_bitwarden"] and dir_on["unlock_bitwarden"][0] == "block"
           and dir_on["unlock_onepassword"] is None
           and dir_on["enter_code"] and dir_on["enter_code"][0] == "block"
           and dir_on["save_login"] and dir_on["save_login"][0] == "block"
-          and dir_on["enter_code_handle"] and dir_on["enter_code_handle"][0] == "block" and dir_on["fill"] is None
+          and dir_on["enter_code_handle"] and dir_on["enter_code_handle"][0] == "block" and dir_on["fill"] and dir_on["fill"][0] == "block" and dir_on["list"] is None
+          and dir_on["fill_login"] == dir_on["fill"] and dir_on["fill_payment"] is None and dir_on["fill_address"] is None
+          and on["plugin_fill"] == {"blocked": False, "reached_handler": True}
+          and on["usage_lines"] == {"agent_fill": ["core_blocked"], "plugin_fill": []}
+          and off["usage_lines"] == {"agent_fill": ["core_direct"], "plugin_fill": []}
           and list(on.get("skills", {})) == SKILLS
           and all(Path(on["skills"][q]).is_file() for q in SKILLS)
           and all(v is None for v in dir_off.values()))

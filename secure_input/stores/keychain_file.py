@@ -15,8 +15,11 @@ Functions (``secure_input.stores.keychain`` and the keychain password requests c
 - :func:`unlock`, :func:`set_password`, :func:`lock` -> ``{"ok", "error"}``
 
 None of them raises; a failure is one word in ``error``. Every one takes ``security_path`` and ``keychain_dir`` as
-keyword arguments only (no environment variable, setting or request field changes them), and the lock probe as
-``lock_probe`` (tests). A password reaches ``security`` only on the standard input of ``security -i``, on a line
+keyword arguments only (no environment variable or setting changes them), and the lock probe as ``lock_probe``
+(tests). The one exception is the storage process' ``keychain_dir`` request field (docs/protocol.md 8.2; only tests
+send it): while that process runs the request, :func:`sent_folder` makes :func:`path_for` without a ``keychain_dir``
+use it, when :func:`usable_keychain_dir` accepts it (an existing folder under the temporary folder, never
+``~/Library/Keychains``). A password reaches ``security`` only on the standard input of ``security -i``, on a line
 of its own, in double quotes with ``\\`` and ``"`` escaped (measured: every character from 0x20 to 0x7E arrives as
 it is); never in an argument or the environment.
 
@@ -30,12 +33,14 @@ Standard library only.
 
 from __future__ import annotations
 
+import contextlib
 import ctypes
 import json
 import os
 import pwd
 import re
 import subprocess
+import tempfile
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Optional
@@ -79,7 +84,49 @@ def default_keychain_dir() -> Path:
     return Path(pwd.getpwuid(os.getuid()).pw_dir) / "Library" / "Keychains"
 
 
+def _inside(path: str, folder: str) -> bool:
+    return path == folder or path.startswith(folder.rstrip(os.sep) + os.sep)
+
+
+def usable_keychain_dir(value) -> Optional[str]:
+    """A keychain folder one process sends another (docs/protocol.md 8.2, 8.4; only tests send one): the folder's
+    resolved absolute path when ``value`` is an absolute path of an existing folder under the system temporary folder
+    and is not ``~/Library/Keychains`` or a folder under it; else ``None``, which is the same as sending nothing (the
+    child uses ``~/Library/Keychains``)."""
+    try:
+        if isinstance(value, Path):
+            value = str(value)
+        if not isinstance(value, str) or not value or not os.path.isabs(value) or not os.path.isdir(value):
+            return None
+        folder = os.path.realpath(value)
+        if _inside(folder, os.path.realpath(default_keychain_dir())):
+            return None
+        temp_roots = {os.path.realpath(tempfile.gettempdir()), os.path.realpath("/tmp")}
+        return folder if any(_inside(folder, root) for root in temp_roots) else None
+    except Exception:  # noqa: BLE001 - anything odd is "no folder"
+        return None
+
+
+# The folder the storage process was sent for the request it is running (``sent_folder``); ``None``: none was sent.
+_SENT_DIR: Optional[str] = None
+
+
+@contextlib.contextmanager
+def sent_folder(value):
+    """While the storage process runs one request (docs/protocol.md 8.2): every call of this module and of the
+    keychain store without a ``keychain_dir`` argument uses the request's ``keychain_dir`` instead of
+    ``~/Library/Keychains``, when :func:`usable_keychain_dir` accepts it. An explicit ``keychain_dir`` still wins."""
+    global _SENT_DIR
+    before, _SENT_DIR = _SENT_DIR, usable_keychain_dir(value)
+    try:
+        yield _SENT_DIR
+    finally:
+        _SENT_DIR = before
+
+
 def path_for(profile: str, *, keychain_dir=None) -> Path:
+    if keychain_dir is None and _SENT_DIR is not None:
+        keychain_dir = _SENT_DIR
     folder = Path(keychain_dir) if keychain_dir is not None else default_keychain_dir()
     return folder / (name_for(profile) + FILE_SUFFIX)
 

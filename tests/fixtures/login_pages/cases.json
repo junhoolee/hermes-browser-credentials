@@ -1,0 +1,17 @@
+{
+  "1": {"title": "id, password and submit on one screen", "expected": "ok"},
+  "2": {"title": "id, next, password on the same address (the id screen hides a password field off screen)", "expected": "ok"},
+  "3": {"title": "id, next, password screen on another address (login saved for the password screen)", "expected": "ok", "saved_on": "alt"},
+  "4": {"title": "password field with autocomplete=new-password (site hint allow_new_password)", "expected": "ok", "hint": {"allow_new_password": true}},
+  "5": {"title": "no form, a script button sends", "expected": "ok"},
+  "6": {"title": "login fields inside an iframe (not supported)", "expected": "no_field"},
+  "7": {"title": "one-time code after the password, authenticator key saved", "expected": "ok", "otp": true},
+  "8": {"title": "code field labelled only in Korean", "expected": "ok", "otp": true},
+  "9": {"title": "wrong password: error on the same screen", "expected": "rejected", "clear_check": true},
+  "10": {"title": "captcha after submit", "expected": "needs_human", "human_check": "captcha", "clear_check": true},
+  "11": {"title": "phone approval wait, no code field", "expected": "needs_human", "human_check": "device_approval", "clear_check": true},
+  "12": {"title": "sent only by Enter", "expected": "ok"},
+  "13": {"title": "stay signed in screen after the password", "expected": "ok"},
+  "14": {"title": "account chooser: pick the saved account's tile", "expected": "ok"},
+  "15": {"title": "time limit: the page never answers after submit", "expected": "timeout", "clear_check": true, "timeout_s": 20, "extra": true}
+}

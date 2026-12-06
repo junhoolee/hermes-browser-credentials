@@ -31,6 +31,7 @@ from .config import CANCEL_MARGIN_S, MAX_ACTIVE_REQUESTS, READY_TIMEOUT_S, kind_
 from .profiles import ProfileError, all_profile_homes, resolve_profile_home
 from .serve import FunnelNotAllowed, ServeError, ServeManager, https_port_of, link_url
 from .spec import RequestSpec
+from . import storage as _storage
 from .storage import hermes_agent_dir
 from .timeouts import (DEFAULT_STALE_AFTER_S, HTTPS_PORT_DEFAULT, Timeouts, record_stale_after, server_ttl,
                        stale_after_s)
@@ -236,6 +237,10 @@ class RequestHandle:
         self._serve = serve
         self._audit = AuditLog(spec, token, request_id)
         self.events: list[dict] = []  # parsed stdout events, ``code`` removed
+        # docs/protocol.md 11: the server's ``attempt_failed`` lines, in order (a failed submit, the request still
+        # open). Only appended to; a waiter reads ``attempts[seen:]`` without the end being involved.
+        self.attempts: list[dict] = []
+        self._news = threading.Event()  # set for each attempt line and at the end: wakes wait() for its heartbeat
         self._stderr = bytearray()
         self._ready = threading.Event()
         self._finished = threading.Event()
@@ -282,6 +287,9 @@ class RequestHandle:
                 self.port = int(ev["port"])
                 self._update_active(port=self.port)
                 self._ready.set()
+            elif ev.get("event") == "attempt_failed":
+                self.attempts.append(dict(ev))
+                self._news.set()
             elif ev.get("event") == "done":
                 self._done_seen = True
                 status = str(ev.get("status") or "failed")
@@ -324,6 +332,7 @@ class RequestHandle:
             log.info("secure-input request %s ended: %s", self.request_id, self._outcome.status)
             self._ready.set()
             self._finished.set()
+            self._news.set()
             for s in (self._proc.stdin,):
                 try:
                     if s:
@@ -351,7 +360,8 @@ class RequestHandle:
 
     def wait(self, timeout: Optional[float] = None, heartbeat: Optional[Callable[[], None]] = None) -> Outcome:
         """Block until the request ends. Raises ``TimeoutError`` if ``timeout`` passes first
-        (the request keeps running; call again or ``cancel()``)."""
+        (the request keeps running; call again or ``cancel()``). ``heartbeat`` runs every ``HEARTBEAT_INTERVAL_S``
+        and at once when an ``attempt_failed`` line comes in (docs/protocol.md 11), so a waiter can show it."""
         deadline = None if timeout is None else time.monotonic() + timeout
         while not self._finished.is_set():
             slice_s = HEARTBEAT_INTERVAL_S
@@ -360,8 +370,13 @@ class RequestHandle:
                 if remaining <= 0:
                     raise TimeoutError("secure-input request still open")
                 slice_s = min(slice_s, remaining)
-            if self._finished.wait(slice_s):
+            # A line that came in before this call (or during the last heartbeat) left _news set: wake at once.
+            self._news.wait(slice_s)
+            if self._finished.is_set():
                 break
+            # Cleared just before the heartbeat reads handle.attempts: a line that comes in while the heartbeat runs
+            # sets _news again, so the next wait returns at once instead of after a whole slice (7-7).
+            self._news.clear()
             if heartbeat is not None:
                 heartbeat()
         assert self._outcome is not None
@@ -393,12 +408,13 @@ class RequestHandle:
 def start_request(spec: RequestSpec, *, static_dir=None, serve: Optional[ServeManager] = None,
                   python: str = sys.executable, timeouts: Optional[Timeouts] = None, funnel: bool = False,
                   keychain_lock_after_s: int = 300, https_port: int = HTTPS_PORT_DEFAULT,
-                  _test_ttls: Optional[dict] = None) -> RequestHandle:
+                  _test_ttls: Optional[dict] = None, keychain_dir=None) -> RequestHandle:
     """``timeouts``: the request's limits (default 60 and 300 s). ``funnel``: add the path with Tailscale Funnel
     (the link opens on the internet). ``keychain_lock_after_s``: the setting ``keychain_lock_after_seconds``, read for
     this request (docs/protocol.md 1.4). ``https_port``: the setting ``https_port``, read for this request; the path
     is added, removed and checked on that port only (docs/protocol.md 7). ``_test_ttls`` (tests only) overrides the
-    keys it has."""
+    keys it has. ``keychain_dir`` (tests only, docs/protocol.md 8.2): the keychain folder the server's storage
+    processes use instead of ``~/Library/Keychains`` (``storage.child_keychain_dir``); the plugin never passes it."""
     if not isinstance(spec, RequestSpec):
         raise TypeError("spec must be a RequestSpec")
     static = Path(static_dir) if static_dir is not None else DEFAULT_STATIC_DIR
@@ -454,6 +470,7 @@ def start_request(spec: RequestSpec, *, static_dir=None, serve: Optional[ServeMa
     request_id = uuid.uuid4().hex
     active_file = requester_home / "secure-input" / "active" / f"{request_id}.json"
 
+    folder = _storage.child_keychain_dir(keychain_dir)
     env = dict(os.environ)
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     # The server rebuilds the RequestSpec, whose env-name check imports hermes_cli.config: put Hermes'
@@ -478,7 +495,7 @@ def start_request(spec: RequestSpec, *, static_dir=None, serve: Optional[ServeMa
     cfg = {"spec": spec.to_dict(), "token": token, "request_id": request_id, "static_dir": str(static.resolve()),
            "public_host": host, "tailscale_bin": serve.bin, "parent_pid": os.getpid(),
            "active_file": str(active_file), "python": python, "ttls": ttls, "funnel": funnel,
-           "keychain_lock_after_s": keychain_lock_after_s, "https_port": https_port}
+           "keychain_lock_after_s": keychain_lock_after_s, "https_port": https_port, "keychain_dir": folder}
     handle = RequestHandle(spec, proc, token, request_id, host, active_file, serve,
                            open_s=server_ttl("open", ttls["open"]), submit_s=server_ttl("submit", ttls["submit"]),
                            funnel=funnel, https_port=https_port)

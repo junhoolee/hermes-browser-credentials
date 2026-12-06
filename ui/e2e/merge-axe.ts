@@ -61,6 +61,9 @@ const SCREENS: Record<string, string> = {
   'B5-input-overwrite': '입력 화면, 시나리오 B5에서 사이트 항목이 있는 금고를 고름(덮어쓰기 경고)',
   'B6-input': '입력 화면, 시나리오 B6(Aside 앱이 떠 있지 않아 Aside 금고 줄을 켤 수 없음)',
   'B4-done-partial': '완료 화면, 시나리오 B4에서 Aside 금고에 같은 아이디가 있어 쓰지 않고 캐시도 지우지 못함',
+  'B7-input': '입력 화면, 시나리오 B7(설정 enabled_stores가 [aside_vault]인 프로필: Aside 금고 한 줄이 켜진 채 고정, 금고 계정 1개)',
+  'B8-input': '입력 화면, 시나리오 B8(설정 enabled_stores가 [aside_vault]인 프로필: Aside 금고 한 줄 고정, 금고 계정 2개 중 고르기 전)',
+  'B9-input-aside-on': '입력 화면, 시나리오 B9(명령으로 띄운 로그인 페이지: Hermes vault 줄과 Aside 금고 줄을 켜고 금고 고르기)',
 }
 const SCHEMES = ['light', 'dark']
 const IMPACTS = ['critical', 'serious', 'moderate', 'minor'] as const

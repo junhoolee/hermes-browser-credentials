@@ -22,6 +22,7 @@ through the plugin's plan 3.2 rules 3-8, the same as the tool argument.
 
 from __future__ import annotations
 
+import re
 import shlex
 from dataclasses import dataclass
 from typing import Optional
@@ -39,6 +40,13 @@ USAGE = """사용법:
   /secure-input bitwarden-unlock [--purpose "<문구>"]
   /secure-input aside-unlock [--purpose "<문구>"]
   /secure-input list [--store <이름>]... [--site <호스트>]
+  /secure-input log [<사이트>]
+  /secure-input scope [apply]
+  /secure-input scope <사이트> allow|deny user <me|플랫폼:사용자 id> [--login <번호>]
+  /secure-input scope <사이트> allow|deny job <예약 작업 이름> [--login <번호>]
+  /secure-input scope <사이트> clear [--login <번호>]
+  /secure-input approval <사이트> on|off [--login <번호>]
+  /secure-input logout <사이트> [--confirm]
   /secure-input help
 Slack에서는 / 대신 ! 를 씁니다(!secure-input key EXA_API_KEY).
 값은 명령에 적지 않습니다. 명령은 일회용 입력 페이지 링크를 보내고, 값은 그 페이지에만 입력합니다.
@@ -48,7 +56,14 @@ secret 은 Mac 키체인에 저장할 비밀번호입니다. <keychain_item> 에
 이미 값이 있으면 요청을 만들지 않습니다. 덮어쓰려면 --overwrite 를 붙입니다(login 은 같은 아이디의 로그인을 덮어씁니다).
 keychain-password 는 이 대화 프로필의 키체인 비밀번호를 바꾸고, keychain-unlock 은 잠긴 그 키체인을 엽니다.
 bitwarden-unlock 과 aside-unlock 은 잠긴 Bitwarden 금고와 Aside 금고를 엽니다. 비밀번호가 필요하면 입력 링크를 보냅니다.
-list 는 저장된 자격증명의 건수와 사이트, 변수 이름을 값 없이 보여 줍니다. --store 는 hermes_vault, env, keychain, aside_vault 나 켜진 로그인 백엔드 이름(예: bitwarden)입니다."""
+list 는 저장된 자격증명의 건수와 사이트, 변수 이름을 값 없이 보여 줍니다. --store 는 hermes_vault, env, keychain, aside_vault 나 켜진 로그인 백엔드 이름(예: bitwarden)입니다.
+log 는 그 사이트에서 저장된 로그인을 쓴 기록 최근 20건을 보여 줍니다. 사이트는 호스트 이름이나 주소로 적고, 빼면 모든 사이트(사이트를 모르는 기록 포함)의 최근 20건을 보여 줍니다.
+scope 는 저장된 로그인마다 쓸 수 있는 곳(사용자 대화, 예약 작업)과 승인 필요 표시를 보여 주고, 아직 정하지 않은 로그인에는 제안을 보입니다. scope apply 는 그 제안을 한 번에 확정합니다.
+scope <사이트> allow/deny 는 쓸 수 있는 곳을 더하거나 빼고, clear 는 쓸 수 있는 곳을 지워 정하지 않은 상태로 돌립니다. me 는 명령을 친 사용자입니다.
+approval <사이트> on 이면 대화에서 그 로그인을 쓰기 전에 승인 버튼이 뜹니다(3분 안에 누르지 않으면 거절). 적어 둔 예약 작업은 승인 없이 씁니다.
+같은 사이트에 로그인이 여럿이면 --login <번호> 로 고릅니다. 번호를 빼면 번호가 붙은 목록만 보이고 아무것도 바꾸지 않습니다.
+logout 은 그 사이트의 Aside 브라우저 쿠키를 지웁니다. 설정 session_files 에 적힌 그 사이트의 쿠키 파일이 있으면 먼저 보여 주기만 하고, --confirm 을 붙여 다시 부르면 휴지통으로 옮깁니다. 저장된 로그인은 지우지 않습니다.
+scope 와 approval 로 바꾸는 일은 설정 owners 에 적힌 사용자만 할 수 있습니다(owners 가 없으면 이 프로필과 대화하는 누구나)."""
 
 _OPTIONS = ("--profile", "--purpose", "--label")
 _FLAGS = ("--overwrite",)
@@ -79,7 +94,13 @@ class ParsedCommand:
     overwrite: bool = False  # --overwrite: the user agrees to overwrite a value that is already there
     target: Optional[str] = None  # bitwarden-unlock / aside-unlock: "bitwarden" | "aside"
     stores: tuple = ()  # list: the --store names (checked by secure_input.inventory)
-    site: Optional[str] = None  # list: --site
+    site: Optional[str] = None  # list: --site; log: the site; scope / approval: the login's site; logout: the host
+    scope_op: Optional[str] = None  # scope: "show" | "apply" | "allow" | "deny" | "clear"
+    place_type: Optional[str] = None  # scope allow/deny: "user" | "job"
+    place: Optional[str] = None  # "me", "<platform>:<user id>" or a job name
+    login_no: Optional[int] = None  # --login <번호>: which login of the site (1 = first)
+    approval: Optional[bool] = None  # approval: on (True) / off (False)
+    confirm: bool = False  # logout: --confirm (cookie files named in session_files are moved only with it)
 
 
 def https_origin(value: str) -> Optional[str]:
@@ -142,6 +163,64 @@ def _parse_list(rest: list) -> ParsedCommand:
     return ParsedCommand(action="list", stores=tuple(stores), site=site)
 
 
+_USER_PLACE_RE = re.compile(r"^[a-z][a-z0-9_]{0,31}:[^\s:]{1,128}$")
+
+
+def _login_no(rest: list) -> tuple:
+    """``(rest without --login N, N or None)``."""
+    if "--login" not in rest:
+        return rest, None
+    i = rest.index("--login")
+    if i + 1 >= len(rest) or not rest[i + 1].isdigit() or int(rest[i + 1]) < 1:
+        raise CommandError("--login 뒤에는 1 이상의 번호를 적습니다.")
+    return rest[:i] + rest[i + 2:], int(rest[i + 1])
+
+
+def _parse_scope(rest: list) -> ParsedCommand:
+    """``scope`` | ``scope apply`` | ``scope <사이트> allow|deny user <me|플랫폼:사용자 id>`` |
+    ``scope <사이트> allow|deny job <이름>`` | ``scope <사이트> clear``, each with ``--login <번호>`` (docs 11.13)."""
+    if not rest:
+        return ParsedCommand(action="scope", scope_op="show")
+    if rest[0] == "apply":
+        if len(rest) != 1:
+            raise CommandError("scope apply 뒤에는 아무것도 적지 않습니다.")
+        return ParsedCommand(action="scope", scope_op="apply")
+    rest, number = _login_no(rest)
+    if len(rest) == 2 and rest[1] == "clear":
+        return ParsedCommand(action="scope", scope_op="clear", site=rest[0], login_no=number)
+    if len(rest) != 4 or rest[1] not in ("allow", "deny") or rest[2] not in ("user", "job"):
+        raise CommandError("scope <사이트> allow|deny user <me|플랫폼:사용자 id>, scope <사이트> allow|deny job <이름>, "
+                           "scope <사이트> clear 중 하나로 적습니다.")
+    place = rest[3]
+    if rest[2] == "user" and place != "me" and not _USER_PLACE_RE.fullmatch(place):
+        raise CommandError("사용자는 me 또는 플랫폼:사용자 id(예: slack:U0123456)로 적습니다.")
+    if rest[2] == "job" and (len(place) > 100 or not place.strip()):
+        raise CommandError("예약 작업 이름은 1-100자로 적습니다.")
+    return ParsedCommand(action="scope", scope_op=rest[1], site=rest[0], place_type=rest[2], place=place,
+                         login_no=number)
+
+
+def _parse_approval(rest: list) -> ParsedCommand:
+    rest, number = _login_no(rest)
+    if len(rest) != 2 or rest[1] not in ("on", "off"):
+        raise CommandError("approval <사이트> on|off 로 적습니다.")
+    return ParsedCommand(action="approval", site=rest[0], approval=rest[1] == "on", login_no=number)
+
+
+def _parse_logout(rest: list) -> ParsedCommand:
+    """``logout <사이트> [--confirm]`` (docs/protocol.md 11.15): the site's host, checked by secure_input.sessions."""
+    from .sessions import SiteError, parse_site
+    confirm = rest.count("--confirm")
+    words = [w for w in rest if w != "--confirm"]
+    if confirm > 1 or len(words) != 1 or words[0].startswith("--"):
+        raise CommandError("logout 뒤에는 사이트 하나와 --confirm 만 적습니다.")
+    try:
+        site = parse_site(words[0])
+    except SiteError:
+        raise CommandError("사이트는 호스트 이름이나 주소로 적습니다(예: example.com, https://example.com).") from None
+    return ParsedCommand(action="logout", site=site, confirm=bool(confirm))
+
+
 def parse_command(raw: str) -> ParsedCommand:
     try:
         words = shlex.split(raw or "")
@@ -156,9 +235,19 @@ def parse_command(raw: str) -> ParsedCommand:
         return _parse_purpose_only(action, rest)
     if action == "list":
         return _parse_list(rest)
+    if action == "log":  # docs/protocol.md 11.12: the site is checked by secure_input.usage; none: every site
+        if len(rest) > 1 or (rest and rest[0].startswith("--")):
+            raise CommandError("log 뒤에는 사이트(호스트 이름이나 주소)를 하나만 적거나, 모든 사이트를 보려면 아무것도 적지 않습니다.")
+        return ParsedCommand(action="log", site=rest[0] if rest else None)
+    if action == "scope":
+        return _parse_scope(rest)
+    if action == "approval":
+        return _parse_approval(rest)
+    if action == "logout":
+        return _parse_logout(rest)
     if action not in ("key", "login", "secret"):
         raise CommandError("알 수 없는 하위 명령입니다. key, login, secret, keychain-password, keychain-unlock, "
-                           "bitwarden-unlock, aside-unlock, list, help 중 하나를 쓰세요.")
+                           "bitwarden-unlock, aside-unlock, list, log, scope, approval, logout, help 중 하나를 쓰세요.")
     positional: list[str] = []
     opts: dict[str, str] = {}
     overwrite = False

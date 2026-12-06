@@ -46,23 +46,30 @@ class KeychainItemError(SpecError):
 
 # --- store rows (plan 2.3, appendix A.5, A.6) -----------------------------------------------------------------
 
-def offered_stores(kind: str, *, aside: bool = False) -> tuple:
+def offered_stores(kind: str, *, aside: bool = False, enabled=None) -> tuple:
     """The stores a request of ``kind`` offers: the kind's stores, the optional ones (``OPTIONAL_STORES``, the
-    login's ``aside_vault``) only when ``aside`` (this machine can use the Aside vault, docs/protocol.md 2.1)."""
-    return tuple(s for s in KIND_STORES[kind] if s not in OPTIONAL_STORES or aside)
+    login's ``aside_vault``) only when ``aside`` (this machine can use the Aside vault, docs/protocol.md 2.1), and
+    only those in ``enabled`` (the profile's setting ``enabled_stores``, docs/protocol.md 11.14; ``None``: all)."""
+    return tuple(s for s in KIND_STORES[kind] if (s not in OPTIONAL_STORES or aside)
+                 and (enabled is None or s in enabled))
 
 
-def build_store_rows(kind: str, stores: Optional[list] = None, *, history=(), aside: bool = False) -> list[dict]:
+def build_store_rows(kind: str, stores: Optional[list] = None, *, history=(), aside: bool = False,
+                     enabled=None) -> list[dict]:
     """The ``RequestSpec.stores`` rows of ``kind`` from the agent's ``stores`` argument (``None`` = omitted).
 
     Refused (``SpecError("stores", ...)``): a non-list, an empty list, an unknown store name, a store the kind
     cannot use, a store named twice, an item with other keys than ``store``, ``reason``, ``needed``, a ``reason``
     that is not one clean line of 1-120 characters, a non-boolean ``needed``. ``history`` lists the stores this
     credential was saved to before (``placements``); it preselects rows for ``api_key`` only. ``aside``: the login's
-    ``aside_vault`` row is offered (:func:`offered_stores`); without it naming ``aside_vault`` is refused."""
+    ``aside_vault`` row is offered (:func:`offered_stores`); without it naming ``aside_vault`` is refused.
+    ``enabled``: the profile's stores (docs/protocol.md 11.14); a store outside it is refused, and a single row left
+    is preselected even when it is not the kind's default."""
     if kind not in KIND_STORES:
         raise SpecError("kind", "must be api_key, login, secret or otp_code")
-    allowed = offered_stores(kind, aside=aside)
+    allowed = offered_stores(kind, aside=aside, enabled=enabled)
+    if KIND_STORES[kind] and not allowed:
+        raise SpecError("stores", "this profile uses no store of this kind")
     agent: dict[str, tuple] = {}
     if stores is not None:
         if not isinstance(stores, (list, tuple)):
@@ -77,6 +84,8 @@ def build_store_rows(kind: str, stores: Optional[list] = None, *, history=(), as
                 raise SpecError("stores", "unknown store")
             if name not in KIND_STORES[kind]:
                 raise SpecError("stores", "this kind cannot use that store")
+            if enabled is not None and name not in enabled:
+                raise SpecError("stores", "this profile does not use that store")
             if name not in allowed:
                 raise SpecError("stores", "this machine cannot use that store")
             if name in agent:
@@ -96,7 +105,7 @@ def build_store_rows(kind: str, stores: Optional[list] = None, *, history=(), as
             by = "agent"
         elif name in hist:
             by = "history"
-        elif stores is None and name in KIND_DEFAULT_STORES[kind]:
+        elif stores is None and (name in KIND_DEFAULT_STORES[kind] or len(allowed) == 1):
             by = "default"
         else:
             by = None
@@ -106,8 +115,10 @@ def build_store_rows(kind: str, stores: Optional[list] = None, *, history=(), as
     return rows
 
 
-def _check_store_rows(kind: str, rows, *, aside: bool = False) -> None:
-    allowed = offered_stores(kind, aside=aside)
+def _check_store_rows(kind: str, rows, *, aside: bool = False, enabled=None) -> None:
+    allowed = offered_stores(kind, aside=aside, enabled=enabled)
+    if KIND_STORES[kind] and not allowed:
+        raise SpecError("stores", "this profile uses no store of this kind")
     if not isinstance(rows, list) or len(rows) != len(allowed):
         raise SpecError("stores", "must list every store of the kind")
     for name, row in zip(allowed, rows):
@@ -352,11 +363,15 @@ class RequestSpec:
     # login with the aside_vault row: {vault id: {"service", "account"}} of the allow-list keychain item that holds
     # that vault account's Aside password (setting aside_password_keychain_item). Never a value; never on the page.
     aside_keychain: Optional[dict] = field(default=None, hash=False, repr=False)
+    # The profile's setting enabled_stores cut to this plugin's stores (docs/protocol.md 11.14): the rows are the
+    # kind's stores in it. ``None``: no setting (every store of the kind).
+    enabled_stores: Optional[list] = field(default=None, hash=False)
 
     def __post_init__(self):
         if self.kind in KIND_STORES:
-            if self.stores is None:
-                object.__setattr__(self, "stores", build_store_rows(self.kind, None, aside=self._offers_aside()))
+            if self.stores is None and self._enabled_ok():
+                object.__setattr__(self, "stores", build_store_rows(self.kind, None, aside=self._offers_aside(),
+                                                                    enabled=self.enabled_stores))
             if self.keychain is None and self.kind == "api_key":
                 object.__setattr__(self, "keychain", resolve_keychain("api_key", None, env_var=self.env_var))
         self._validate()
@@ -368,7 +383,7 @@ class RequestSpec:
             raise SpecError("spec", "must be an object")
         known = {"kind", "purpose", "label", "requester", "target_profile", "profile_editable",
                  "hermes_root", "env_var", "origin", "site", "stores", "keychain", "overwrite", "aside",
-                 "aside_keychain"}
+                 "aside_keychain", "enabled_stores"}
         unknown = set(data) - known
         if unknown:
             raise SpecError(sorted(unknown)[0], "unknown field")
@@ -376,6 +391,11 @@ class RequestSpec:
             if req not in data:
                 raise SpecError(req, "required")
         return cls(**{k: data.get(k) for k in known if k != "overwrite" or k in data})
+
+    def _enabled_ok(self) -> bool:
+        e = self.enabled_stores
+        return e is None or (isinstance(e, list) and all(isinstance(n, str) and n in STORE_NAMES for n in e)
+                             and len(set(e)) == len(e))
 
     def _offers_aside(self) -> bool:
         """A login with the ``aside`` field offers the ``aside_vault`` store (docs/protocol.md 2.1)."""
@@ -480,7 +500,9 @@ class RequestSpec:
             if self.overwrite:
                 raise SpecError("overwrite", "must be false for keychain_password and keychain_unlock")
 
-        _check_store_rows(self.kind, self.stores, aside=self._offers_aside())
+        if not self._enabled_ok():
+            raise SpecError("enabled_stores", "must be a list of store names without repeats")
+        _check_store_rows(self.kind, self.stores, aside=self._offers_aside(), enabled=self.enabled_stores)
         if "keychain" in KIND_STORES[self.kind]:
             _check_keychain(self.kind, self.keychain)
         elif self.keychain is not None:

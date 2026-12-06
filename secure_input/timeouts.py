@@ -137,6 +137,26 @@ def parse_keychain_lock_after(value: Any) -> int:
     return KEYCHAIN_LOCK_AFTER_DEFAULT_S
 
 
+SETTING_LOGIN_TIMEOUT = "login_timeout_seconds"
+LOGIN_TIMEOUT_DEFAULT_S = 90  # well under Hermes' 420 s tool-call deadline
+LOGIN_TIMEOUT_MIN_S = 20
+LOGIN_TIMEOUT_MAX_S = 300
+
+
+def parse_login_timeout(value: Any) -> int:
+    """``login_timeout_seconds``: the whole ``secure_input_login`` call, an integer from 20 to 300; unset is 90 without a
+    warning; anything else (``True``, ``"90"``, ``90.0`` included) is 90 with one warning line."""
+    if value is None:
+        return LOGIN_TIMEOUT_DEFAULT_S
+    if _is_int(value) and LOGIN_TIMEOUT_MIN_S <= value <= LOGIN_TIMEOUT_MAX_S:
+        return int(value)
+    shown = _shown(value)
+    _warn_once((SETTING_LOGIN_TIMEOUT, shown), "secure-input: setting %s is not an integer from %d to %d (got %s); "
+               "using %d", SETTING_LOGIN_TIMEOUT, LOGIN_TIMEOUT_MIN_S, LOGIN_TIMEOUT_MAX_S, shown,
+               LOGIN_TIMEOUT_DEFAULT_S)
+    return LOGIN_TIMEOUT_DEFAULT_S
+
+
 def server_ttl(key: str, value: Any) -> float:
     """The server's check of one ``ttls`` entry (``open``/``submit``): not a number (``bool`` included) or not above
     0 -> the default; above the maximum -> the maximum. No lower bound here: tests shorten windows to 1-4 s."""

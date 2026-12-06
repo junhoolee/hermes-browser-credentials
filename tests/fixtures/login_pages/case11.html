@@ -1,0 +1,8 @@
+<!doctype html><html lang=ko><head><meta charset=utf-8><title>example login</title><script src="/common.js"></script></head><body>
+<form id=f><label>Email <input id=u type=email name=username autocomplete=username></label>
+<label>Password <input id=p type=password name=password autocomplete=current-password></label>
+<div id=err role=alert hidden></div><button type=submit>Sign in</button></form>
+<div id=wait hidden><h2>로그인 요청 승인</h2><p>휴대폰의 앱에서 로그인 요청을 승인하세요. 화면의 숫자: 42</p></div>
+<script>$('#f').onsubmit = async (e) => { e.preventDefault();
+  if (await post('login', {identifier: $('#u').value, password: $('#p').value})) { hide('#f'); show('#wait'); } else fail(); };</script>
+</body></html>

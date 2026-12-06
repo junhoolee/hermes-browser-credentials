@@ -169,6 +169,7 @@ class LinkCard:
     submit_s: int = SUBMIT_TTL_S
     funnel: bool = False  # the link was added with Tailscale Funnel (RequestHandle.funnel)
     overwrite_stores: tuple = ()  # preselected stores an overwrite=true request will overwrite (store names)
+    aside_excluded: int = 0  # requirement 7-4: vault accounts the check before the link left out (not open)
 
 
 def _esc(text: str) -> str:
@@ -260,6 +261,9 @@ def _title(card: LinkCard) -> str:
     return f"자격증명 입력 요청: {KIND_KO.get(card.kind, card.kind)}"
 
 
+ASIDE_EXCLUDED_TEXT = "열려 있지 않은 Aside 금고 {n}개는 고를 수 없습니다."  # 7-4: locked or unreadable accounts left out (true for both)
+
+
 def _lines(card: LinkCard) -> list[str]:
     """The link message as lines; the first is the title, the rest hold agent-written text unescaped."""
     title = f"{card.title_prefix} {_title(card)}" if card.title_prefix else _title(card)
@@ -268,6 +272,7 @@ def _lines(card: LinkCard) -> list[str]:
     return ([title, f"이름표: {_flat(card.label)}", f"목적: {_flat(card.purpose)}"]
             + ([_flat(target)] if target else []) + _store_lines(card)
             + ([OVERWRITE_LINK_TEXT.format(stores=", ".join(STORE_KO[s] for s in over))] if over else [])
+            + ([ASIDE_EXCLUDED_TEXT.format(n=card.aside_excluded)] if card.aside_excluded else [])
             + [_profile_line(card), lifetime_text(card.open_s, card.submit_s)] + ([FUNNEL_TEXT] if card.funnel else []))
 
 
@@ -387,10 +392,67 @@ def tmp_left_said(rows: list, left: Optional[dict]) -> bool:
     return tmp_may_be_left(rows) or bool(left and left.get("tmp_left") is True)
 
 
+# Requirement 7-7 to 7-9 (docs/protocol.md 11, 13): a failed submit while the page stays open, and the failed
+# attempts of an ended request. Plain text on the link message (Slack shows it as typed).
+ATTEMPT_LINE_TEXT = "{n}번째 제출을 저장하지 못했습니다(사유 {why}). 같은 페이지에서 다시 보낼 수 있습니다. 남은 시도 {left}번."
+ATTEMPTS_HEAD_TEXT = "실패한 제출"
+# The page's answer words a failed submit can carry, glossed for the person reading the link message.
+ATTEMPT_CODE_GLOSS = {"invalid_payload": "입력 형식 오류", "decrypt_failed": "암호화된 값을 풀지 못함",
+                      "bad_sid": "세션이 맞지 않음", "replayed": "이미 받은 제출", "masked_value": "가려진 값",
+                      "wrong_password": "비밀번호가 맞지 않음", "storage_failed": "저장 실패",
+                      "store_unavailable": "쓸 수 없는 저장 위치", "store_failed": "저장 위치를 쓸 수 없어 끝냄"}
+
+
+def _attempt_why(entry: dict) -> str:
+    """The reason of one failed submit: each store and its word, else the page's answer word and its gloss."""
+    parts = [f"{STORE_KO.get(s.get('store'), s.get('store'))}: {failure_word_text(s['error'])}"
+             for s in entry.get("stores") or [] if isinstance(s, dict) and s.get("error") in STORE_ERROR_WORDS]
+    if parts:
+        return "; ".join(parts)
+    code = entry.get("error_code") if isinstance(entry.get("error_code"), str) else "unknown"
+    gloss = ATTEMPT_CODE_GLOSS.get(code)
+    return f"{code}: {gloss}" if gloss else code
+
+
+def attempt_line(event: dict) -> str:
+    """The line an ``attempt_failed`` line adds to the link message (the request is still open)."""
+    return ATTEMPT_LINE_TEXT.format(n=event.get("attempt"), why=_attempt_why(event), left=event.get("left"))
+
+
+def attempts_text(attempts: Optional[list]) -> str:
+    """The failed attempts of an ended request, in order (7-9); ``""`` when there were none."""
+    entries = [a for a in attempts or [] if isinstance(a, dict)]
+    if not entries:
+        return ""
+    return f"{ATTEMPTS_HEAD_TEXT}: " + "; ".join(f"{a.get('attempt')}번째 {_attempt_why(a)}" for a in entries) + "."
+
+
+# docs/protocol.md 13: the tool note of a request a store-side failure ended (7-8): the reason and what to do next.
+END_NOTES = {
+    "vault_locked": ("Aside 금고{vault}가 잠겨 있어 저장하지 못했고 요청을 끝냈습니다. `secure_input_vault_unlock`을 "
+                     "`target` `aside`로 불러 금고를 연 뒤 새 요청을 만드세요."),
+    "vault_state_unknown": ("Aside 금고{vault}의 잠김 상태를 읽지 못해 저장하지 못했고 요청을 끝냈습니다. "
+                            "`secure_input_vault_unlock`을 `target` `aside`로 불러 금고 상태를 확인한 뒤 새 요청을 "
+                            "만드세요."),
+    "aside_not_running": ("Aside 앱이 떠 있지 않아 저장하지 못했고 요청을 끝냈습니다. 사용자에게 Aside 앱을 띄워 "
+                          "달라고 한 뒤 새 요청을 만드세요."),
+}
+END_NOTE_OTHER = "저장 위치를 쓸 수 없어 저장하지 못했고 요청을 끝냈습니다(사유 {why}). 원인을 고친 뒤 새 요청을 만드세요."
+
+
+def end_note(word: str, vault: Optional[str] = None) -> str:
+    """The tool note of a request ended by the store-side failure ``word``; ``vault``: the 8-hex vault id."""
+    template = END_NOTES.get(word)
+    if template is None:
+        return END_NOTE_OTHER.format(why=failure_word_text(word))
+    return template.format(vault=f" `{vault}`" if vault else "")
+
+
 def result_text(card: LinkCard, status: str, meta: Optional[dict]) -> str:
     rows = (meta or {}).get("stores") or []
     notes = aside_notes(rows) + ([TMP_LEFT_TEXT] if tmp_left_said(rows, keychain_left_of(meta)) else [])
-    return _then(_result_text(card, status, meta), notes)
+    tried = attempts_text((meta or {}).get("attempts"))
+    return _then(_result_text(card, status, meta), notes + ([tried] if tried else []))
 
 
 def _result_text(card: LinkCard, status: str, meta: Optional[dict]) -> str:
@@ -484,6 +546,10 @@ class TextNotifier:
         except Exception:  # health: allow BLE001 - a failed result edit must not fail the request
             log.warning("secure-input: result edit failed", exc_info=True)
 
+    def update_link(self, ref: Any, card: LinkCard, line: str) -> None:
+        """The request is still open: the link message again, with ``line`` (a failed submit) at its end."""
+        self.update(ref, fallback_text(card) + "\n" + line)
+
 
 @dataclass(frozen=True)
 class SlackTarget:
@@ -530,6 +596,22 @@ class SlackNotifier:
         try:
             self._t.call("chat_update", {"channel": ref.channel, "ts": ref.ts, "text": _esc(text),
                                          "blocks": result_blocks(text), "parse": "none"})
+        except Exception as exc:  # health: allow BLE001
+            log.warning("secure-input: Slack chat.update failed (%s)", type(exc).__name__)
+
+    def update_link(self, ref: Any, card: LinkCard, line: str) -> None:
+        """The request is still open (7-7): the same link message with its button, and ``line`` (a failed submit)
+        right above the button. Each call writes the whole message, so only the latest line is there."""
+        if not isinstance(ref, SlackRef):
+            if self._fallback is not None:
+                self._fallback.update_link(ref, card, line)
+            return
+        blocks = build_blocks(card)
+        blocks.insert(len(blocks) - 1, {"type": "section", "text": _plain(line)})
+        try:
+            self._t.call("chat_update", {"channel": ref.channel, "ts": ref.ts,
+                                         "text": _esc(fallback_text(card) + "\n" + line), "blocks": blocks,
+                                         "parse": "none"})
         except Exception as exc:  # health: allow BLE001
             log.warning("secure-input: Slack chat.update failed (%s)", type(exc).__name__)
 

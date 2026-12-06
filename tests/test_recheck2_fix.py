@@ -60,7 +60,8 @@ TOUCHED = kc(touched=True)                                   # the main read-bac
 WRITE_FAILED = kc(error="keychain_write_failed")             # the temp item write fails: nothing touched
 CREATED = kc(created=True, new_item=True)                    # the read-back of a new item differs
 TMP_KEPT = kc(tmp=True)                                      # the temp item's read-back differs, its delete fails
-ACL_FAILED = kc(error="keychain_acl_denied")                 # fails before the temp step
+ACL_FAILED = kc(error="keychain_acl_denied")                 # fails before the temp step; ends a keychain-only request
+TIMED_OUT = kc(error="keychain_timeout")                     # a check call ran past 5 s: fails before the temp step, stays open
 SAVED = kc(saved=True, touched=True)
 
 
@@ -107,6 +108,8 @@ def _left(service, listed, touched=False, created=False, tmp=False):
 
 
 SECRET = ("keychain",)
+# 7-9: the end text says each failed send in order, after the keychain sentences
+TRIED_TOUCHED_WRITE = "실패한 제출: 1번째 Mac 키체인: keychain_verify_failed; 2번째 Mac 키체인: keychain_write_failed."
 
 
 # --- the six cases of the second recheck -------------------------------------------------------------------------
@@ -117,7 +120,7 @@ def test_rc2_l_touched_then_fails_earlier_then_time_out(spec_dict, static_dir, h
     assert (r.status, r.meta["reason"]) == ("expired", "window_passed_after_failed_save")
     sentence = MAIN_TOUCHED_TEXT.format(service=LISTED_SVC)
     assert r.slack == ("만료: 보낸 값은 저장하지 못했고, 다시 보내지 않은 채 제출 시간이 지났습니다 "
-                       f"(비밀번호 '{r.spec.label}'). {sentence}")
+                       f"(비밀번호 '{r.spec.label}'). {sentence} {TRIED_TOUCHED_WRITE}")
     assert r.tool["note"].endswith(" " + MAIN_TOUCHED_NOTE.format(service=LISTED_SVC))
     assert r.tool["keychain_left"] == _left(LISTED_SVC, True, touched=True)
     assert r.meta["keychain_left"] == _left(LISTED_SVC, True, touched=True)
@@ -129,20 +132,45 @@ def test_rc2_m_touched_then_fails_earlier_then_cancel(spec_dict, static_dir, her
     r = Run(spec_dict, static_dir, hermes_root, canary, "secret_listed", [(TOUCHED, SECRET), (WRITE_FAILED, SECRET)],
             end="cancel")
     sentence = MAIN_TOUCHED_TEXT.format(service=LISTED_SVC)
-    assert r.slack == f"거절: 사용자가 입력 페이지에서 요청을 거절했습니다 (비밀번호 '{r.spec.label}'). {sentence}"
+    assert r.slack == (f"거절: 사용자가 입력 페이지에서 요청을 거절했습니다 (비밀번호 '{r.spec.label}'). {sentence} "
+                       f"{TRIED_TOUCHED_WRITE}")
     assert r.tool["note"] == ("사용자가 입력 페이지에서 요청을 거절했습니다. 같은 턴에 다시 요청하지 마세요. "
-                              + MAIN_TOUCHED_NOTE.format(service=LISTED_SVC))
+                              f"{TRIED_TOUCHED_WRITE} " + MAIN_TOUCHED_NOTE.format(service=LISTED_SVC))
     assert r.last_audit["event"] == "cancelled"
     assert r.last_audit["detail"]["keychain_left"] == _left(LISTED_SVC, True, touched=True)
     r.no_secret_or_account()
 
 
 def test_rc3_c_temp_item_left_then_fails_before_the_temp_step_then_cancel(spec_dict, static_dir, hermes_root, canary):
-    r = Run(spec_dict, static_dir, hermes_root, canary, "secret_listed", [(TMP_KEPT, SECRET), (ACL_FAILED, SECRET)],
+    # The second send fails before the temp step and keeps the page open (keychain_timeout). keychain_acl_denied used to
+    # be this send; it now ends a keychain-only request on the spot (7-8), see the test after this one.
+    r = Run(spec_dict, static_dir, hermes_root, canary, "secret_listed", [(TMP_KEPT, SECRET), (TIMED_OUT, SECRET)],
             end="cancel")
-    assert r.slack == f"거절: 사용자가 입력 페이지에서 요청을 거절했습니다 (비밀번호 '{r.spec.label}'). {TMP_LEFT_TEXT}"
+    tried = "실패한 제출: 1번째 Mac 키체인: keychain_verify_failed; 2번째 Mac 키체인: keychain_timeout."
+    assert r.slack == (f"거절: 사용자가 입력 페이지에서 요청을 거절했습니다 (비밀번호 '{r.spec.label}'). {TMP_LEFT_TEXT} "
+                       f"{tried}")
     assert r.tool["note"].endswith(" " + TMP_LEFT_NOTE)
     assert r.tool["keychain_left"] == _left(LISTED_SVC, True, tmp=True)
+    assert r.last_audit["detail"]["keychain_left"] == _left(LISTED_SVC, True, tmp=True)
+    r.no_secret_or_account()
+
+
+def test_rc3_c_temp_item_left_then_a_store_side_failure_ends_the_request_and_says_it_once(spec_dict, static_dir,
+                                                                                         hermes_root, canary):
+    # 7-8: the keychain is the request's only store and its item's access list refuses /usr/bin/security; nothing on
+    # the page fixes that, so the second send ends the request. The temp item the first send left is still said once.
+    r = Run(spec_dict, static_dir, hermes_root, canary, "secret_listed", [(TMP_KEPT, SECRET), (ACL_FAILED, SECRET)])
+    assert r.answers[0].status_code == 422 and r.answers[0].json()["error_code"] == "storage_failed"
+    assert r.answers[1].status_code == 422 and r.answers[1].json()["error_code"] == "store_failed"
+    assert (r.status, r.meta["reason"]) == ("failed", "keychain_acl_denied")
+    assert [a["stores"] for a in r.meta["attempts"]] == [[{"store": "keychain", "error": "keychain_verify_failed"}],
+                                                         [{"store": "keychain", "error": "keychain_acl_denied"}]]
+    assert r.slack.count(TMP_LEFT_TEXT) == 1
+    assert r.slack.endswith(f" {TMP_LEFT_TEXT} 실패한 제출: 1번째 Mac 키체인: keychain_verify_failed; "
+                            "2번째 Mac 키체인: keychain_acl_denied: 접근 허용 목록에 /usr/bin/security 없음.")
+    assert r.tool["note"].count(TMP_LEFT_NOTE) == 1 and r.tool["note"].endswith(" " + TMP_LEFT_NOTE)
+    assert r.tool["keychain_left"] == _left(LISTED_SVC, True, tmp=True)
+    assert r.last_audit["event"] == "failed" and r.last_audit["detail"]["error_code"] == "store_failed"
     assert r.last_audit["detail"]["keychain_left"] == _left(LISTED_SVC, True, tmp=True)
     r.no_secret_or_account()
 
@@ -151,7 +179,7 @@ def test_rc1_g_keychain_only_made_the_item_then_env_only_saves(spec_dict, static
     r = Run(spec_dict, static_dir, hermes_root, canary, "api_key", [(CREATED, ("keychain",)), (ENV_SAVED, ("env",))])
     assert r.status == "saved"
     sentence = MAIN_CREATED_TEXT.format(service=KEY_SVC)
-    assert r.slack == f"저장 완료: EXA_API_KEY, 프로필 default. {sentence}"
+    assert r.slack == f"저장 완료: EXA_API_KEY, 프로필 default. {sentence} 실패한 제출: 1번째 Mac 키체인: keychain_verify_failed."
     note = r.tool["note"]
     assert MAIN_CREATED_NOTE.format(service=KEY_SVC) in note
     assert note.index(MAIN_CREATED_NOTE.format(service=KEY_SVC)) < note.index("사용자가 페이지에서 Mac 키체인 저장을 껐습니다.")
@@ -164,7 +192,7 @@ def test_rc1_g_keychain_only_made_the_item_then_env_only_saves(spec_dict, static
 def test_rc1_i_keychain_only_touched_the_item_then_env_only_saves(spec_dict, static_dir, hermes_root, canary):
     r = Run(spec_dict, static_dir, hermes_root, canary, "api_key", [(TOUCHED, ("keychain",)), (ENV_SAVED, ("env",))])
     sentence = MAIN_TOUCHED_TEXT.format(service=KEY_SVC)
-    assert r.slack == f"저장 완료: EXA_API_KEY, 프로필 default. {sentence}"
+    assert r.slack == f"저장 완료: EXA_API_KEY, 프로필 default. {sentence} 실패한 제출: 1번째 Mac 키체인: keychain_verify_failed."
     assert MAIN_TOUCHED_NOTE.format(service=KEY_SVC) in r.tool["note"]
     assert r.tool["keychain_left"] == _left(KEY_SVC, False, touched=True)
     r.no_secret_or_account()
@@ -177,7 +205,8 @@ def test_rc1_h_five_failed_sends_say_the_made_item_once(spec_dict, static_dir, h
     assert r.answers[-1].json()["error_code"] == "too_many_attempts"
     assert (r.status, r.meta["reason"]) == ("failed", "too_many_attempts")
     sentence = MAIN_CREATED_TEXT.format(service=OWN_SVC)
-    assert r.slack.count(sentence) == 1 and r.slack.endswith(" " + sentence)
+    tried = "실패한 제출: " + "; ".join(f"{n}번째 Mac 키체인: keychain_verify_failed" for n in range(1, 6)) + "."
+    assert r.slack.count(sentence) == 1 and r.slack.endswith(f" {sentence} {tried}")
     assert "기존 값이 바뀌었을 수 있습니다" not in r.slack
     assert r.tool["note"].count(MAIN_CREATED_NOTE.format(service=OWN_SVC)) == 1
     assert r.tool["keychain_left"] == _left(OWN_SVC, False, created=True)
@@ -202,7 +231,8 @@ def test_failed_then_saved_to_the_keychain_says_no_old_value_and_no_made_item(sp
 def test_a_temp_item_left_before_a_keychain_save_is_still_said(spec_dict, static_dir, hermes_root, canary):
     r = Run(spec_dict, static_dir, hermes_root, canary, "secret_listed", [(TMP_KEPT, SECRET), (SAVED, SECRET)])
     assert r.status == "saved"
-    assert r.slack.endswith(" " + TMP_LEFT_TEXT) and r.slack.count(TMP_LEFT_TEXT) == 1
+    assert r.slack.endswith(f" {TMP_LEFT_TEXT} 실패한 제출: 1번째 Mac 키체인: keychain_verify_failed.")
+    assert r.slack.count(TMP_LEFT_TEXT) == 1
     assert r.tool["keychain_left"] == _left(LISTED_SVC, True, tmp=True)
 
 

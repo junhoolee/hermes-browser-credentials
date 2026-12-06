@@ -1,0 +1,6 @@
+<!doctype html><html lang=ko><head><meta charset=utf-8><title>example login</title><script src="/common.js"></script></head><body>
+<form id=s1><label>Email <input id=u type=email name=identifier autocomplete=username></label>
+<button type=submit>Next</button></form>
+<script>$('#s1').onsubmit = async (e) => { e.preventDefault();
+  if (await post('id', {identifier: $('#u').value})) location.href = '__ALT__/c/03/password'; };</script>
+</body></html>

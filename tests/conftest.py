@@ -105,6 +105,65 @@ def _audit_hook(event: str, args) -> None:
 sys.addaudithook(_audit_hook)
 
 
+# Entry guard (docs/protocol.md 8.2): every server or storage process this pytest process starts must have taken the
+# temporary keychain folder first (``storage.child_keychain_dir`` answered a folder; the launcher and run_storage
+# ask it right before they start their child, and a test that starts one itself asks it for the request it writes).
+# A start without it is a test that could open the real ~/Library/Keychains: the test fails, with its name.
+_CHILD_MODULES = ("secure_input.storage", "secure_input.server")
+_spawns = {"tokens": 0, "unguarded": []}
+_spawn_lock = __import__("threading").Lock()
+
+
+def _spawn_hook(event: str, args) -> None:
+    if event != "subprocess.Popen":
+        return
+    try:
+        argv = [os.fsdecode(a) for a in (args[1] or [])]
+    except Exception:
+        return
+    mod = next((m for m in _CHILD_MODULES if m in argv), None)
+    if mod is None:
+        return
+    with _spawn_lock:
+        if _spawns["tokens"] > 0:
+            _spawns["tokens"] -= 1
+        else:
+            _spawns["unguarded"].append(mod)
+
+
+sys.addaudithook(_spawn_hook)
+
+
+def take_unguarded_spawns() -> list:
+    """The child modules started without the folder since the test began (and forget them)."""
+    with _spawn_lock:
+        out, _spawns["unguarded"] = list(_spawns["unguarded"]), []
+    return out
+
+
+@pytest.fixture(autouse=True)
+def _children_get_the_temporary_keychain_folder(request, monkeypatch, _isolated_home):
+    from secure_input import storage as _storage
+
+    original = _storage.child_keychain_dir
+
+    def counted(*args, **kwargs):
+        got = original(*args, **kwargs)
+        if got is not None:
+            with _spawn_lock:
+                _spawns["tokens"] += 1
+        return got
+
+    monkeypatch.setattr(_storage, "child_keychain_dir", counted)
+    with _spawn_lock:
+        _spawns.update(tokens=0, unguarded=[])
+    yield
+    bad = take_unguarded_spawns()
+    if bad:
+        pytest.fail(f"{request.node.nodeid} started {', '.join(sorted(set(bad)))} without the temporary keychain "
+                    f"folder ({len(bad)} time(s)): it could open the real ~/Library/Keychains", pytrace=False)
+
+
 def _sensitive_paths() -> list[Path]:
     homes = [REAL_HERMES]
     prof = REAL_HERMES / "profiles"
@@ -163,12 +222,27 @@ def _isolated_home(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("SECURE_INPUT_ASIDE_BIN", str(home / "no-aside"))
     for name in ("SECURE_INPUT_ASIDE_HOME", "SECURE_INPUT_ASIDE_CACHE_DIR", "SECURE_INPUT_ASIDE_SUPPORT_DIR"):
         monkeypatch.delenv(name, raising=False)
-    # The check tool's keychain_file looks at a keychain folder: never the real ~/Library/Keychains in a test.
+    # Never the real ~/Library/Keychains in a test, in this process or in a child (docs/protocol.md 8.4): the check
+    # tool's keychain_file looks here, and every server and storage process a test starts gets this folder.
+    kc_dir = home / "keychains"
+    kc_dir.mkdir()
     from secure_input import plugin as _plugin
-    monkeypatch.setattr(_plugin, "KEYCHAIN_DIR", str(home / "no-keychains"))
+    from secure_input import storage as _storage
+    monkeypatch.setattr(_storage, "KEYCHAIN_DIR", str(kc_dir), raising=False)
+    monkeypatch.setattr(_plugin, "KEYCHAIN_DIR", str(kc_dir))
     monkeypatch.setattr(_plugin, "LOCK_PROBE", lambda path: "missing")
     monkeypatch.setattr(_plugin, "KEYCHAIN_SECURITY", str(home / "no-security"))
+    # vault_unlock reads keychain values (find-generic-password -w) with its own path, and the Aside vault's
+    # keychain_value goes through it: no test reaches the real security there unless it sets its own fake.
+    from secure_input import vault_unlock as _vault_unlock
+    monkeypatch.setattr(_vault_unlock, "SECURITY_PATH", str(home / "no-security"))
     yield home
+
+
+@pytest.fixture
+def child_keychain_dir(_isolated_home) -> Path:
+    """The temporary keychain folder every child process of this test uses instead of ``~/Library/Keychains``."""
+    return _isolated_home / "keychains"
 
 
 @pytest.fixture

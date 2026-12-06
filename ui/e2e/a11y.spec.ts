@@ -12,8 +12,9 @@
 //   value the request may not overwrite / Bitwarden unlock input, refused password and done / Aside unlock with one
 //   vault and done, with two vaults before and after a refused send / login with the Aside vault row: off, both on,
 //   Aside only, two vaults with no vault picked, the Aside overwrite note, the Aside app not running, and a done
-//   screen whose Aside line was not written.
-// 51 screens x 2 sizes (chromium-mobile 390x844, chromium-desktop 1280x800) x 2 schemes = 204 scans.
+//   screen whose Aside line was not written / login under enabled_stores [aside_vault] (one fixed Aside row,
+//   one vault account and two) and the login command page with the Aside row on.
+// 54 screens x 2 sizes (chromium-mobile 390x844, chromium-desktop 1280x800) x 2 schemes = 216 scans.
 // serious + critical must be 0. Each worker writes test-results/axe/<project>-<worker>.json;
 // e2e/merge-axe.ts combines them into ui/captures/axe-results.json and axe-summary.md.
 // The axe record is taken on Chromium only, so it holds exactly one scan per screen, size and scheme;
@@ -465,6 +466,28 @@ for (const scheme of ['light', 'dark'] as const) {
       await page.getByTestId('submit').click()
       await expect(page.getByTestId('done-store-aside_vault')).toHaveAttribute('data-status', 'failed')
       await scan(page, info.project.name, 'B4-done-partial', scheme)
+    })
+
+    test('login under enabled_stores [aside_vault]: one fixed Aside row, one vault account', async ({ page }, info) => {
+      await mockServer(page, 'B7')
+      await page.goto(PAGE_PATH)
+      await expect(page.getByRole('checkbox', { name: 'Aside 금고' })).toBeDisabled()
+      await scan(page, info.project.name, 'B7-input', scheme)
+    })
+
+    test('login under enabled_stores [aside_vault]: two vault accounts, none picked', async ({ page }, info) => {
+      await mockServer(page, 'B8')
+      await page.goto(PAGE_PATH)
+      await expect(page.getByRole('combobox', { name: '넣을 금고' })).toBeVisible()
+      await scan(page, info.project.name, 'B8-input', scheme)
+    })
+
+    test('login command page: the Hermes vault row and the Aside row turned on', async ({ page }, info) => {
+      await mockServer(page, 'B9')
+      await page.goto(PAGE_PATH)
+      await page.getByRole('checkbox', { name: 'Aside 금고' }).click()
+      await expect(page.getByRole('combobox', { name: '넣을 금고' })).toBeVisible()
+      await scan(page, info.project.name, 'B9-input-aside-on', scheme)
     })
 
     test('end screen: submit time passed', async ({ page }, info) => {

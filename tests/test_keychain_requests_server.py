@@ -193,7 +193,10 @@ def test_a_changed_or_missing_file_is_store_unavailable_and_does_not_count(spec_
     assert r.json() == {"ok": False, "error_code": "store_unavailable",
                         "message": "지금 쓸 수 없는 저장 위치가 있어 아무 데도 저장하지 않았습니다.", "stores": [],
                         "reason": word}
-    assert h.ctx.lc.failures == 0 and h.ctx.lc.state == "opened" and h.terminal == []
+    # Requirement 7-8 (docs/protocol.md 6.3): sending again cannot help, so the request ends at once with the word
+    # as its end reason (it used to stay opened until the submit window passed). Still not counted as a failure.
+    assert h.ctx.lc.failures == 0 and h.ctx.lc.state == "failed" and h.ctx.lc.detail == word
+    assert [t[0] for t in h.terminal] == ["failed"] and h.terminal[0][1]["reason"] == word
 
 
 @pytest.mark.parametrize("raw_kw,reason", [({"results": [None]}, "no_result"),

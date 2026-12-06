@@ -522,8 +522,9 @@ def test_check_tool_gives_counts_without_e_mail_or_id_and_opens_no_vault_screen(
     out = json.loads(svc.tool_check({"kind": "login", "origin": LOGIN["origin"]}))
     aside_part = out["aside_vault"]
     assert aside_part == {"available": True, "reason": None, "vaults": [
-        {"id": ID_A, "profiles": ["example-profile-a"], "sync": False, "count": 1},
-        {"id": ID_B, "profiles": ["example-profile-b"], "sync": True, "count": 0}]}
+        # state: requirement 7-5; null here because the Aside row is offered but off (7-6: no vault screen read)
+        {"id": ID_A, "profiles": ["example-profile-a"], "sync": False, "count": 1, "state": None},
+        {"id": ID_B, "profiles": ["example-profile-b"], "sync": True, "count": 0, "state": None}]}
     assert [r["store"] for r in out["stores"]] == ["hermes_vault", "aside_vault"]
     text = json.dumps(out)
     for needle in EMAILS + (PWM_A, PWM_B, "secret-user@example.invalid"):

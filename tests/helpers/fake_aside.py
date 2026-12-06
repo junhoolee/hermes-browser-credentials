@@ -51,7 +51,7 @@ def log(entry):
         f.write(json.dumps(entry) + "\n")
 argv = sys.argv[1:]
 st = load()
-account = argv[argv.index("--account") + 1] if "--account" in argv else "u0"
+account = (argv[argv.index("--account") + 1] if "--account" in argv else "u0").split(":")[0]  # uN[:<profile id>]
 rest = [a for i, a in enumerate(argv) if a != "--account" and (i == 0 or argv[i - 1] != "--account")]
 entry = {{"argv": argv, "env": sorted(os.environ), "account": account}}
 acct = st["accounts"].get(account)
@@ -70,7 +70,7 @@ head = json.loads(m.group(1)) if m else {{}}
 op = head.get("op")
 if acct is None:
     log(dict(entry, op=op)); sys.stderr.write("Error: Account not found: %s\n" % account); sys.exit(1)
-vault = st["vaults"][acct["vault"]]
+vault = st["vaults"].get(acct["vault"]) or {{}}  # a browser profile without a vault account: cookie ops only
 mode = acct.get("mode", "ok")
 entry.update(op=op, exit_line="exit" in data.split("\n")[1:2], stdin_lines=len([x for x in data.split("\n") if x]))
 def cache_file(url, extra=b""):
@@ -209,7 +209,36 @@ def op_save():
         print("M_OTP:" + ("none" if mode == "no_otp_field" else "saved"))
     print("M_CLICKED:save")
     return dict(info, action=action), None
-OPS = {{"state": op_state, "unlock": op_unlock, "save": op_save}}
+def op_cookies_delete():
+    # The browser side of secure_input.sessions.logout_statement: remove the live rows of this profile's Cookies
+    # file whose host_key matches the head's host by the plugin's own rule (the statement's JavaScript copy of that
+    # rule is checked against the same table in tests/test_sessions_logout.py).
+    import sqlite3
+    sys.path.insert(0, {repo!r})
+    from secure_input.sessions import cookie_matches, parent_domains, parent_of
+    host = head.get("host")
+    db = os.path.join(SUPPORT, acct["profile_path"], "Cookies")
+    deleted = 0
+    parents = parent_domains(host)
+    per_parent = [0] * len(parents)
+    if os.path.exists(db):
+        now = int((time.time() + 11644473600) * 1000000)
+        con = sqlite3.connect(db)
+        rows = con.execute("select rowid, host_key, expires_utc from cookies").fetchall()
+        gone = [r for r in rows if cookie_matches(r[1], host) and (r[2] == 0 or r[2] > now)]
+        for r in gone:
+            con.execute("delete from cookies where rowid = ?", (r[0],))
+            p = parent_of(r[1], host)
+            if p:
+                per_parent[parents.index(p)] += 1
+        con.commit(); con.close()
+        deleted = len(gone)
+    print("M_MATCHED:%d" % deleted); print("M_DELETED:%d" % deleted)
+    for i, n in enumerate(per_parent):
+        print("M_PARENT:%d_%d" % (i, n))
+    print("M_LEFT:0")
+    return {{"host": host, "deleted": deleted}}, None
+OPS = {{"state": op_state, "unlock": op_unlock, "save": op_save, "cookies_delete": op_cookies_delete}}
 if op not in OPS:
     log(entry); print("M_ERR:unknown op"); sys.exit(0)
 if mode == "error":
@@ -348,6 +377,45 @@ class FakeAside:
             out.extend(json.loads(x) for x in p.read_text().splitlines() if x.strip())
         return out
 
+    # -- browser cookies (docs/protocol.md 11.15) -------------------------------------------------------------
+    COOKIE_COLUMNS = ("creation_utc integer not null, host_key text not null, top_frame_site_key text not null "
+                      "default '', name text not null, value text not null default '', encrypted_value blob not null "
+                      "default x'', path text not null default '/', expires_utc integer not null default 0, "
+                      "is_secure integer not null default 0, is_httponly integer not null default 0, "
+                      "last_access_utc integer not null default 0, has_expires integer not null default 1, "
+                      "is_persistent integer not null default 1")
+
+    def cookie_db(self, profile_path: str) -> Path:
+        return self.support / profile_path / "Cookies"
+
+    def add_cookie(self, profile_path: str, host_key: str, *, name: str = "example-c", expires_utc: int = 0,
+                   value: str = "", path: str = "/") -> None:
+        """One row of the profile's Chromium ``Cookies`` file (``expires_utc``: microseconds since 1601, 0 = a
+        session cookie). ``value`` lets a test put a canary in the value columns the plugin must never read."""
+        import sqlite3
+        db = self.cookie_db(profile_path)
+        db.parent.mkdir(parents=True, exist_ok=True)
+        con = sqlite3.connect(str(db))
+        try:
+            con.execute(f"create table if not exists cookies ({self.COOKIE_COLUMNS})")
+            con.execute("insert into cookies (creation_utc, host_key, name, value, encrypted_value, path, expires_utc) "
+                        "values (?, ?, ?, ?, ?, ?, ?)", (1, host_key, name, value, value.encode(), path, expires_utc))
+            con.commit()
+        finally:
+            con.close()
+
+    def cookie_hosts(self, profile_path: str) -> list:
+        """The ``host_key`` of every row (sorted), for before/after comparisons in tests."""
+        import sqlite3
+        db = self.cookie_db(profile_path)
+        if not db.exists():
+            return []
+        con = sqlite3.connect(str(db))
+        try:
+            return sorted(r[0] for r in con.execute("select host_key from cookies"))
+        finally:
+            con.close()
+
     def set_running(self, running: bool) -> None:
         self._reload()
         self._state["app_running"] = running
@@ -405,7 +473,8 @@ class FakeAside:
 def make_fake_aside(folder: Path) -> FakeAside:
     folder.mkdir(parents=True, exist_ok=True)
     fake = FakeAside(folder)
-    fake.bin.write_text(_ASIDE.format(python=sys.executable, here=str(folder)))
+    repo = str(Path(__file__).resolve().parent.parent.parent)
+    fake.bin.write_text(_ASIDE.format(python=sys.executable, here=str(folder), repo=repo))
     fake.bin.chmod(fake.bin.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
     os.chmod(folder, 0o700)
     return fake

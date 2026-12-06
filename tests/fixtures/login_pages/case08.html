@@ -1,0 +1,10 @@
+<!doctype html><html lang=ko><head><meta charset=utf-8><title>example login</title><script src="/common.js"></script></head><body>
+<form id=f><label>아이디 <input id=u type=text name=id autocomplete=username></label>
+<label>비밀번호 <input id=p type=password name=pw autocomplete=current-password></label>
+<div id=err role=alert hidden></div><button type=submit>로그인</button></form>
+<form id=c hidden><p>휴대폰 인증</p><label for=n1>인증번호</label> <input id=n1 type=text name=n1>
+<button type=submit>확인</button></form>
+<script>$('#f').onsubmit = async (e) => { e.preventDefault();
+  if (await post('login', {identifier: $('#u').value, password: $('#p').value})) { hide('#f'); show('#c'); } else fail(); };
+$('#c').onsubmit = async (e) => { e.preventDefault(); if (await post('code', {code: $('#n1').value})) home(); };</script>
+</body></html>

@@ -93,7 +93,7 @@ Slack으로 나가는 내용: 링크, 목적 문구, 종류, 이름표, 대상 �
      `pre_tool_call` 훅은 시간 제한 작업 스레드로 옮겨져 돈다(`website/docs/user-guide/features/hooks.md:396`).
      훅에서 슬롯을 바꿔도 본체 도구 스레드에는 보이지 않는다.
 - (b) `pre_tool_call` 훅이 `browser_vault`의 `save_login`을 막고, `secure_input_request(kind='login', origin=<페이지 origin>)`
-  뒤 결과의 메모를 따르라는 메시지를 돌려준다. 메모가 `browser_vault fill handle=<storage.item_id>`를 쓸지 알려 준다(`secure_input/plugin.py`
+  뒤 결과의 메모를 따르라는 메시지를 돌려준다. 메모가 `secure_input_login handle=<storage.item_id>`를 쓸지 알려 준다(`secure_input/plugin.py`
   `BLOCK_SAVE_LOGIN_MESSAGE`). 같은 훅이 본체 `enter_code`를 핸들이 있든 없든 막고 `secure_input_enter_code`(같은 핸들을 넘김)로 보낸다.
   핸들이 있어도 인증 앱 키가 없으면 본체가 Slack 모달로 코드를 묻기 때문이다(`docs/otp-code-feasibility.md` 3절).
   `secure_input_enter_code`는 `ctx.dispatch_tool`로 본체를 부르므로 훅에 걸리지 않는다.
@@ -150,3 +150,37 @@ Slack으로 나가는 내용: 링크, 목적 문구, 종류, 이름표, 대상 �
   것이다. CLI `/reload`(`hermes_cli/cli_loops_mixin.py:277-279`)는 안내하지 않는다.
 - 로그인 아이디: Hermes vault는 아이디를 암호화 본문이 아닌 항목 메타데이터에 둔다(`agent/vault_store.py:547-605`).
   우리 도구 결과에는 그래도 넣지 않는다.
+
+## 6. 저장된 로그인으로 로그인 (`secure_input_login`)
+
+기준: hermes-agent HEAD `2f989f1336f`, 2026-12-06. 아래 파일:줄은 이 시점 기준이다. 본체는 고치지 않았다.
+
+### 6.1 페이지를 움직이는 길: `browser_exec`를 `ctx.dispatch_tool`로 부른다
+
+플러그인 맥락(`hermes_cli/plugins_context.py`)에는 페이지를 누르거나 글자를 치는 API가 없다. 두 길을 임시 `HERMES_HOME`과 `127.0.0.1`의 가짜 로그인 페이지로 쟀다.
+
+| 길 | 되는 것 | 안 되는 것 | 한 번의 시간 |
+|---|---|---|---|
+| `ctx.dispatch_tool("browser_exec", ...)` (`tools/browser_use_cli.py:783` `browser_exec`) | 스크립트 실행과 결과 받기(`js`), 글자 넣기, 누르기, Enter(`press_key`, 하네스의 CDP 키 입력), 한 번의 호출 안에서 기다리기 | 없음 | 0.08초(스크립트), 0.27초(글자 넣기). 처음 열기는 브라우저 기동을 포함해 2.08초 |
+| `ctx.dispatch_tool("browser_cdp", ...)` (`tools/browser_cdp_tool.py:372`) | 고정 CDP 주소(`/browser connect`, `browser.cdp_url`)가 있을 때만 | 기본 설치(본체가 브라우저를 띄우는 경우)에서는 "No CDP endpoint"로 끝남 | 해당 없음 |
+| 본체 내부 `tools.browser_vault_tool._eval_js` (`tools/browser_vault_tool.py:91`) | 스크립트 실행, 값 넣기, 누르기(채우기와 같은 감독 연결) | 비공개 함수라 본체 업데이트에 깨질 수 있음 | 0.01초 이하 |
+
+고른 길은 `browser_exec`다. 공개된 `ctx.dispatch_tool`(`hermes_cli/plugins_context.py:485`, 안에서 `registry.dispatch`)만 쓰기 때문이다. 같은 측정에서 본체 `browser_vault fill`이 채운 비밀번호 칸을 `browser_exec`가 "비어 있지 않음"으로 읽었으므로, 두 도구는 같은 세션의 같은 페이지를 본다. `browser_exec`는 매번 그 작업의 감독 연결을 붙이고(`tools/browser_use_cli.py:497` `_attach_vault_supervisor`) 자기가 움직인 탭을 알린다(`:514` `_record_driven_tab`). 그래서 본체 채우기는 그 탭에 쓴다.
+
+`browser_exec`는 `browser_harness`가 들어 있는 인터프리터에서만 돈다. 운영 Hermes의 venv에는 들어 있지만 `~/.hermes/hermes-agent/.venv`에는 없어서, 그 python으로는 "browser-harness is missing"이 난다(`tools/browser_use_cli.py:258` `_find_cli`). 그래서 실제 브라우저 시험 `scripts/live_login_flow.py`는 운영 Hermes의 python으로 돌린다. pytest의 흐름 시험은 브라우저 없이 가짜 페이지 모델로 돈다.
+
+### 6.2 쓰는 본체 이름
+
+| 이름 | 파일:줄 | 쓰는 곳 | 깨지면 |
+|---|---|---|---|
+| `browser_vault` `list` | `tools/browser_vault_tool.py:270` `browser_vault_list` | 로그인 고르기. 항목의 `handle`, `kind`, `origin`, `allowed_origins`, `identifier`, `two_factor`(`"automatic"`이면 2차 인증 키 있음)를 읽는다 | 고를 로그인이 없어 `no_login` |
+| `browser_vault` `fill` | `tools/browser_vault_tool.py:470` `browser_vault_fill`, 주소 확인 `:242` `_bound_page_origin` | 비밀번호 채우기. 결과의 `success`와 `error_type`(`origin_mismatch`, `origin_changed`, `no_origin`)만 읽는다 | 채우기 실패는 `no_field` 또는 `origin_mismatch` |
+| `browser_vault` `enter_code` | `tools/browser_vault_tool.py:400` `browser_vault_enter_code` | 2차 인증 키가 있는 로그인의 코드 입력 | `no_field` |
+| `agent.vault_backends.unlock` `set_code_prompt_callback`, `get_code_prompt_callback` | `agent/vault_backends/unlock.py:52`, `:57` | 코드 입력 동안 물음 콜백을 빈 답으로 바꿔 채팅으로 코드를 묻지 않게 한다(`secure_input_enter_code`도 같은 함수를 쓴다) | import 오류는 도구 안의 오류(`needs_human`/`unknown`) |
+| 하네스 도우미 `js`, `press_key`, `goto_url` | `browser_harness/helpers.py` `js`, `press_key`(운영 venv의 `site-packages`) | 화면 읽기, 칸 비우기, Enter | `browser_exec` 실패는 `PageError`, 끝은 `needs_human`/`unknown` |
+| `pre_tool_call` 지시 | `hermes_cli/plugins.py`(`_get_pre_tool_call_directive_details`) | 에이전트의 직접 `browser_vault fill`을 저장된 로그인일 때만 막는다(`intercept_core_fill`). 종류는 훅 안에서 본체 `browser_vault list`의 `kind`(`tools/browser_vault_tool.py`의 `browser_vault_list`)로 읽고, 읽지 못하면 막는다. 이 훅은 본체의 시간 제한 작업 스레드(`hermes_cli/plugins_dispatch.py`, 기본 30초, 넘으면 막힘)에서 돈다. 임시 홈의 본체 vault에서 잰 훅 시간은 0.03초였다 | `scripts/plugin_load_check.py`가 로그인 막힘, 카드와 주소 통과, 플러그인 호출의 통과, 훅 시간(`fill_check_seconds`)을 함께 확인한다 |
+| `cron.execution_identity.current_cron_execution` | `hermes_cli/plugins_context.py:220` `current_cron_execution` | 예약 작업이 부르면 `requester["cron"]`에 작업 id와 이름 | 없는 본체에서는 `getattr`로 건너뛴다 |
+
+본체 `classify_otp_controls`(`agent/vault_login_classifier.py:138`)는 일회용 코드 칸을 `autocomplete=one-time-code`나 영문 이름으로만 알아본다. 그래서 이름표가 한국어뿐인 코드 칸에는 도구가 먼저 `autocomplete="one-time-code"`를 붙인다. 본체는 `autocomplete="new-password"` 칸을 로그인 칸에서 뺀다(`agent/vault_login_classifier.py:51` `_EXCLUDED_AUTOCOMPLETE`). 그래서 도구는 사이트 힌트 `allow_new_password`가 있을 때만 그 칸을 `current-password`로 바꾼다.
+
+도구 한 번의 시간 상한 기본값 90초는 본체 도구 호출 시한 420초(`agent/tool_executor.py:136` `_DEFAULT_CONCURRENT_TOOL_TIMEOUT_S`)보다 짧다.

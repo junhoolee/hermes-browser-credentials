@@ -228,7 +228,7 @@ def test_login_saved_with_user_profile_switch(env, hermes_root, canary):
     assert m2 == "chat_update" and "actions" not in json.dumps(upd["blocks"]) and "저장 완료" in upd["text"]
     assert post["thread_ts"] == "1795.1" and FAKE_DNS in post["text"]
     # Saved in another profile than this session's: the session cannot read that vault, so no fill instruction.
-    assert "fill 을 시도하지 말고" in res["note"] and "로 입력하세요" not in res["note"]
+    assert "로그인을 시도하지 말고" in res["note"] and "로 로그인하세요" not in res["note"]
     assert "이 세션은 default 프로필이라" in res["note"]
     assert "사용자가 페이지에서 프로필을 default 에서 worker 로 바꿨습니다." in res["note"]
 
@@ -244,7 +244,7 @@ def test_login_saved_in_session_profile_keeps_fill_note(env, hermes_root, canary
     res = json.loads(box["r"])
     assert res["status"] == "saved" and res["target_profile"] == "default"
     assert res["note"] == plugin_mod.VAULT_NOTE.format(profile="default")
-    assert "로 입력하세요" in res["note"] and "fill 을 시도하지 말고" not in res["note"]
+    assert "secure_input_login handle=" in res["note"] and "로그인을 시도하지 말고" not in res["note"]
     sent = everything_sent(svc, [box["r"]])
     assert canary not in sent and ident not in sent
 
@@ -262,7 +262,7 @@ def test_login_saved_in_agent_named_other_profile_says_do_not_fill(env, hermes_r
     res = json.loads(box["r"])
     assert res["status"] == "saved" and res["target_profile"] == "worker"
     assert res["note"] == plugin_mod.VAULT_OTHER_PROFILE_NOTE.format(profile="worker", session="default")
-    assert "로 입력하세요" not in res["note"] and "바꿨습니다" not in res["note"]
+    assert "로 로그인하세요" not in res["note"] and "바꿨습니다" not in res["note"]
     sent = everything_sent(svc, [box["r"]])
     assert canary not in sent and ident not in sent
 
@@ -399,7 +399,7 @@ def test_command_returns_at_once_and_updates_message_later(env, hermes_root, can
 
 # --- hook (criteria 6 and 12) -------------------------------------------------------------------------------
 
-def test_hook_blocks_every_core_enter_code_and_save_login_only(env):
+def test_hook_blocks_every_core_enter_code_save_login_and_fill(env):
     svc = env()
     assert svc.pre_tool_call(tool_name="browser_vault", args={"action": "enter_code"}) == \
         {"action": "block", "message": BLOCK_CODE_MESSAGE}
@@ -409,7 +409,7 @@ def test_hook_blocks_every_core_enter_code_and_save_login_only(env):
     assert "secure_input_enter_code" in BLOCK_CODE_MESSAGE and "handle" in BLOCK_CODE_MESSAGE
     assert "enter_code without a handle" not in BLOCK_CODE_MESSAGE
     assert "with or without a handle" in BLOCK_CODE_MESSAGE
-    assert svc.pre_tool_call(tool_name="browser_vault", args={"action": "fill", "handle": "v1"}) is None
+    assert svc.pre_tool_call(tool_name="browser_vault", args={"action": "fill", "handle": "v1"})["action"] == "block"
     assert svc.pre_tool_call(tool_name="browser_vault", args={"action": "list"}) is None
     assert svc.pre_tool_call(tool_name="terminal", args={"command": "enter_code"}) is None
     blocked = svc.pre_tool_call(tool_name="browser_vault", args={"action": "save_login"})
@@ -419,11 +419,14 @@ def test_hook_blocks_every_core_enter_code_and_save_login_only(env):
 
 
 def test_hook_settings_turn_interception_off(env):
-    off = env(settings=lambda key, default: False)
+    # Only the intercept_core_* settings are answered: a catch-all answer would also give the setting
+    # enabled_stores a non-list value, which closes everything (docs/protocol.md 11.14).
+    off = env(settings=lambda key, default: False if key.startswith("intercept_core_") else default)
     assert off.pre_tool_call(tool_name="browser_vault", args={"action": "enter_code"}) is None
     assert off.pre_tool_call(tool_name="browser_vault", args={"action": "enter_code", "handle": "v1"}) is None
     assert off.pre_tool_call(tool_name="browser_vault", args={"action": "save_login"}) is None
-    only_code = env(settings=lambda key, default: key != "intercept_core_code_prompt")
+    only_code = env(settings=lambda key, default: key != "intercept_core_code_prompt"
+                    if key.startswith("intercept_core_") else default)
     assert only_code.pre_tool_call(tool_name="browser_vault", args={"action": "enter_code"}) is None
     assert only_code.pre_tool_call(tool_name="browser_vault", args={"action": "enter_code", "handle": "v1"}) is None
     assert only_code.pre_tool_call(tool_name="browser_vault", args={"action": "save_login"})["action"] == "block"

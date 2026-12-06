@@ -672,6 +672,7 @@ export const END_HEADING: Record<EndReason, string> = {
   unusable: '이 링크를 더 쓸 수 없습니다',
   unreachable: 'Hermes 구동중인 장비에 연결하지 못했습니다',
   result_unknown: '저장했는지 알 수 없습니다',
+  store_failed: '저장하지 못했습니다',
 }
 
 /**
@@ -699,6 +700,8 @@ export type EndFacts = {
   openDeadlineS?: number
   /** The request is a bitwarden_unlock or aside_unlock: its password opens a vault and is never stored (cancelled). */
   unlock?: boolean
+  /** store_failed: the stores of the 422 reply, each with its reason word. */
+  failedStores?: UnavailableStore[]
 }
 
 /** The pointer at the Slack result message, which repeats a keychain sentence with the item's name. */
@@ -817,6 +820,16 @@ export function endText(reason: EndReason, r?: Requester, facts: EndFacts = {}):
           `저장되지 않았다고 나오면 ${newLink(r)}`,
         ],
       }
+    // The server ended the request: every store the value went to failed on the store's side (protocol 6.3).
+    case 'store_failed':
+      return {
+        heading,
+        lines: [
+          ...(facts.failedStores ?? []).map((s) => `${STORE_NAME[s.store]}: ${plainText(reasonText(s.reason))}`),
+          '입력한 값은 지웠습니다.',
+          newLink(r),
+        ],
+      }
   }
 }
 
@@ -837,6 +850,7 @@ export function endReasonFor(code: string): EndReason {
     case 'deadline_passed':
     case 'too_many_attempts':
     case 'already_submitted':
+    case 'store_failed':
       return code
     // A second submit or a cancel while the first submit is still being saved (A.3): this page has
     // lost track of that first submit, so it cannot say how it ended.

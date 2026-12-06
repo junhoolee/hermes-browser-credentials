@@ -117,7 +117,7 @@ Where Aside is set up on the Hermes computer, a website login request can save t
 - The input page then shows a second store row, "Aside 금고" (Aside vault), under the vault row. If the agent does not choose the stores, only the vault row starts selected. If the agent chooses them, only the rows it chose start selected (for example, if it names only the Aside vault, only the Aside vault row starts selected; see [Which stores are selected in advance](#which-stores-are-selected-in-advance)). If you select both, one login you enter is saved to both.
 - The row is offered when three things hold: the setting `aside_vault_enabled` is not `false` (it is on by default), the plugin finds the Aside command-line tool `aside`, and Aside has at least one browser profile connected to a vault account. Requirements are in [Requirements](#requirements).
 - If the Aside app is not running, the row is still shown, but it cannot be switched on, and it says "Aside 앱이 떠 있지 않습니다." (the Aside app is not running). The plugin never starts the Aside app.
-- Only a login request that the agent makes offers the row. A login request started with `!secure-input login` never has it.
+- A login request started with `!secure-input login` offers the row by the same rules as the agent's request. With one vault account, that account is already chosen; with several, you choose on the page. (Up to 0.6.1 the command's page never had the row.)
 - To stop offering the row, run `hermes config set plugins.entries.secure-input.settings.aside_vault_enabled false`. It applies from the next request.
 
 **Vault accounts.** In Aside, one or more browser profiles connect to a vault account, and the vault belongs to that account. The plugin works per vault account, not per browser profile.
@@ -139,6 +139,17 @@ Where Aside is set up on the Hermes computer, a website login request can save t
 
 **A locked Aside vault.** If the vault is locked when saving, the plugin tries once to open it with the Aside password from the setting `aside_password_keychain_item` (see [Unlocking an Aside vault](#unlocking-an-aside-vault)). It sends no link for this. If the vault stays locked, nothing is written to it, and the result is `vault_locked`.
 
+**Checking the lock before the link.** When the Aside vault row starts switched on (the agent chose it, or [`enabled_stores`](#limiting-the-stores-a-profile-uses-enabled_stores) leaves the Aside vault as the only login store), the plugin reads the lock state of each vault account the page could offer before it makes the link. A locked account is opened once with the `aside_password_keychain_item` value, as above. Reading the state opens Aside's vault screen for each account, so the link appears that much later. The lock detection was measured in this release on Aside framework `1.0.1125.1` (vault extension `1.26.1124.1745`).
+
+- No account is open: no link is made. The agent gets the error code `aside_vault_locked` (or `aside_vault_state_unknown` when the state could not be read) and is told to call `secure_input_vault_unlock` with `target` `aside` and then ask again. The command `!secure-input login` replies "Aside 금고가 잠겨 있어 링크를 만들지 않았습니다. `aside-unlock` 명령으로 금고를 연 뒤 다시 요청하세요." (no link was made because the Aside vault is locked; open it with the `aside-unlock` command and ask again).
+- The Aside app is not running: no link is made (`aside_not_running`). Open the Aside app and ask again. Another vault-screen job still running: no link is made (`aside_busy`); ask again a little later.
+- Some accounts are open: the link is made with only the open accounts as choices, and the link message adds "열려 있지 않은 Aside 금고 {n}개는 고를 수 없습니다." (the {n} Aside vaults that are not open cannot be chosen). The agent's result carries the same number as `aside_excluded`.
+- `secure_input_check` shows each Aside vault account's `state` (`locked`, `unlocked` or `unknown`) under the same condition, reading only.
+
+**A failed submit is shown on the link message.** While the input page stays open, a submit that could not be saved adds a line to the Slack link message, for example "2번째 제출을 저장하지 못했습니다(사유 Aside 금고: …). 같은 페이지에서 다시 보낼 수 있습니다. 남은 시도 3번." (the 2nd submit could not be saved (reason …); you can send again from the same page; 3 tries left). The agent does not have to answer this line; the request is still open.
+
+**A store failure the page cannot fix ends the request at once.** If every selected store failed with a reason on the store's side (for example `vault_locked`: the Aside vault locked again right before the save, `aside_not_running`, `keychain_locked`) and the request has no other usable store to switch to, the request ends right away instead of waiting for another send. The page shows the end screen "저장하지 못했습니다" (could not save) with each store and its reason, and the agent's note says the reason and what to do before making a new request (for `vault_locked`: open the vault with `secure_input_vault_unlock`, then make a new request). Up to 0.6.x such a request stayed open and the page asked you to fix the cause and send again.
+
 **How the plugin knows the login was saved.** Saving to the Aside vault has a time limit of 120 seconds, added to the Hermes vault's 30 seconds when both are selected (see [How long a link lives](#how-long-a-link-lives)).
 
 - The plugin decides whether the login was saved only from the Aside vault's own record of changes (its audit log), not from the screen. The reason is that Aside can finish a save after the plugin has stopped waiting for it.
@@ -149,12 +160,12 @@ Where Aside is set up on the Hermes computer, a website login request can save t
 
 | Store | Where the value is used |
 |---|---|
-| Hermes vault | Hermes's browser. Hermes's own `browser_vault fill` types the saved login into the login form. |
-| Bitwarden | Hermes's browser. Hermes's own `browser_vault fill` takes the login out of Bitwarden and types it in. This plugin only unlocks the Bitwarden vault (see [Unlocking a Bitwarden vault](#unlocking-a-bitwarden-vault)). |
+| Hermes vault | Hermes's browser. The agent calls this plugin's `secure_input_login`, which logs in with the saved login in one call (see [Logging in with a saved login](#logging-in-with-a-saved-login)). |
+| Bitwarden | Hermes's browser, the same way: `secure_input_login` uses a login kept in Bitwarden too. The Bitwarden vault has to be unlocked first (see [Unlocking a Bitwarden vault](#unlocking-a-bitwarden-vault)). |
 | Aside vault | The Aside browser. Aside fills the login from its own vault. |
 | macOS Keychain, `.env` | Scripts and API calls. A script reads a Keychain value with the `security` command, and Hermes reads API keys from `.env`. |
 
-This plugin has no tool that types a saved password or key into a browser field. The one value the plugin hands to a login page itself is the one-time code, through Hermes's own `browser_vault enter_code`.
+`secure_input_login` never reads the password or the code itself. It asks Hermes's own `browser_vault` to fill the password and to enter the one-time code, so the value goes from the store straight into the page. By default the agent can no longer call `browser_vault fill` itself for a saved login: the plugin blocks that call and tells the agent to use `secure_input_login` (setting `intercept_core_fill`, see [Intercepting Hermes's own prompts](#intercepting-hermess-own-prompts-on-by-default-can-be-switched-off)). Filling a saved payment card or address with `browser_vault fill` is not blocked.
 
 ## Requirements
 
@@ -237,7 +248,7 @@ hermes tools list --platform slack
 
 - `hermes plugins list --user` should show `secure-input` as `enabled`.
 - `hermes plugins doctor secure-input` should print "OK: runtime discovery, manifest parsing, import, and registration passed".
-- `hermes tools list --platform slack` should show `secure_input` as `enabled`. `secure_input` is the toolset that holds this plugin's six tools (`secure_input_check`, `secure_input_request`, `secure_input_enter_code`, `secure_input_keychain_unlock`, `secure_input_vault_unlock` and `secure_input_inventory`); `enabled` means the agent in Slack conversations can use them.
+- `hermes tools list --platform slack` should show `secure_input` as `enabled`. `secure_input` is the toolset that holds this plugin's seven tools (`secure_input_check`, `secure_input_request`, `secure_input_enter_code`, `secure_input_keychain_unlock`, `secure_input_vault_unlock`, `secure_input_inventory` and `secure_input_login`); `enabled` means the agent in Slack conversations can use them.
 - If something differs, see the first entry of [Troubleshooting](#troubleshooting).
 
 Finally restart the gateway. The gateway looks for plugins only once, when it starts, so the tools and the command appear in Slack only after a restart.
@@ -280,7 +291,7 @@ If the first line is "✓ Gateway is running via the default-profile multiplexer
 If the first line is "✗ Gateway is not running", no gateway is handling that profile's conversations right now; first check with `hermes -p default gateway status` that the `default` gateway is running.
 Any other first line means the profile runs its own gateway. After changing that profile, restart its gateway with `hermes -p <profile> gateway restart` instead of `hermes gateway restart`.
 
-The plugin's settings (the three interception settings in [Intercepting Hermes's own prompts](#intercepting-hermess-own-prompts-on-by-default-can-be-switched-off), `keychain_items`, the two time limits in [Changing the time limits](#changing-the-time-limits), `use_funnel`, `https_port`, `keychain_lock_after_seconds`, `aside_vault_enabled` and `aside_password_keychain_item`) are per profile. The plugin reads the settings of the profile of the conversation the request came from, not of the profile the value is saved to.
+The plugin's settings (the four interception settings in [Intercepting Hermes's own prompts](#intercepting-hermess-own-prompts-on-by-default-can-be-switched-off), `keychain_items`, the two time limits in [Changing the time limits](#changing-the-time-limits), `use_funnel`, `https_port`, `keychain_lock_after_seconds`, `aside_vault_enabled`, `aside_password_keychain_item`, and the settings added in 0.7.0 listed in [Settings added in 0.7.0](#settings-added-in-070)) are per profile. The plugin reads the settings of the profile of the conversation the request came from, not of the profile the value is saved to.
 
 ### The profile keychain and its password
 
@@ -298,7 +309,7 @@ The plugin keeps its own Keychain items in one keychain file per Hermes profile,
 - If you change the password back to the profile name (with the same change request, typing the profile name as the new password), the plugin again unlocks the file by itself.
 - The setting `keychain_lock_after_seconds` sets how long the unlocked file may go unused before it locks: 300 seconds by default, `0` for no time limit, otherwise a whole number from 30 to 86400. Whatever the setting, the file also locks at sleep and when the Mac restarts or you log out; restarting only the gateway does not lock it. A changed value applies to a file when the plugin next creates or unlocks it, or when `secure_input_keychain_unlock` finds it already unlocked. Example: `hermes config set plugins.entries.secure-input.settings.keychain_lock_after_seconds 120`. Any other value is replaced by 300, with a warning line in the Hermes log.
 - A program reads a value by naming the keychain file at the end of the command, for example `security find-generic-password -s hermes-secure-input.exa-api-key -a hermes-secure-input -w ~/Library/Keychains/hermes-default.keychain-db`.
-- This README describes version 0.6.1 of the plugin (`version` in `plugin.yaml`). Plugin-owned items that earlier versions (0.1 and 0.2) saved in the login keychain are not moved to the profile's file, and `secure_input_check` does not look at them. The list in [Listing what is saved](#listing-what-is-saved) still shows them by name in its default keychain row. If you still need such a value, enter it again, and delete the old item from the login keychain yourself (see [How to delete from each store](#how-to-delete-from-each-store)).
+- This README describes version 0.7.0 of the plugin (`version` in `plugin.yaml`). Plugin-owned items that earlier versions (0.1 and 0.2) saved in the login keychain are not moved to the profile's file, and `secure_input_check` does not look at them. The list in [Listing what is saved](#listing-what-is-saved) still shows them by name in its default keychain row. If you still need such a value, enter it again, and delete the old item from the login keychain yourself (see [How to delete from each store](#how-to-delete-from-each-store)).
 
 Who can read an unlocked keychain file is in [What it does not protect against](#what-it-does-not-protect-against).
 
@@ -372,12 +383,14 @@ Removing the plugin does not remove values already saved. They live in each prof
 
 ### Intercepting Hermes's own prompts (on by default, can be switched off)
 
-While enabled, this plugin blocks three of Hermes's own behaviours and tells the agent to use this plugin's tools instead.
-All three settings are on by default, so unless you change them all three behaviours are blocked.
+While enabled, this plugin blocks four of Hermes's own behaviours and tells the agent to use this plugin's tools instead.
+All four settings are on by default, so unless you change them all four behaviours are blocked.
 The interception does not depend on whether the conversation is Slack or CLI; it applies to every conversation of a profile where the plugin is enabled.
+Only calls the agent makes itself are blocked. This plugin's own calls to `browser_vault` (for example from `secure_input_login`) do not pass through the block.
 
-- Login one-time code entry (`enter_code` of `browser_vault`, Hermes's built-in vault tool): blocked because in Slack conversations Hermes asks for this code with a Slack modal.
-- Saving a login (`browser_vault` `save_login`): in Slack conversations Hermes has no input field for this, so it tells you to add the login yourself in a terminal with `hermes vault add`. The plugin blocks that and has the agent send an input page link instead.
+- Filling a saved login (`browser_vault` `fill` with a login item), setting `intercept_core_fill`, new in 0.7.0: the agent is told to call `secure_input_login` instead (see [Logging in with a saved login](#logging-in-with-a-saved-login)). A saved payment card or address is still filled. A call whose handle Hermes does not list (for example while a password manager is locked) is blocked too, because the plugin cannot tell what it is.
+- Login one-time code entry (`enter_code` of `browser_vault`, Hermes's built-in vault tool), setting `intercept_core_code_prompt`: blocked because in Slack conversations Hermes asks for this code with a Slack modal.
+- Saving a login (`browser_vault` `save_login`), setting `intercept_core_save_login`: in Slack conversations Hermes has no input field for this, so it tells you to add the login yourself in a terminal with `hermes vault add`. The plugin blocks that and has the agent send an input page link instead.
 - Unlocking Bitwarden (`browser_vault` with `action: "unlock"` and `backend: "bitwarden"`), setting `intercept_core_unlock`: in Slack conversations Hermes has no way to ask for the master password, so this call ends without unlocking. The plugin blocks it and has the agent call `secure_input_vault_unlock` instead (see [Unlocking a Bitwarden vault](#unlocking-a-bitwarden-vault)). Unlocking 1Password is not blocked.
 
 In CLI conversations Hermes asks for the one-time code and the login directly in an input field of that CLI screen. The code is shown as you type it; for a login it asks for the username and then takes the password hidden. This built-in way does not pass through Slack.
@@ -390,12 +403,18 @@ To have only the built-in way, disable the plugin (see [Disable](#disable)).
 For other profiles, use `hermes -p <profile> config set ...` as described above.
 
 ```bash
+hermes config set plugins.entries.secure-input.settings.intercept_core_fill false
 hermes config set plugins.entries.secure-input.settings.intercept_core_code_prompt false
 hermes config set plugins.entries.secure-input.settings.intercept_core_save_login false
 hermes config set plugins.entries.secure-input.settings.intercept_core_unlock false
 ```
 
 To switch it back on, run the same command with `true` instead of `false`. This also applies from the next tool call.
+
+Two checks stay on whatever these four settings say:
+
+- With `intercept_core_fill` or `intercept_core_code_prompt` set to `false`, the agent's own `fill` and `enter_code` with a handle still follow [where each login may be used](#where-a-saved-login-may-be-used-and-approval). A login used from a place it is not written for is still blocked. A login that needs approval is blocked too, because Hermes's own fill cannot ask for the approval; only a scheduled job written in that login's places passes.
+- The setting [`enabled_stores`](#limiting-the-stores-a-profile-uses-enabled_stores) blocks `browser_vault` `list`, `fill`, `save_login` and `enter_code` in a profile whose list leaves out `hermes_vault`, or whose list is wrong.
 
 ## Usage
 
@@ -406,6 +425,7 @@ When the agent gets stuck for lack of a credential, it calls this plugin's tools
 - When an API key is missing (the environment variable is empty, or the service returns an authentication error), it calls the `secure_input_request` tool for an API key.
 - When it has opened a login page but no login is saved for that site, it calls the same tool for a website login.
 - When a script on this Mac needs a password that it reads from the Keychain, it calls the same tool for a Keychain password.
+- When it has opened a login page and a login is saved for that site, it calls `secure_input_login`, which logs in without a link (see [Logging in with a saved login](#logging-in-with-a-saved-login)).
 - When a site asks for a one-time code during a login, it calls the `secure_input_enter_code` tool.
 - When Hermes's Bitwarden vault or the Aside vault is locked, it calls the `secure_input_vault_unlock` tool (see [Unlocking a Bitwarden vault](#unlocking-a-bitwarden-vault) and [Unlocking an Aside vault](#unlocking-an-aside-vault)).
 - Before it asks for an API key, a website login or a Keychain password, it calls `secure_input_check` to see whether a value already exists (see [Values that already exist](#values-that-already-exist)).
@@ -455,7 +475,7 @@ At the same time the Slack message loses its button and is replaced by a result 
 **4.** The agent receives the result. The result never contains the value. What happens next depends on the type.
 What the agent receives is listed under "What this plugin gives the model" in [Security](#security-the-path-a-value-takes).
 
-- Website login: once saved, the agent fills the login page with that vault item and carries on.
+- Website login: once saved, the agent follows the note in the result, which says whether to call `secure_input_login` with the saved item's handle, and carries on.
 - One-time code: once handed over, Hermes types the code into the login page's code field and the agent carries on.
 - Keychain password: once saved, the agent receives the name of the Keychain item. The script that needs the value reads it from the Keychain itself.
 - API key: even when saved, the agent does not carry on with the work that needed the key. It tells you what to do, as in [After an API key is saved](#after-an-api-key-is-saved).
@@ -500,7 +520,7 @@ The Keychain also adds a way to fail: the file is locked after the Mac restarts 
 ### Starting a request yourself with a command
 
 To put in an API key, a login or a Keychain password ahead of time, start the link with a command.
-In Slack, Hermes commands start with `!` (like Hermes's own `!restart`), as written below. In the Hermes CLI, write `/secure-input` instead. `key` starts an API key request, `login` a website login request and `secret` a Keychain password request. `keychain-password` and `keychain-unlock` change the password of, and unlock, the keychain file of the conversation's profile (see [The profile keychain and its password](#the-profile-keychain-and-its-password)). `bitwarden-unlock` and `aside-unlock` unlock the Bitwarden vault and the Aside vault (see [Unlocking a Bitwarden vault](#unlocking-a-bitwarden-vault) and [Unlocking an Aside vault](#unlocking-an-aside-vault)). `list` sends no link; it lists what is saved (see [Listing what is saved](#listing-what-is-saved)).
+In Slack, Hermes commands start with `!` (like Hermes's own `!restart`), as written below. In the Hermes CLI, write `/secure-input` instead. `key` starts an API key request, `login` a website login request and `secret` a Keychain password request. `keychain-password` and `keychain-unlock` change the password of, and unlock, the keychain file of the conversation's profile (see [The profile keychain and its password](#the-profile-keychain-and-its-password)). `bitwarden-unlock` and `aside-unlock` unlock the Bitwarden vault and the Aside vault (see [Unlocking a Bitwarden vault](#unlocking-a-bitwarden-vault) and [Unlocking an Aside vault](#unlocking-an-aside-vault)). `list` sends no link; it lists what is saved (see [Listing what is saved](#listing-what-is-saved)). `log`, `scope`, `approval` and `logout` send no link either; they are described in [Who used a saved login](#who-used-a-saved-login), [Where a saved login may be used, and approval](#where-a-saved-login-may-be-used-and-approval) and [Remaining sessions and logout](#remaining-sessions-and-logout).
 
 ```text
 !secure-input key <variable name> [--profile <profile>] [--purpose "<purpose text>"] [--label "<label>"] [--overwrite]
@@ -511,6 +531,13 @@ In Slack, Hermes commands start with `!` (like Hermes's own `!restart`), as writ
 !secure-input bitwarden-unlock [--purpose "<purpose text>"]
 !secure-input aside-unlock [--purpose "<purpose text>"]
 !secure-input list [--store <store>]... [--site <host>]
+!secure-input log [<site>]
+!secure-input scope [apply]
+!secure-input scope <site> allow|deny user <me|platform:user id> [--login <number>]
+!secure-input scope <site> allow|deny job <name> [--login <number>]
+!secure-input scope <site> clear [--login <number>]
+!secure-input approval <site> on|off [--login <number>]
+!secure-input logout <site> [--confirm]
 !secure-input help
 ```
 
@@ -648,7 +675,7 @@ Examples:
 
 What each store shows, for the conversation's profile:
 
-- Hermes vault, and every other Hermes login backend that is switched on (for example Bitwarden): one line per login, with the site, the masked username and "(2차 인증 키 있음)" (2FA key saved) if the login has an authenticator setup key. Only login items are counted.
+- Hermes vault, and every other Hermes login backend that is switched on (for example Bitwarden): one line per login, with the site, the masked username and "(2차 인증 키 있음)" (2FA key saved) if the login has an authenticator setup key. Only login items are counted. In the command's answer each login line also ends with when it was last used and how often in the last 30 days, and where it may be used (see [Who used a saved login](#who-used-a-saved-login) and [Where a saved login may be used, and approval](#where-a-saved-login-may-be-used-and-approval)).
 - `.env`: the names of the variables that have a value and that Hermes treats as secrets (for example names ending in `_KEY` or `_TOKEN`), plus the variables this plugin saved there, marked "(이 플러그인이 저장)" (saved by this plugin). Other variables are not listed.
 - This profile's keychain file `hermes-<profile>`: the `service` and `account` of each item. If the file is locked, the list does not open it and shows the same names and count, with "잠겨 있어 열지 않고 이름만 읽었습니다" (locked, so only the names were read, without opening it) on the row's first line. Keychain items have no site address or username (the account of this plugin's items is always `hermes-secure-input`). Temporary items are not listed; they are counted separately (see [Leftover temporary Keychain items](#leftover-temporary-keychain-items)).
 - The default keychain (`login` on most Macs): this plugin's own items (`service` starting with `hermes-secure-input.`, for example those saved by 0.1 or 0.2) and the allow-list items, marked "허용 목록 항목" (allow-list item). Other programs' items are only counted, and temporary items are counted separately as in the keychain file. If it is locked, the list does not open it either and shows the names and count.
@@ -707,7 +734,7 @@ Hermes vault 2개, Bitwarden 잠김, .env 2개, 프로필 키체인 hermes-examp
 
 **Why the list shows what it shows.**
 
-- **Usernames are masked.** The command's answer is posted to Slack and stays on Slack's servers (see [Why not just paste it into Slack](#why-not-just-paste-it-into-slack)). The tool's result goes to the AI model and stays in the conversation's history. So a username shows only its first two characters followed by `***`. To type a username into a login form, the agent uses Hermes's `browser_vault action=list`, not this list.
+- **Usernames are masked.** The command's answer is posted to Slack and stays on Slack's servers (see [Why not just paste it into Slack](#why-not-just-paste-it-into-slack)). The tool's result goes to the AI model and stays in the conversation's history. So a username shows only its first two characters followed by `***`. To log in, the agent calls `secure_input_login`, which types the full username itself; neither the agent nor this list needs the full username.
 - **The Aside vault shows no usernames.** Aside keeps them encrypted. The plugin reads only the item ids, their state and the site domains from the vault's item index file (`vault.encrypted.db`, opened read-only, making no file in the vault folder). To find the vault accounts and their browser profile names, it also reads Aside's two `accounts.json` files and runs `aside host profiles --json` once for each Aside app account that has a vault. That command gives only the profile names and whether they are connected, and it does not open the vault screen. It does not open the Aside vault screen, because that screen makes Aside write passwords into its browser cache (see [What it does not protect against](#what-it-does-not-protect-against)), and it does not unlock the vault.
 - **Other programs' items in the default keychain are only counted.** They are not this plugin's items, and their names can show which services and accounts you use.
 - **Other profiles show only counts.** A profile can belong to another person or another job, so a conversation sees details only of its own profile. The plugin counts another profile's vault logins in a separate process started in that profile's folder, so the conversation's process never loads that profile's vault key. It only checks whether another profile's keychain file exists; it does not open it or ask whether it is locked. To see the details of another profile, run the list in a conversation of that profile.
@@ -726,9 +753,135 @@ Hermes vault 2개, Bitwarden 잠김, .env 2개, 프로필 키체인 hermes-examp
 
 A list writes one `inventory` line to the audit log (see [Audit log](#audit-log)).
 
+### Logging in with a saved login
+
+The agent first opens the site's login page with its browser tools (the default browser session), then calls `secure_input_login` once. In that one call the plugin types the saved username, moves past a screen that asks only for the username, has Hermes fill the password, submits, and enters the one-time code when the login has an authenticator setup key. It also presses "yes" on a "stay signed in" screen and picks the saved username's tile on an account chooser.
+
+- The tool takes two arguments only: `site` (the login page's host, such as `login.example.invalid`, or its address) and `handle` (a saved login's handle). `handle` wins when both are given. It takes no selectors, coordinates or text to type.
+- The tool finds the login in Hermes's own list of saved logins, so it uses logins in the Hermes vault and in a password manager connected to Hermes (for example Bitwarden). Logins kept only in the Aside vault are filled by the Aside browser, not by this tool.
+- The password and the code go into the page only through Hermes's own `browser_vault` `fill` and `enter_code`. The plugin never reads them. The username is not a secret, so the plugin types it itself; results and logs show it only masked.
+- The plugin types the username only on a page whose host is the host of the login's saved address. If the page moves to another host, nothing is typed or pressed there. If the page's address is not a saved address and its host differs too, the call stops with `origin_mismatch`.
+- One call has a time limit, the setting `login_timeout_seconds`: 90 seconds by default, a whole number from 20 to 300. Time spent waiting for an [approval](#where-a-saved-login-may-be-used-and-approval) is not counted.
+- On every end other than `ok`, the plugin empties the page's password and code fields.
+
+The result has only `success` (true or false), `outcome`, and `final_url` (the address after the call, without query, fragment or user info). It never has screen text, field values or the full username.
+
+| `outcome` | Meaning | What to do |
+|---|---|---|
+| `ok` | logged in | nothing |
+| `no_login` | no saved login for that site or handle | ask for one with a website login request |
+| `ambiguous` | several saved logins for the site; nothing was filled | call again with one handle from `candidates` (each with a masked username) |
+| `origin_mismatch` | the page is not the saved site | open the right login page |
+| `no_field` | no login field found (for example login fields inside a frame, which are not supported) | a site hint may help (below) |
+| `needs_human` | a person has to act; `human_check` says why: `captcha`, `device_approval` (approve on the phone; no code field), `code_without_key` (a code field, but no authenticator setup key is saved), `unknown` (anything else) | see [When a site asks a question only a person should answer](#when-a-site-asks-a-question-only-a-person-should-answer); a code goes through `secure_input_enter_code` |
+| `rejected` | the site refused the login (the password or code screen stayed after submitting) | tell the user; do not retry in a loop |
+| `refused` | this login may not be used here; `reason`: `scope`, `approval_denied`, `approval_timeout`, `store_disabled` or `config_error` | see [Where a saved login may be used, and approval](#where-a-saved-login-may-be-used-and-approval) and [`enabled_stores`](#limiting-the-stores-a-profile-uses-enabled_stores) |
+| `timeout` | `login_timeout_seconds` passed | try again, or raise the setting |
+
+**Site hints (`login_hints`).** For a site the tool cannot read, you can give hints in the plugin's settings. They are not tool arguments, so the agent cannot set them. Per site address (`https://host[:port]`) you can give `identifier_selector`, `next_selector`, `submit_selector` (CSS selectors, 1 to 200 characters), `success_url_pattern` (a regular expression, 1 to 200 characters; `ok` only when the final address matches it) and `allow_new_password` (`true` lets the tool use a password field marked `autocomplete="new-password"`). Hermes still picks the field the password goes into. A made-up example:
+
+```bash
+hermes config set plugins.entries.secure-input.settings.login_hints '{"https://login.example.invalid": {"identifier_selector": "#user", "submit_selector": "button[type=submit]"}}'
+```
+
+A wrong site entry is left out with one warning line in the Hermes log that names only the entry number and field. A value that is not a table is ignored with one warning line.
+
+### Who used a saved login
+
+Every time a saved login is about to be filled, whether it succeeds, is refused or fails, the plugin writes one `login_use` line to the audit log of the conversation's profile (see [Audit log](#audit-log)). That covers `secure_input_login`, `secure_input_enter_code` with a handle, and the agent's own `browser_vault` `fill` or `enter_code` (blocked, or let through where the block is switched off). Scheduled jobs are recorded the same way, with the job's name.
+
+Not recorded: filling a saved payment card or address, `list`, `save_login` and `unlock`; the Aside browser's own autofill; a script reading the Keychain or a vault directly; a person typing in a browser. None of them goes through this plugin.
+
+Where you see it:
+
+- In the answer of `!secure-input list`, each login line ends with "마지막 사용 2026-12-06 16:37, 최근 30일 2회" (last used …, 2 times in the last 30 days) or "사용 기록 없음" (no use recorded). Only successful logins (`ok`) are counted. Lines and logins are matched by store, site and masked username, so two logins of one site with the same masked form show the same counts.
+- When the last 30 days have refused attempts, a line at the top says how many and why, for example "거절된 시도 2건(최근 30일): 쓸 수 없는 곳에서 1건, 직접 채우려 해서 막음 1건." (2 refused attempts in the last 30 days: 1 from a place it may not be used, 1 blocked direct fill). If the log started less than 30 days ago, "최근 30일 횟수는 기록을 시작한 2026-12-06부터 셉니다." (the 30-day counts start from when the log began) follows.
+- `!secure-input log <site>` shows the 20 newest lines for that host and its subdomains: time, result, who asked (a scheduled job's name, or the chat user's id), masked username and the way the login was used. A line adds "입력칸을 비우지 못함(비밀번호가 페이지에 남았을 수 있음)" (could not empty the fields; the password may be left on the page) when emptying the fields failed. Changes of [places and approval](#where-a-saved-login-may-be-used-and-approval) and [session removals](#remaining-sessions-and-logout) for that site appear in the same list. `!secure-input log` without a site shows every site. The answer goes straight to the conversation, not through the model.
+
+If the line cannot be written, the login and its result do not change.
+
+### Where a saved login may be used, and approval
+
+Each saved login can have a list of places where it may be used: chat users and scheduled jobs. A use from any other place is refused before any value is released, with nothing filled. This guards against an agent misled by instructions hidden in a web page that tries to log in somewhere unrelated.
+
+- The places are kept in `<profile folder>/secure-input/login-scopes.json` (owner-only). The file holds no values; a login is found by a hash of its store, site and username.
+- A login without places follows the setting `login_scope_default`: `open` (default) means it may be used anywhere, as in 0.6.1; `closed` means it is refused. Any other value counts as `closed`, with a warning line.
+- A new login you save to the Hermes vault through this plugin's page gets the chat user who asked for it as its first place (only when the request came with a user id). An overwrite keeps the login's places.
+- The check runs for `secure_input_login`, `secure_input_enter_code` with a handle, and the agent's own `browser_vault` `fill` or `enter_code` where the block is switched off. A refusal ends as `refused` with `reason` `scope`, writes one `login_use` line, and posts one line in the conversation naming only the site. **A call with no conversation, such as a scheduled job, gets no Slack notice**: it shows up only in the log and in the "거절된 시도" (refused attempts) line at the top of `!secure-input list` and `!secure-input log`.
+
+Commands (they answer straight in the conversation; the agent's tools have no argument that changes places or approval):
+
+```text
+!secure-input scope
+!secure-input scope apply
+!secure-input scope login.example.invalid allow user me
+!secure-input scope login.example.invalid allow job example-job
+!secure-input scope login.example.invalid deny user slack:UEXAMPLE1
+!secure-input scope login.example.invalid clear
+!secure-input approval login.example.invalid on
+```
+
+- `scope` shows each login's places and whether it needs approval, and suggests places for logins that have none: the user who typed the command, and the scheduled jobs the log shows as having used that login. Refused attempts are not suggested. `scope apply` makes all suggestions the places at once.
+- `allow` and `deny` add and remove a user (`me`, or `<platform>:<user id>`) or a scheduled job (by name). `clear` makes the login have no places again. When a site has several logins, add `--login <number>`; without it, the command shows the numbered candidates and changes nothing.
+- **The setting `owners`** limits who may run the commands that change something (`scope apply`, `allow`, `deny`, `clear`, `approval`) and `logout`. Write it as a list of `"<platform>:<user id>"`, for example `hermes config set plugins.entries.secure-input.settings.owners '["slack:UEXAMPLE1"]'`. Without it, anyone who can talk to the profile may. If the value is wrong (not a list, empty, or a wrongly shaped entry), nobody can change, remove or approve, and the commands answer that the setting is wrong. Showing (`scope`, `list`, `log`) is open to everyone.
+
+**Approval.** `!secure-input approval <site> on` marks a login as needing approval. Before such a login is used in a conversation, Hermes shows an approval button there with "저장된 로그인 사용 승인: `<host>` 아이디 `<masked username>`" (approve use of saved login).
+
+- The button waits 180 seconds. No answer in time gives `approval_timeout`; declining gives `approval_denied`. One approval covers one call; the next login asks again.
+- With `owners` set, the plugin asks only when the person who started the turn is in `owners`; otherwise it refuses with `approval_denied` without asking.
+- A scheduled job is never asked: a job written in the login's places passes without approval, any other job is refused.
+- **Who can press the button**: anyone who has joined that conversation, as well as the user who started the turn and Hermes admins. Hermes, not the plugin, checks who pressed it, using Hermes's own setting `approvals.approvers` (default `["*"]`, everyone in the conversation). To let only one person approve, narrow `approvals.approvers` to that person. That setting applies to every approval in Hermes, not only to this plugin.
+
+### Remaining sessions and logout
+
+After a login, the site's session stays in browser cookies. `!secure-input list` adds a block "남은 세션" (remaining sessions):
+
+- For each site that has a saved login, the number of cookies per Aside browser profile and the latest expiry. Cookie values are not read.
+- The cookie files named in the setting `session_files` (files a script saved), with only the file name and the time it was saved.
+- If Hermes's own browser keeps a fixed profile folder (Hermes setting `browser.user_data_dir`), the line "쿠키가 보관됩니다" (cookies are kept).
+- The list reads Aside's cookie file, so a cookie the browser just received appears only once Aside writes it to that file. In measurements that took from 3 seconds up to 25.7 seconds.
+
+`!secure-input logout <site> [--confirm]` removes that site's sessions. It is a command only; no agent tool removes sessions.
+
+- It removes that site's cookies in every Aside browser profile and answers how many it removed per profile. It does not delete saved logins; if logins for that site are still saved, the answer ends with one line giving their count per store.
+- A cookie matches the site when its host is the site's host or a subdomain of it, or when it is a domain cookie (starting with a dot) of one of the site's parent domains. So `logout app.example.com` also removes `.example.com` cookies, and the answer then names `example.com` with the count and warns that other sites of the same domain may have to log in again. The preview below shows the same line.
+- **Limit**: a site that logs you in through a login provider on another domain (single sign-on) keeps the provider's cookies, which can log you in again without a password. Run `logout` for the provider's site too.
+- If `session_files` names a cookie file for that site, `logout` without `--confirm` removes nothing: it shows what would be removed and which scheduled jobs use the file. With `--confirm` it removes the cookies and moves that file to the Trash (`~/.Trash`), never overwriting a file of the same name; the jobs that use it stop working until they log in again.
+- With the setting `aside_cookie_logout` set to `false`, Aside cookies are not removed (the list still counts them).
+- When `owners` is set, only those users may run `logout`, the preview without `--confirm` included (it shows file and job names). Others get "이 명령으로 지우는 일은 설정 owners 에 적힌 사용자만 할 수 있습니다. 아무것도 지우지 않았습니다." (only users in the owners setting may remove with this command; nothing was removed).
+- If another Aside job holds the vault-screen lock for more than 30 seconds, nothing is removed and the answer asks you to try again.
+
+A made-up `session_files` entry. `path` must be absolute (`~` is allowed), and `jobs` may be left out:
+
+```bash
+hermes config set plugins.entries.secure-input.settings.session_files '[{"id": "example-cookies", "path": "~/example-job/cookies.json", "site": "app.example.invalid", "jobs": ["example-job"]}]'
+```
+
+A wrong entry is left out with one warning line that names only its number and field; a second entry with the same `id` is left out.
+
+### Limiting the stores a profile uses (`enabled_stores`)
+
+The setting `enabled_stores` limits the stores that this plugin and Hermes's own login tool may use in a profile. It takes a list of store names: `hermes_vault`, `aside_vault`, `env`, `keychain`, and the names of password manager apps connected to Hermes (for example `bitwarden`, `onepassword`). Hermes's own name for its vault, `local`, is not taken; write `hermes_vault`. Without the setting every store is used, as before. The setting is read again for every request, so no gateway restart is needed.
+
+Example, a team that keeps logins only in the Aside vault:
+
+```bash
+hermes config set plugins.entries.secure-input.settings.enabled_stores '["aside_vault"]'
+```
+
+- A website login request then shows only the Aside vault row, switched on and fixed. If the Aside vault cannot be used on this computer, no request is made; the login is not saved to the Hermes vault instead.
+- API key and Keychain password requests make no link and say the request type is switched off in this profile.
+- `!secure-input list` shows only the Aside vault row, and no other profile's counts.
+- Requests that name a store outside the list are refused before a link is made.
+- The setting `aside_vault_enabled: false` still switches the Aside vault off, even when `enabled_stores` lists it.
+
+**If this setting has a typo, using saved logins in that profile (scheduled jobs included) stops until the setting is fixed, and the blocking answer names the setting to fix.** A wrong value (not a list, an empty list, or an unknown name) does not fall back to every store. Every request, list, unlock and code tool answers "설정 오류" (setting error) with the name `enabled_stores`, and Hermes's own `browser_vault` `list`, `fill`, `save_login` and `enter_code` are blocked too. A setting written to narrow the stores must not open every store when it is wrong.
+
+**If `hermes_vault` is not in the list, Hermes's own `browser_vault` `list`, `fill`, `save_login` and `enter_code` are blocked even when a password manager app is still in the list, and the logins of the remaining stores are used with `secure_input_login` and `secure_input_enter_code`.** The plugin cannot tell which store Hermes would use for such a call, so it blocks the call. This block runs whatever the `intercept_core_*` settings say. `secure_input_login` and `secure_input_enter_code` check the login's store first and refuse a login in a store outside the list with `refused`/`store_disabled` (`config_error` when the setting is wrong).
+
 ### When a site asks a question only a person should answer
 
-The plugin ships two skills. `secure-input:human-check` tells the agent what to do when a login or task is blocked. `secure-input:saved-credentials` tells it how to answer questions about what is saved (how many, which sites, which store) with the read-only inventory, without values. Both skills are listed to the agent while the plugin is enabled; nothing is copied into `~/.hermes/skills/`.
+The plugin ships two skills. `secure-input:human-check` tells the agent how to log in with a saved login and what to do when a login or task is blocked or refused. `secure-input:saved-credentials` tells it how to answer questions about what is saved (how many, which sites, which store) and who used a saved login, without values. Both skills are listed to the agent while the plugin is enabled; nothing is copied into `~/.hermes/skills/`.
 
 - A missing password, API key or one-time code, or a locked vault or keychain: the agent uses this plugin's tools, so the value goes through a link page and never through chat.
 - A human check the agent must not solve (a CAPTCHA, a picture or receipt quiz, a QR code to scan): the agent captures only the question box, sends the picture to the same chat with `hermes send`, and waits with the page open. You reply in chat with the answer; the agent types it and signs in. The capture never includes the password field.
@@ -782,6 +935,31 @@ hermes config set plugins.entries.secure-input.settings.submit_timeout_seconds 6
 - To give longer limits room, raise the deadline in the same profile, for example `hermes config set timeouts.tools.sequential_call 900`.
 - A request started with the `!secure-input` command is not a tool call, so this deadline does not apply to it and no warning is written.
 
+## Upgrading from 0.6.x to 0.7.0
+
+Restart the gateway after updating the downloaded folder (`git -C ~/hermes-secure-input pull`, then `hermes gateway restart`), so the new tool `secure_input_login` and the new commands appear. What changes for you:
+
+- **The agent can no longer fill a saved login with `browser_vault fill` by default.** It calls `secure_input_login` instead. Payment cards and addresses are still filled with `browser_vault fill`. To switch the block off, run `hermes config set plugins.entries.secure-input.settings.intercept_core_fill false`; the places of each login still apply then (see [Intercepting Hermes's own prompts](#intercepting-hermess-own-prompts-on-by-default-can-be-switched-off)).
+- **A login request whose Aside vault row starts switched on checks the vault's lock before the link is made**, so the link appears later, and no link is made while no vault account is open (see [Checking the lock before the link](#saving-a-login-to-the-aside-vault)).
+- **A store failure the input page cannot fix now ends the request at once.** Up to 0.6.x the request stayed open and the page asked you to fix the cause and send again. Now the page shows "저장하지 못했습니다" (could not save) and you ask for a new link after fixing the cause. A failed submit while the page stays open is now shown on the Slack link message with its reason and the tries left.
+- `!secure-input login` now offers the Aside vault row like the agent's request.
+- Nothing has to be migrated. With the default `login_scope_default: open`, a login without places may be used anywhere, as before. The new settings below are all optional.
+
+### Settings added in 0.7.0
+
+Every setting goes under `plugins.entries.secure-input.settings.<name>` of the conversation's profile and is read again for each call; no gateway restart is needed. The Aside lock check before the link and the failed-submit line on the link message added no setting.
+
+| Setting | Default | With a wrong value |
+|---|---|---|
+| `intercept_core_fill` | on | anything other than `false` counts as on (no warning) |
+| `login_timeout_seconds` | 90 (a whole number from 20 to 300) | 90 is used, with one warning line in the Hermes log |
+| `login_hints` | none | a wrong site entry is left out, with one warning line naming only its number and field; a value that is not a table is ignored, with one warning line |
+| `login_scope_default` | `open` (`open` or `closed`) | treated as `closed`, with one warning line |
+| `owners` | none: anyone who can talk to the profile | nobody can change places or approval, approve, or run `logout`; the commands answer that the setting is wrong |
+| `session_files` | none | a wrong entry is left out, with one warning line naming only its number and field; a second entry with the same `id` is left out |
+| `enabled_stores` | none: every store | closed: every request, list, unlock and code tool refuses and names `enabled_stores`, and Hermes's own `browser_vault` `list`, `fill`, `save_login` and `enter_code` are blocked |
+| `aside_cookie_logout` | on | anything other than `false` counts as on (no warning) |
+
 ## Security: the path a value takes
 
 The path a value takes, and who cannot see it on each part of the path:
@@ -801,7 +979,7 @@ What goes to Slack and what does not:
 
 What the AI model sees and does not see:
 
-- What this plugin gives the model: the result status, request number (`request_id`, also in the audit log), type, label, profile saved to, the result for each store, the variable name or site address or Keychain item name (`service`), the vault item handle, and guidance sentences (short Korean instructions, such as what to tell you next). The vault item handle is a name that points to a saved login item. For a plugin-owned item it also gives the Keychain account name (always `hermes-secure-input`). For an allow-list entry it gives the entry's `id` and `label` (the tool description also has `used_by`). For the Aside vault it gives each vault account's 8-character id, browser profile names, whether sync is on and how many items it has for the site, and, after an unlock, whether the vault was opened with the Keychain value or the link (`via`). The tool `secure_input_inventory` gives the facts of the list command's answer as data, plus each login's username type and the time it was saved (see [Listing what is saved](#listing-what-is-saved)).
+- What this plugin gives the model: the result status, request number (`request_id`, also in the audit log), type, label, profile saved to, the result for each store, the variable name or site address or Keychain item name (`service`), the vault item handle, and guidance sentences (short Korean instructions, such as what to tell you next). The vault item handle is a name that points to a saved login item. For a plugin-owned item it also gives the Keychain account name (always `hermes-secure-input`). For an allow-list entry it gives the entry's `id` and `label` (the tool description also has `used_by`). For the Aside vault it gives each vault account's 8-character id, browser profile names, whether sync is on and how many items it has for the site, and, after an unlock, whether the vault was opened with the Keychain value or the link (`via`). The tool `secure_input_inventory` gives the facts of the list command's answer as data, plus each login's username type and the time it was saved (see [Listing what is saved](#listing-what-is-saved)). The tool `secure_input_login` gives only `success`, `outcome` and the address after the call without its query, plus `human_check`, `reason` or `candidates` (handles with masked usernames) for some outcomes.
 - What this plugin does not give the model: the value, the full login username (the list gives it only masked), the link address, the full Keychain account name (`account`) of an allow-list entry (the list gives it only masked), the Bitwarden session token, and the email address and real id of an Aside vault account.
 - However, Hermes itself shows login usernames when it lists saved logins, so the agent can see the usernames saved in the vault. Passwords and authenticator setup keys are not in that list.
 - When Hermes fills a login page with a saved login, it types the password into the page directly; the model does not see it.
@@ -887,7 +1065,7 @@ Use Funnel only if the device you type values on cannot join the tailnet. If it 
 - If several people use one Hermes computer, do not give the terminal tool or code execution tools to the profiles other people use. Such a profile then reaches the Keychain only through the plugin's tools, and the plugin unlocks only the keychain file of the profile that made the request. To separate people fully, give each person their own macOS user account.
 - An agent that can use the terminal tool can read and overwrite Keychain items directly with the `security` command. The same agent can also edit `keychain_items` in the configuration file itself. What the allow list stops is only the agent passing another item's name to this plugin's tool, for example after being misled by text on a web page.
 - When you save to an existing Keychain item, its old value cannot be recovered. The plugin keeps no copy of it.
-- During a username-and-password login, Hermes may not recognise a one-time code field labelled only in Korean (for example the "일회용 번호" (one-time number) field of the Korean portal Naver). Then no link is sent. The agent does not ask for the code in chat; it says that this site's code field cannot be filled automatically, and then either uses another way to log in that needs no code or stops the login. Separately, some sites offer other ways to log in, such as logging in with a one-time number or a QR code instead of a password; the description of this plugin's login request tool always tells the agent to use the username-and-password way on such sites. The plugin does not look at the login page to decide which way to log in.
+- `secure_input_login` marks a one-time code field labelled only in Korean with `autocomplete="one-time-code"` before it asks Hermes to enter the code, so Hermes recognises it; this was checked on the plugin's test pages, not on real sites. Without this tool, during a username-and-password login, Hermes may not recognise a one-time code field labelled only in Korean (for example the "일회용 번호" (one-time number) field of the Korean portal Naver). Then no link is sent. The agent does not ask for the code in chat; it says that this site's code field cannot be filled automatically, and then either uses another way to log in that needs no code or stops the login. Separately, some sites offer other ways to log in, such as logging in with a one-time number or a QR code instead of a password; the description of this plugin's login request tool always tells the agent to use the username-and-password way on such sites. The plugin does not look at the login page to decide which way to log in.
 - Any program running as the same macOS user can reach the Keychain while it is unlocked and the `.env` files at any time (see above), and it can use an unlocked Aside vault through the Aside app. This plugin cannot stop that.
 - While a Bitwarden vault is unlocked, that is until 30 minutes after the unlock or after Hermes last read from it, whichever is later, every conversation of that profile in the running Hermes process can take any item out of that Bitwarden account (see [Unlocking a Bitwarden vault](#unlocking-a-bitwarden-vault)).
 - The Bitwarden CLI (`bw`) takes values through environment variables. So while `bw login --apikey` runs, the two values of the personal API key (`BW_CLIENTID`, `BW_CLIENTSECRET`) are in that `bw` process's environment, and while `bw unlock` runs, the master password is. Programs running as the same macOS user can see that process's environment during that time (for example with `ps -E`). The command arguments hold no value. The Bitwarden CLI offers no other way, so this plugin cannot prevent it. The Hermes core passes the value to `bw unlock` the same way.
@@ -900,6 +1078,10 @@ Use Funnel only if the device you type values on cannot join the tailnet. If it 
 - The plugin does not delete cache files that Aside writes at other times, for example while it fills logins by itself, nor cache files that existed before the plugin's action started.
 - To check for an existing login, the plugin types the site's host name into the search box of Aside's vault screen. That host name stays in Aside's browsing history. The password and the username are never typed there.
 - If the plugin finds the value it saved in a file of Aside's `Sessions` folder, it does not delete that file, because the browser is using it. The result then says "Aside 브라우저의 세션 파일에 이번에 넣은 값이 남아 있을 수 있습니다." (the value you entered may remain in a session file of the Aside browser).
+- The places of each login, approval, `owners` and `enabled_stores` stop mistakes and an agent misled by instructions planted in a web page. They do not stop a program running as the same macOS user, such as the agent's terminal tool: it can edit the scope file (`secure-input/login-scopes.json`), the plugin's settings in the configuration file and the audit log, read the stores as described above, and read the cookie files named in `session_files`. If the agent has the terminal tool, these settings are only as strong as your trust in that agent.
+- The usage log records only uses that go through this plugin or Hermes's own `browser_vault`. The Aside browser's own autofill, a script reading the Keychain or a vault directly, and a person typing in a browser leave no `login_use` line.
+- The approval button can be pressed by anyone who has joined the conversation, unless Hermes's setting `approvals.approvers` is narrowed (see [Where a saved login may be used, and approval](#where-a-saved-login-may-be-used-and-approval)).
+- `logout` removes only the cookies that match the site. A login provider on another domain keeps its own cookies (see [Remaining sessions and logout](#remaining-sessions-and-logout)).
 - Sending the Slack button message relies on an internal part of the Hermes gateway. If Hermes changes and that part disappears, a plain text message containing the link address is sent instead of the button. The value still does not go to Slack.
 
 ## Finding and deleting saved values
@@ -984,7 +1166,8 @@ Every time something happens to a request (made, opened, saved and so on), the p
 - Every time the vault unlock tool (`secure_input_vault_unlock`) ends, including when it was started with the commands `bitwarden-unlock` and `aside-unlock`, it writes one vault unlock line (`vault_unlock`) to the log of the conversation's profile. The only exception is a call whose `target` is neither `bitwarden` nor `aside` (reason `unknown_target`), which writes no line. The line's `detail` holds only the target (`target`: `bitwarden` or `aside`), the 8-character Aside vault id (`vault`; `null` for Bitwarden or when it cannot be told), how the vault was opened (`via`: `keychain` if the Keychain value opened it, `link` if the link was used, otherwise `null`), the result word of the tool result (`result`) and the reason (`reason`). If a link was sent, the line's request number is that link request's number; otherwise it is `null`. This line has no identifier standing in for the link address (`null`). Passwords, the vault account's email address and real id, and Keychain item names are not recorded. If the line cannot be written, the tool result does not change.
 - Every list (the tool `secure_input_inventory` or the command `list`, see [Listing what is saved](#listing-what-is-saved)) writes one list line (`inventory`) to the log of the conversation's profile. A list refused because a store name or site was not right writes one too. A `list` command with an option it does not take writes none. The line's `detail` holds only four fields: how the list was started (`entry`: `tool` or `command`), whether stores or a site were given (`filtered`: `true` or `false`, never the site itself), each store row of the conversation's profile with its name, state and count (`stores`: `store`, `status`, `count`, plus the 8-character `vault` for an Aside vault row; empty for a refused list), and the counts of the other profiles (`other_profiles`: per profile, each store's `count`, and `exists` for the keychain file). Sites, usernames (masked or not), variable names and Keychain item names are not recorded. The line's request number, link identifier, purpose and label are `null`. The requester is the agent for the tool and the user for the command. If the line cannot be written, the result does not change, and the Hermes log gets one warning line.
 - A line that ends a request (saved, ended by failure, expired, cancelled) has `detail.keychain_left`, recording what may have been left in the Keychain by this and all earlier tries of the request (`main_touched`, `main_created`, `tmp_left`) and that item's `service`. If none of the three applies, the field is absent. It never contains the Keychain account name. The `keychain_left` in the tool result the agent receives has the same shape.
-- Never recorded: values or their length, website login usernames, the link address itself, encryption keys, ciphertext.
+- Each use of a saved login writes one `login_use` line (see [Who used a saved login](#who-used-a-saved-login)), each change of places or approval one `scope_change` line, and each `logout` one `session_logout` line. These lines hold the site, the masked username, the result and who asked, never a value.
+- Never recorded: values or their length, full website login usernames, the link address itself, encryption keys, ciphertext.
 
 ## Troubleshooting
 
@@ -1016,7 +1199,7 @@ A store selected in advance already holds a value, and the request did not allow
 
 #### A Keychain store fails with `keychain_locked` ("키체인이 잠겨 있고 비밀번호가 바뀌어 스스로 열 수 없음", the keychain is locked and its password was changed, so the plugin cannot unlock it)
 
-The profile's keychain file is locked and its password is no longer the first password. Nothing was written. Unlock it with `!secure-input keychain-unlock`, or ask the agent to unlock the keychain, then send again from the same page. You can also switch the Keychain store off and send. See [The profile keychain and its password](#the-profile-keychain-and-its-password).
+The profile's keychain file is locked and its password is no longer the first password. Nothing was written. If the request still has another usable store (for an API key, `.env`), the page stays open: unlock the keychain with `!secure-input keychain-unlock`, or ask the agent to unlock it, then send again from the same page, or switch the Keychain store off and send. If the Keychain was the only store the request could use (a Keychain password request), the request ends at once with "저장하지 못했습니다" (could not save); unlock the keychain and ask for a new link. See [The profile keychain and its password](#the-profile-keychain-and-its-password).
 
 #### Under the API key field: "API 키에는 영문, 숫자, 기호, 공백만 넣을 수 있습니다." (API keys may contain only letters, digits, symbols and spaces)
 
@@ -1097,6 +1280,14 @@ The folder of the profile given in `--profile` or `target_profile` does not exis
 
 The plugin is disabled, not installed in that conversation's profile, or the gateway was not restarted. For that profile, check `hermes -p <profile> plugins list --user` and `hermes -p <profile> tools list --platform slack`, and restart the gateway.
 
+#### The agent says `browser_vault` is blocked ("secure-input: browser_vault … is blocked here …" or "설정 오류: … `enabled_stores` …")
+
+A message starting with "secure-input: browser_vault fill is blocked here for a saved login" is the default block of 0.7.0: the agent should call `secure_input_login` (see [Logging in with a saved login](#logging-in-with-a-saved-login)). A message naming `enabled_stores` means that profile's store list leaves out `hermes_vault`, or is wrong. If it says "설정 오류" (setting error), fix the value of `enabled_stores` (see [Limiting the stores a profile uses](#limiting-the-stores-a-profile-uses-enabled_stores)); until then saved logins cannot be used in that profile, scheduled jobs included.
+
+#### A login ends as `refused`, or the conversation gets "… 저장된 로그인을 쓰려는 요청을 막았습니다 …" (blocked a request to use the saved login)
+
+The login may not be used from this conversation or job (`scope`), the approval was declined or not given within 180 seconds (`approval_denied`, `approval_timeout`), or its store is not in `enabled_stores` (`store_disabled`, `config_error`). See the places with `!secure-input scope` and the refused attempts with `!secure-input log <site>`, then change them as in [Where a saved login may be used, and approval](#where-a-saved-login-may-be-used-and-approval).
+
 #### Slack got a plain text message with the link address instead of a button
 
 The plugin could not send the Slack button message and sent a plain text message instead. The link works the same, and the value does not go to Slack.
@@ -1108,7 +1299,8 @@ The agent's result, or the command's result line, carries one of these words. Ea
 - Bitwarden `needs_api_key`: the Bitwarden CLI has never logged in, and the personal API key is not in this profile's keychain file. No link was sent. Let the agent ask for the two values, as in [Unlocking a Bitwarden vault](#unlocking-a-bitwarden-vault).
 - Bitwarden `login_failed`: logging in with the personal API key failed. Check the two key values, and check the server address set with `bw config server`.
 - Bitwarden `unlock_failed`: Bitwarden did not accept the master password (reason `bw_rejected`), or the Bitwarden CLI was not logged in (reason `not_logged_in`). For `bw_rejected`, ask for a new link and type the master password again. For `not_logged_in`, ask again: the next call logs in with the personal API key first.
-- Aside `vault_locked`: the Aside vault was locked when saving, and the Keychain value of `aside_password_keychain_item` did not open it, or that setting is missing. Nothing was written to the Aside vault. Unlock it (`!secure-input aside-unlock`) and ask again.
+- Aside `vault_locked`: the Aside vault was locked when saving, and the Keychain value of `aside_password_keychain_item` did not open it, or that setting is missing. Nothing was written to the Aside vault. If no other selected store could take the login, the request ended at once. Unlock it (`!secure-input aside-unlock`) and ask for a new link.
+- Aside `aside_vault_locked` or `aside_vault_state_unknown` (or the reply "Aside 금고가 잠겨 있어 링크를 만들지 않았습니다…"): the check before the link found no open vault account, so no link was made. Unlock it (`!secure-input aside-unlock`, or the agent calls `secure_input_vault_unlock` with `target` `aside`) and ask again. `aside_busy`: another vault-screen job was still running; ask again a little later.
 - Aside `exists`: the chosen vault account already has an item with the same site and username, and the request did not allow overwriting. Nothing was written to the Aside vault. To change that item's password, tell the agent it may overwrite and ask again.
 - Aside `ambiguous`: the chosen vault account has two or more items with the same site and username. Nothing was written to the Aside vault. Delete the extra items in the Aside vault and ask again.
 - Aside `unknown`: the plugin found no record of this save in the Aside vault in time, so it cannot tell whether the login was saved. Check in the Aside vault yourself.
@@ -1121,6 +1313,8 @@ Run the tests from the downloaded folder with the Python that comes with Hermes:
 ```bash
 ~/.hermes/hermes-agent/.venv/bin/python -m pytest tests -q
 ```
+
+Running the tests does not open the real keychain files in `~/Library/Keychains`: every test, child processes included, gets its own temporary keychain folder.
 
 Building and testing the input page was checked with Node.js 22 (`node --version` printed `v22.23.1`) and npm 10.9.8; other major versions were not checked. Install Node.js from the [Node.js download page](https://nodejs.org/en/download).
 After changing the input page, rebuild it in the `ui/` folder. The build is written to `secure_input/static/`; commit that folder along with your change.
