@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.e2e.json",
+  "compilerOptions": { "types": ["node", "vite/client"] },
+  "include": [
+    "playwright.config.ts",
+    "vitest.offline.config.ts",
+    "e2e",
+    "src/**/*.test.ts",
+    "offline"
+  ]
+}
