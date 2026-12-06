@@ -18,6 +18,7 @@ import asyncio
 import concurrent.futures
 import contextlib
 import json
+import hashlib
 import mimetypes
 import os
 import signal
@@ -56,6 +57,8 @@ MESSAGES = {
     "bad_sid": "세션이 맞지 않습니다. 페이지를 새로 열어 주세요.",
     "decrypt_failed": "암호화된 값을 풀지 못했습니다. 다시 제출해 주세요.",
     "invalid_payload": "입력 형식이 올바르지 않습니다. 입력값을 확인해 주세요.",
+    "result_unknown": "입력 또는 정리 결과를 확인할 수 없습니다. 자동으로 재시도하지 마세요. 인증 완료를 뜻하지 않습니다.",
+    "native_denied": "대상 확인을 통과하지 못해 이 요청을 종료했습니다.",
     "storage_failed": "값을 저장하지 못했습니다. 다시 시도해 주세요.",
     "masked_value": "가려진 값처럼 보여 저장하지 않았습니다. 원래 키 전체를 붙여 넣어 주세요.",
     "replayed": "이미 받은 제출입니다. 다시 제출해 주세요.",
@@ -138,8 +141,15 @@ class ServerContext:
                  python: str = sys.executable, profiles: Optional[list[str]] = None,
                  ttls: Optional[dict] = None, masked_check: Optional[Callable] = None,
                  keychain_lock_after_s: Any = None, https_port: int = HTTPS_PORT_DEFAULT,
-                 keychain_dir: Optional[str] = None, on_attempt: Optional[Callable[[dict], None]] = None):
+                 keychain_dir: Optional[str] = None, on_attempt: Optional[Callable[[dict], None]] = None,
+                 native_factory=None):
         self.spec = spec
+        self._native_factory = native_factory  # private dependency injection, never from config/web input
+        self._native_delivery = None
+        self._native_metadata = None
+        self._native_png = None
+        self._native_preview_seen = False
+        self._clock = clock
         # docs/protocol.md 1.4: the plugin read and checked the setting; checked again here (silently: 300).
         self.keychain_lock_after_s = keychain_lock_after(keychain_lock_after_s)
         # Reasons a store was not usable at the create-time check or a submit (e.g. keychain_locked): the end report
@@ -157,10 +167,12 @@ class ServerContext:
         # The request's limits (launcher: settings, or test overrides); timeouts.server_ttl cuts them to the maximum.
         self.lc = Lifecycle(clock, open_ttl=server_ttl("open", ttls.get("open")),
                             submit_ttl=server_ttl("submit", ttls.get("submit")))
+        if spec.kind == "macos_login_password":
+            self.lc.open_ttl = min(self.lc.open_ttl, spec.native_remaining_s(clock=clock))
         self.key = ServerKey()
         self.wall = wall
-        self.profiles = profiles if profiles is not None else list_profiles(spec.hermes_root)
-        # keychain_dir (tests only, docs/protocol.md 8.2): the folder the launcher sent; run_storage checks it again.
+        self.profiles = [] if spec.kind == "macos_login_password" else (profiles if profiles is not None else list_profiles(spec.hermes_root))
+        # Preserve 0.7's storage worker scope for ordinary requests; native never calls it.
         self.store: StoreFn = store or (lambda home, req: run_storage(python, home, req, keychain_dir=keychain_dir))
         self.masked_check = masked_check or _masked_value_check  # returns Hermes' check or None
         self.on_terminal = on_terminal
@@ -204,6 +216,9 @@ class ServerContext:
                 return False
             self.terminal_reported = True
         state = self.lc.state
+        if self.spec.kind == "macos_login_password":
+            self.close_native()
+            self.key = None  # no native request key survives any terminal outcome
         det = dict(detail or {})
         if self.lc.detail and "reason" not in det:
             det["reason"] = self.lc.detail
@@ -236,6 +251,8 @@ class ServerContext:
 
     def tick(self) -> bool:
         with self._end_lock:
+            if self.spec.kind == "macos_login_password" and self.spec.native_remaining_s(clock=self._clock) <= 0:
+                self.lc.abort("expired", "native_window_passed")
             self.lc.tick()
             return self.report_terminal()
 
@@ -245,6 +262,101 @@ class ServerContext:
         with self._end_lock:
             self.lc.abort(state, reason)
             return self.report_terminal()
+
+    # -- private human-confirmed native adapter (same server child, no storage worker) --
+    def close_native(self):
+        delivery, self._native_delivery = self._native_delivery, None
+        self._native_metadata = self._native_png = None
+        if delivery is not None:
+            try:
+                delivery.close()
+            except Exception:
+                pass  # do not expose adapter exception messages or retained objects
+
+    def prepare_native(self):
+        try:
+            descriptor = self.spec.native_descriptor(self.request_id)
+            factory = self._native_factory
+            if factory is None:
+                from .native_delivery import prepare_native_delivery
+                factory = prepare_native_delivery
+            self._native_delivery = factory(descriptor, requester=dict(self.spec.requester),
+                                            request_id=self.request_id, clock=self._clock)
+            meta = self._native_delivery.preview_metadata()
+            png = self._native_delivery.preview_bytes()
+            if (type(meta) is not dict
+                    or set(meta) != {"app_name", "preview_id", "preview_sha256", "preview_path"}
+                    or not all(type(meta[k]) is str and meta[k] and is_clean_single_line(meta[k])
+                               for k in meta)
+                    or len(meta["app_name"]) > 200 or len(meta["preview_id"]) > 200
+                    or meta["preview_path"] != "api/native-preview"
+                    or type(png) is not bytes or not png.startswith(b"\x89PNG\r\n\x1a\n")
+                    or len(png) > 8 * 1024 * 1024
+                    or hashlib.sha256(png).hexdigest() != meta["preview_sha256"]
+                    or self._native_delivery.preflight() is not True):
+                raise ValueError("native preflight refused")
+            self._native_metadata, self._native_png = dict(meta), png
+        except Exception:
+            self.abort("failed", "native_denied")
+
+    def native_ready(self):
+        try:
+            self.spec.native_descriptor(self.request_id)  # profile/session/request/lifetime still bound
+            return self._native_delivery is not None and self._native_delivery.preflight() is True
+        except Exception:
+            return False
+
+    def submit_native(self, payload):
+        # Password never leaves this server process or enters any storage dispatch.
+        self.lc.begin_saving()  # concurrent submit/cancel cannot start a second native consumption
+        # Preserve the immutable capture. Carry the minimum private wrapper/capture
+        # lifetime in this clock domain plus the *actual opened* submit deadline.
+        opened_at = self.lc.opened_at
+        assert opened_at is not None  # begin_saving requires an opened request
+        deadline = min(self._clock() + self.spec.native_remaining_s(clock=self._clock),
+                       opened_at + self.lc.submit_ttl)
+
+        def authorized():
+            with self._end_lock:
+                try:
+                    self.spec.native_descriptor(self.request_id)
+                    return (self.lc.state == "saving" and self.lc.deferred is None
+                            and self.spec.native_remaining_s(clock=self._clock) > 0)
+                except Exception:
+                    return False
+        confirmation = {k: payload[k] for k in ("preview_id", "preview_sha256", "human_confirmed")}
+        try:
+            raw = self._native_delivery.consume(payload["password"], confirmation,
+                                                deadline=deadline, authorized=authorized)
+        except Exception:
+            raw = None  # consumption may already have written/pressed; never retry or echo exceptions
+        finally:
+            payload.clear()
+        status = raw.get("status") if type(raw) is dict and raw.get("provenance") == "human_confirmed_window" else None
+        target_destroyed = (type(raw) is dict and status == "input_delivered_target_destroyed"
+                            and set(raw) == {"status", "provenance", "write_acknowledged",
+                                             "press_acknowledged", "original_target_destroyed"}
+                            and all(raw[k] is True for k in ("write_acknowledged", "press_acknowledged",
+                                                            "original_target_destroyed")))
+        raw = None  # return only the fixed, sanitized status vocabulary
+        with self._end_lock:
+            delivered = status == "input_delivered" or target_destroyed
+            denied = status == "denied"
+            native_status = "input_delivered" if delivered else ("denied" if denied else "input_cleanup_unknown")
+            meta = {"storage": {"type": "native_window"}, "native_status": native_status,
+                    "provenance": "human_confirmed_window"}
+            if target_destroyed:
+                meta["native_cleanup"] = "original_target_destroyed"
+            if delivered:
+                self.lc.succeed("delivered")
+            else:
+                self.lc.end_saving("failed", "native_denied" if denied else "result_unknown")
+            self.report_terminal(meta=meta, detail={"native_status": native_status,
+                                                  "provenance": "human_confirmed_window"})
+            if delivered:
+                return 200, {"ok": True, "result": {"status": "delivered", "label": self.spec.label, **meta}}
+            code, body = _error_body("native_denied" if denied else "result_unknown")
+            return code, dict(body, result_unknown=not denied, **meta)
 
     # -- stores ------------------------------------------------------------------------
     def _store_fields(self, chosen) -> dict:
@@ -261,6 +373,10 @@ class ServerContext:
         kind, in the requested profile, limited to ``PREFLIGHT_AT_CREATE_TIMEOUT_S``. A store without a check line
         is ``available: false``, ``store_timeout``. The open window starts when this returns. ``keychain_password``
         instead reads the profile's keychain file once (``phase: "inspect"``, docs/protocol.md 8.6)."""
+        if self.spec.kind == "macos_login_password":
+            self.prepare_native()
+            self.lc.restart_open_clock()
+            return
         if self.spec.kind == "keychain_password":
             self.keychain_file = self._inspect_keychain_file()
         chosen = [r["store"] for r in self.spec.stores or []]  # the offered rows (aside_vault only when offered)
@@ -714,6 +830,18 @@ class ServerContext:
                 raise PayloadError(name)
             return v
 
+        if kind == "macos_login_password":
+            if set(data) != {"kind", "password", "preview_id", "preview_sha256", "human_confirmed"}:
+                raise PayloadError("fields")
+            meta = self._native_metadata
+            if (data.get("human_confirmed") is not True or meta is None or not self._native_preview_seen
+                    or type(data.get("preview_id")) is not str or data["preview_id"] != meta["preview_id"]
+                    or type(data.get("preview_sha256")) is not str
+                    or data["preview_sha256"] != meta["preview_sha256"]):
+                raise PayloadError("confirmation")
+            password = text("password", limit=1024)
+            return {"kind": kind, "target_profile": self.spec.target_profile, "password": password,
+                    **{k: data[k] for k in ("preview_id", "preview_sha256", "human_confirmed")}}
         if kind == "otp_code":
             if set(data) != {"kind", "code"}:
                 raise PayloadError("fields")
@@ -894,6 +1022,11 @@ def create_app(ctx: ServerContext, on_response_sent: Optional[Callable[[], None]
         return FileResponse(target, media_type=media)
 
     async def api_open():
+        if ctx.spec.kind == "macos_login_password":
+            ctx.tick()
+        if ctx.spec.kind == "macos_login_password" and not ctx.lc.is_terminal and not ctx.native_ready():
+            ctx.abort("failed", "native_denied")
+            return _error("gone", after_terminal())
         sid = os.urandom(32)
         try:
             opened = ctx.lc.open(sid)
@@ -904,12 +1037,16 @@ def create_app(ctx: ServerContext, on_response_sent: Optional[Callable[[], None]
                 return _json_response(status, dict(body, open_deadline_s=int(ctx.lc.open_ttl)), after_terminal())
             return _error(exc.code, after_terminal())
         del opened
+        if ctx.spec.kind == "macos_login_password":
+            ctx.lc.submit_ttl = min(ctx.lc.submit_ttl, ctx.spec.native_remaining_s(clock=ctx._clock))
         opened_at = ctx.wall()
         ctx.audit.write("opened")
         s = ctx.spec
         target = {"profile": s.target_profile, "profiles": list(ctx.profiles),
                   "profile_editable": s.profile_editable, "env_var": s.env_var, "origin": s.origin,
                   "site": s.site, "stores": ctx.open_stores(), "overwrite": s.overwrite}
+        if s.kind == "macos_login_password":
+            target["native"] = dict(ctx._native_metadata)
         if "keychain" in KIND_STORES[s.kind]:
             target["keychain"] = ctx.open_keychain()
         if s.kind in KEYCHAIN_FILE_KINDS:
@@ -950,6 +1087,8 @@ def create_app(ctx: ServerContext, on_response_sent: Optional[Callable[[], None]
         """Every check of a submit, then ``saving`` and the storage thread. Returns ``(future, None)`` once the
         save runs, else ``(None, (status, body))``."""
         ctx.audit.write("submitted", detail={"attempt": ctx.lc.failures + 1})
+        if ctx.spec.kind == "macos_login_password":
+            ctx.tick()
         chosen: Optional[str] = None
         try:
             try:
@@ -972,6 +1111,12 @@ def create_app(ctx: ServerContext, on_response_sent: Optional[Callable[[], None]
                 plain = b""
             chosen = payload["target_profile"]
             s = ctx.spec
+            if s.kind == "macos_login_password":
+                if not ctx.native_ready():
+                    payload.clear()
+                    ctx.abort("failed", "native_denied")
+                    return None, _error_body("gone")
+                return None, ctx.submit_native(payload)
             if s.kind == "otp_code":
                 ctx.lc.succeed("delivered")
                 storage = {"profile": chosen, "origin": None, "env_var": None, "item_id": None,
@@ -1063,6 +1208,19 @@ def create_app(ctx: ServerContext, on_response_sent: Optional[Callable[[], None]
             if not path.startswith(ctx.prefix):
                 return _error("not_found")
             rel = path[len(ctx.prefix):]
+            if rel == "api/native-preview" and ctx.spec.kind == "macos_login_password":
+                if request.method not in ("GET", "HEAD"):
+                    return _error("method_not_allowed")
+                ctx.tick()
+                if ctx.lc.state != "opened":
+                    return _error("gone", after_terminal())
+                if not ctx.native_ready():
+                    ctx.abort("failed", "native_denied")
+                    return _error("gone", after_terminal())
+                from starlette.responses import Response
+                if request.method == "GET":
+                    ctx._native_preview_seen = True
+                return Response(ctx._native_png if request.method == "GET" else b"", media_type="image/png")
             if rel.startswith("api/") or rel == "api":
                 if request.method != "POST":
                     return _error("method_not_allowed")
@@ -1119,7 +1277,7 @@ def _pid_alive(pid: int) -> bool:
     return True
 
 
-def main() -> int:
+def main(*, native_factory=None) -> int:
     import uvicorn
 
     from .serve import FunnelNotAllowed, ServeError, ServeManager, https_port_of
@@ -1139,8 +1297,9 @@ def main() -> int:
     line = sys.stdin.readline()
     cfg = json.loads(line)
     line = ""
-    spec = RequestSpec.from_dict(cfg["spec"])
     token, request_id = cfg["token"], cfg["request_id"]
+    spec = RequestSpec.from_server_config(cfg, request_id=request_id)
+    cfg.pop("native_request", None)  # inherited nonsecret descriptor is retained only by the private spec
     parent_pid = int(cfg["parent_pid"])
     active_file = Path(cfg["active_file"]) if cfg.get("active_file") else None
     serve = ServeManager(bin=cfg.get("tailscale_bin"))
@@ -1162,7 +1321,8 @@ def main() -> int:
                         public_host=cfg["public_host"], port=port, on_terminal=on_terminal,
                         python=cfg.get("python") or sys.executable, ttls=cfg.get("ttls"),
                         keychain_lock_after_s=cfg.get("keychain_lock_after_s"), https_port=https_port,
-                        keychain_dir=cfg.get("keychain_dir"), on_attempt=_emit)
+                        keychain_dir=cfg.get("keychain_dir"), on_attempt=_emit,
+                        native_factory=native_factory)
 
     config = uvicorn.Config(create_app(ctx, on_response_sent=stop.set), log_level="warning", access_log=False,
                             server_header=False, date_header=False, lifespan="off", ws="none",

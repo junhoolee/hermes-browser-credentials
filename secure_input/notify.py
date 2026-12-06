@@ -170,6 +170,7 @@ class LinkCard:
     funnel: bool = False  # the link was added with Tailscale Funnel (RequestHandle.funnel)
     overwrite_stores: tuple = ()  # preselected stores an overwrite=true request will overwrite (store names)
     aside_excluded: int = 0  # requirement 7-4: vault accounts the check before the link left out (not open)
+    native_app: Optional[str] = None  # safe display label only, never the private descriptor/PNG
 
 
 def _esc(text: str) -> str:
@@ -196,6 +197,8 @@ def _flat(text: str) -> str:
 
 
 def _target_line(card: LinkCard) -> Optional[str]:
+    if card.kind == "macos_login_password":
+        return f"앱: {card.native_app or card.label} (사람이 확인할 단일 창)"
     if card.kind == "api_key":
         return f"변수: {card.env_var}"
     if card.kind == "login":
@@ -210,6 +213,8 @@ def _target_line(card: LinkCard) -> Optional[str]:
 
 
 def _profile_line(card: LinkCard) -> str:
+    if card.kind == "macos_login_password":
+        return "저장: 하지 않음(확인한 단일 창에 한 번만 전달하며 인증 성공을 뜻하지 않습니다)"
     if card.kind == "otp_code":
         return "저장: 하지 않음(코드는 로그인 페이지에 바로 입력됩니다)"
     if card.kind == "bitwarden_unlock":
@@ -258,6 +263,8 @@ def _store_lines(card: LinkCard) -> list[str]:
 
 
 def _title(card: LinkCard) -> str:
+    if card.kind == "macos_login_password":
+        return "Mac 비밀번호 입력 요청: 앱 화면을 확인하세요"
     return f"자격증명 입력 요청: {KIND_KO.get(card.kind, card.kind)}"
 
 
@@ -273,7 +280,10 @@ def _lines(card: LinkCard) -> list[str]:
             + ([_flat(target)] if target else []) + _store_lines(card)
             + ([OVERWRITE_LINK_TEXT.format(stores=", ".join(STORE_KO[s] for s in over))] if over else [])
             + ([ASIDE_EXCLUDED_TEXT.format(n=card.aside_excluded)] if card.aside_excluded else [])
-            + [_profile_line(card), lifetime_text(card.open_s, card.submit_s)] + ([FUNNEL_TEXT] if card.funnel else []))
+            + [_profile_line(card),
+               ("캡처 유효 시간 안에 한 번만 열고 제출하세요. 페이지의 남은 시간이 지나면 종료됩니다."
+                if card.kind == "macos_login_password" else lifetime_text(card.open_s, card.submit_s))]
+            + ([FUNNEL_TEXT] if card.funnel else []))
 
 
 def build_blocks(card: LinkCard) -> list[dict]:

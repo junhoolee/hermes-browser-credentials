@@ -2,7 +2,7 @@ import { useId } from 'react'
 
 import { Ident } from '@/components/Ident'
 import { StoreList, type StoreSelection } from '@/components/StoreList'
-import { destination, KEYCHAIN_FILE, NOT_STORED, requesterText, ROUTE, STORES, UNLOCK } from '@/lib/copy'
+import { destination, KEYCHAIN_FILE, NATIVE, NOT_STORED, requesterText, ROUTE, STORES, UNLOCK } from '@/lib/copy'
 import { isKeychainFileKind, isUnlockKind, type OpenResponse, type StoreName } from '@/lib/types'
 import { vaultLabel } from '@/lib/unlock'
 
@@ -20,6 +20,14 @@ export type StoreControls = {
 /** What is being asked for, why, and the path the value takes (contract 5 a-e). */
 export function RequestSummary({ open, profile, stores }: { open: OpenResponse; profile: string; stores: StoreControls }) {
   const storesHeadingId = useId()
+  if (open.kind === 'macos_login_password') return (
+    <div className="flex flex-col gap-4" data-testid="native-summary">
+      <h1 className="text-3xl font-bold tracking-tight text-balance text-ink">{NATIVE.title}</h1>
+      <p className="text-lg font-semibold text-route">{NATIVE.appLabel}: <span translate="no">{open.target.native?.app_name}</span></p>
+      <blockquote className="border-l-[3px] border-route pl-4 text-xl font-medium text-ink">{open.purpose}</blockquote>
+      <p className="text-sm text-ink-muted">{requesterText(open.requester)}</p>
+    </div>
+  )
   if (isKeychainFileKind(open.kind)) return <KeychainFileSummary open={open} kind={open.kind} />
   if (isUnlockKind(open.kind)) return <UnlockSummary open={open} kind={open.kind} />
 

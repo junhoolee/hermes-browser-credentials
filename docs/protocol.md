@@ -1213,7 +1213,7 @@ Slack 같은 대화에는 본체가 마스터 비밀번호를 물을 콜백이 �
 
 ### 11.9 Aside 금고 열기 `secure_input_vault_unlock(target="aside")` (`secure_input/vault_unlock.py`, `secure_input/aside.py`)
 
-Aside는 브라우저이고, 그 안에 비밀번호 금고(Aside Vault)가 있다. 금고가 잠기면 Aside 브라우저 자동화가 저장된 로그인을 자동 입력하지 못한다. 이 도구는 잠긴 Aside 금고를 먼저 키체인에 든 Aside 비밀번호(1.4절 `aside_password_keychain_item`)로 열고, 그 값이 없거나 틀리면 일회용 링크(`aside_unlock` 요청, 2절)로 Aside 비밀번호를 받아 연다.
+Aside는 브라우저이고, 그 안에 비밀번호 금고(Aside Vault)가 있다. 금고가 잠기면 Aside 브라우저 자동화가 저장된 로그인을 자동 입력하지 못한다. 이 도구는 일반 DOM 비밀번호 모드로 잠긴 Aside 금고를 먼저 키체인에 든 Aside 비밀번호(1.4절 `aside_password_keychain_item`)로 열고, 그 값이 없거나 틀리면 일회용 링크(`aside_unlock` 요청, 2절)로 Aside 비밀번호를 받아 연다. macOS 인증 모드(`native_auth_required`)는 금고 비밀번호 모드가 아니며, 이 플러그인은 OS 비밀번호를 수집·입력하지 않는다.
 
 **Aside 공용 모듈 `secure_input/aside.py`.** 다음 판의 "Aside 금고에 로그인 저장" 저장 위치가 같은 모듈을 쓴다.
 
@@ -1230,21 +1230,22 @@ Aside는 브라우저이고, 그 안에 비밀번호 금고(Aside Vault)가 있�
   - 문장의 머리는 `/*hsi:{"op": "<동작>"}*/`다(가짜 `aside`가 읽는다). 값은 `const __v = <JSON 문자열>;`에만 있고, 오류 글은 출력하기 전에 값 문자열을 `<v>`로 바꾼다.
   - 문장은 먼저 새 탭(`about:blank`)에서 금고 화면 주소(`aside.POPUP_URL`)의 남은 탭을 모두 닫고(`Target.closeTarget`, `M_CLOSED:<수>`), 그 탭에서 금고 화면을 연다. 자기가 연 탭은 `try { ... } finally { 탭 닫기 }`로 닫는다.
   - 출력에서는 `M_<키>:<낱말>` 줄만 읽는다. 낱말은 `[a-z0-9_]{1,40}`일 때만 그대로 받고, `M_ERR`은 글을 버리고 있다는 사실만 받는다. 그 밖의 출력은 버린다.
-  - 동작: `state`는 고정 확장 주소의 `popup.html#/popup/vault`(보호 경로)를 열고, 최종 문서의 프로토콜·확장 id·경로를 확인한다. 준비된 문서에서 `#/popup/authentication`이며 보이는 활성 비밀번호 칸과 연결된 form이 각각 하나면 `locked`, `#/popup/vault`이고 비밀번호 칸이 없으며, 실제 렌더된 금고 전용 검색 구조(`[data-slot="input-group"] input[data-slot="input-group-control"][aria-label]`)가 정확히 하나 있고 그 칸과 가장 가까운 input-group이 보이며 칸이 활성·편집 가능하고 DOM type이 `text`이면 `unlocked`다. aria-label의 존재만 확인하고 번역된 값이나 placeholder는 비교하지 않는다. 보호 경로와 비밀번호 부재·비어 있지 않은 React root만으로는 인증된 화면을 입증하지 못하며, 검색 구조가 없거나 숨김·비활성·읽기 전용·중복이면 `unknown`이다. 설정 경로, 비밀번호 없는 인증, 숨긴 칸, 여러 칸, 로딩·오류·충돌은 `unknown`이다. 기존 `Unlock password`, `Enter account password`, `Search items` 문자열은 상태 판별에 쓰지 않는다(저장·검색·편집 선택자의 번역은 이 변경 범위가 아니다). 200ms 간격으로 최대 21회(대기 합계 4초) 확인해 알려진 상태가 3회 연속 같을 때만 받는다. `unlock`은 잠겨 있을 때 모든 칸에 `autocomplete=off`를 단 뒤 문서와 form을 다시 확인하고 `input[type=password]`에 값을 한 번 넣어 Enter를 누른다. 6초 뒤 탭을 닫고 새 보호 경로에서 같은 판별을 다시 실행하며, 여전히 잠겨 있으면 성공으로 보지 않는다. CLI 오류·시한 초과·중복 상태·완료 표시 누락도 `unknown`이다.
+  - `native_auth_required`는 별도의 구조적 확장 모드다. 현재 React root/ancestor의 커밋된 트리에서 `state.kind=keyless`, `state.locked=true`, `standalone=false`, 함수형 `onUnlocked`를 읽어 positive mode 증거를 먼저 찾는다. DOM 2,000개·root별 Fiber 2,000개·ancestor 128단계로 제한하며 hooks·계정·비밀번호·번역 문구는 읽지 않는다. 이 증거가 있으면 버튼 slot/Fiber/구조가 잘못되거나 password/search와 충돌할 때 반드시 `unknown`으로 끝내고 일반 `locked`/`unlocked`로 내려가지 않는다. 정상 native 판정에는 정확한 인증 경로, 보이는 단일 버튼과 연결된 현재 mode 컨테이너, 입력/form 부재와 기존 busy/error/dialog 거부 조건이 모두 필요하다. 비활성 버튼은 inline spinner와 함께일 때만 native pending으로 인정한다. 이는 OS 창의 존재·신원·입력 가능성이나 인증 성공의 증거가 아니다. `unlock`의 주입 직전 재확인에서도 native 상태를 보존하고 fill/Enter를 하지 않는다.
+  - 동작: `state`는 고정 확장 주소의 `popup.html#/popup/vault`(보호 경로)를 열고, 최종 문서의 프로토콜·확장 id·경로를 확인한다. 준비된 문서에서 `#/popup/authentication`이며 보이는 활성 비밀번호 칸과 연결된 form이 각각 하나면 `locked`, `#/popup/vault`이고 비밀번호 칸이 없으며, 실제 렌더된 금고 전용 검색 구조(`[data-slot="input-group"] input[data-slot="input-group-control"][aria-label]`)가 정확히 하나 있고 그 칸과 가장 가까운 input-group이 보이며 칸이 활성·편집 가능하고 DOM type이 `text`이면 `unlocked`다. aria-label의 존재만 확인하고 번역된 값이나 placeholder는 비교하지 않는다. 보호 경로와 비밀번호 부재·비어 있지 않은 React root만으로는 인증된 화면을 입증하지 못하며, 검색 구조가 없거나 숨김·비활성·읽기 전용·중복이면 `unknown`이다. 설정 경로, positive native 증거 없는 비밀번호 없는 인증, 숨긴 칸, 여러 칸, 로딩·오류·충돌은 `unknown`이다. 기존 `Unlock password`, `Enter account password`, `Search items` 문자열은 상태 판별에 쓰지 않는다(저장·검색·편집 선택자의 번역은 이 변경 범위가 아니다). 200ms 간격으로 최대 21회(대기 합계 4초) 확인해 알려진 상태가 3회 연속 같을 때만 받는다. `unlock`은 잠겨 있을 때 모든 칸에 `autocomplete=off`를 단 뒤 문서와 form을 다시 확인하고 `input[type=password]`에 값을 한 번 넣어 Enter를 누른다. 6초 뒤 탭을 닫고 새 보호 경로에서 같은 판별을 다시 실행하며, 여전히 잠겨 있으면 성공으로 보지 않는다. CLI 오류·시한 초과·중복 상태·완료 표시 누락도 `unknown`이다.
   - 문장 한 개의 시한은 45초(`aside.STATEMENT_TIMEOUT_S`)다. 넘기면 CLI를 끝낸다. Aside 안에서는 문장이 끝까지 돌 수 있다. 그때 상태는 `unknown`이다.
 - 캐시 정리(`aside.clean_cache`): 금고 화면을 연 모든 동작(상태 확인 포함) 뒤에 반드시 돈다. 문장이 예외로 끝나거나 시한을 넘겨도 돈다.
   - 대상 폴더는 그 금고 계정에 연결된 프로필의 `<캐시 폴더>/<profilePath>/Cache/Cache_Data/`다.
   - 동작을 시작한 시각 이후에 바뀐 파일(수정 시각 >= 시작 시각) 가운데, 파일 앞 4,096바이트의 캐시 키 주소가 `http://127.0.0.1[:포트]/trpc/passwordManager.`로 시작하는 파일을 지운다. 동작이 값을 넘겼으면 같은 범위에서 그 값(원문, 퍼센트 인코딩 대문자와 소문자, `quote_plus`, UTF-16LE)이 든 파일도 지운다. 수정 시각이 시작보다 이른 파일은 건드리지 않는다. 다른 프로필의 캐시 폴더도 건드리지 않는다.
   - 순서: 지우기, `aside.CACHE_SETTLE_S`(1초) 기다리기, 한 번 더 지우기, 남은 것 세기. 금고 확장의 service worker가 캐시를 늦게 쓸 수 있기 때문이다. 결과는 `{"cache_cleaned": <남은 것이 0인가>, "removed": <지운 수>}`뿐이다. 파일 이름과 내용은 로그에 넣지 않는다. 로그 줄: `secure-input: Aside <동작> of vault <id>: <상태> (cache_cleaned <참/거짓>, removed <수>)`.
 - 한 번에 하나: 금고 화면 동작은 파일 잠금 `<hermes_root>/secure-input/aside.lock`(0600, `fcntl.flock`)으로 한 번에 하나만 돈다. 모든 프로필이 같은 기본 홈의 파일을 쓴다. 30초(`aside.LOCK_WAIT_S`) 안에 잠금을 얻지 못하면 `aside.AsideBusy`이고 도구는 `unavailable`/`busy`로 끝난다. 사람의 입력을 기다리는 동안에는 잠금을 쥐지 않는다.
-- `aside.ensure_unlocked(vault, lock_path=..., keychain_value=...)`: 링크와 관계없는 "상태 확인, 잠겨 있으면 키체인 값으로 1회 열기"다. `unlocked`, `locked`, `unknown` 가운데 하나를 돌려준다. 다음 판의 저장 직전 자동 열기가 그대로 부른다.
+- `aside.ensure_unlocked(vault, lock_path=..., keychain_value=...)`: 링크와 관계없는 "상태 확인, 일반 비밀번호 모드로 잠겨 있으면 키체인 값으로 1회 열기"다. `unlocked`, `locked`, `native_auth_required`, `unknown` 가운데 하나를 돌려준다. native면 키체인 값을 읽지 않고 그대로 반환한다. 다음 판의 저장 직전 자동 열기가 그대로 부른다.
 
 **처리 순서** (`vault_unlock.unlock_aside`):
 
 1. `aside` 실행 파일이 없으면 `unavailable`/`aside_not_found`. `aside_vault`가 8자리 16진수가 아니면 `failed`/`unknown_vault`. Aside 앱이 떠 있지 않으면 `unavailable`/`aside_not_running`. 금고가 연결된 프로필이 없으면 `unavailable`/`no_vault_account`. `aside_vault`가 목록에 없으면 `failed`/`unknown_vault`. 여기까지는 금고 화면을 열지 않는다.
-2. 대상 금고 계정(`aside_vault`가 있으면 그 하나, 없으면 전부)마다 금고 화면으로 잠김을 확인하고 캐시를 정리한다. 잠긴 계정이 없고 모두 열려 있으면 링크 없이 `already_unlocked`. 잠긴 계정이 없는데 `unknown`이 있으면 `failed`/`aside_state_unknown`.
-3. 잠긴 계정마다 1.4절의 키체인 항목이 있으면 그 값으로 1회 열기를 시도하고 다시 확인한다. 그 뒤 잠긴 계정이 없으면 `unlocked`, `via: "keychain"`.
-4. 아직 잠긴 계정이 있으면 `aside_unlock` 요청(`choices`는 아직 잠긴 계정들, 이름표 "Aside 금고 잠금 해제")을 만들어 링크를 보내고 기다린다(`SecureInput.aside_unlock_prompt`). 받은 비밀번호로 사람이 고른 계정(`Outcome.meta["aside_vault"]`)에 1회 열기를 시도하고 다시 확인한다. 열렸으면 `unlocked`, `via: "link"`.
+2. 대상 금고 계정(`aside_vault`가 있으면 그 하나, 없으면 전부)마다 금고 화면으로 잠김을 확인하고 캐시를 정리한다. 하나라도 `native_auth_required`면 어떤 키체인 비밀번호도 읽거나 입력 링크도 만들기 전에 `unavailable`/`native_input_unsupported`로 끝낸다. native가 없고 잠긴 계정도 없으며 모두 열려 있으면 링크 없이 `already_unlocked`. 잠긴 계정이 없는데 `unknown`이 있으면 `failed`/`aside_state_unknown`.
+3. 일반 `locked` 계정마다 1.4절의 키체인 항목이 있으면 그 값으로 1회 열기를 시도하고 다시 확인한다. 주입 직전이나 제출 후 native로 바뀌면 `unavailable`/`native_input_unsupported`로 즉시 끝내며 다음 금고 비밀번호를 읽거나 링크를 만들지 않는다. 그 뒤 모두 열렸으면 `unlocked`, `via: "keychain"`.
+4. 아직 일반 `locked` 계정이 있으면 `aside_unlock` 요청(`choices`는 아직 잠긴 계정들, 이름표 "Aside 금고 잠금 해제")을 만들어 링크를 보내고 기다린다(`SecureInput.aside_unlock_prompt`). 받은 금고 비밀번호로 사람이 고른 계정(`Outcome.meta["aside_vault"]`)에 1회 열기를 시도하고 다시 확인한다. 열렸으면 `unlocked`, `via: "link"`. native로 바뀌면 `unavailable`/`native_input_unsupported`이며 기존 `request_id`와 `via: "link"`를 결과·감사 줄에 보존한다(다른 금고가 앞서 키체인으로 열렸어도 같다). 새 OS 비밀번호 요청은 만들지 않는다.
 5. 링크로 받은 값이 틀려 여전히 잠겨 있으면 `unlock_failed`/`aside_rejected`. 한 번 부를 때 계정마다 키체인 값 1회, 링크 값 1회만 시도한다. 상태를 읽지 못하면 `failed`/`aside_state_unknown`.
 6. 사용자가 거절했거나 링크가 만료됐거나 요청을 만들지 못했으면 `declined`와 Bitwarden과 같은 `reason`(`expired`, `cancelled`, `start_failed`, `failed`)이다.
 
@@ -1259,8 +1260,8 @@ Aside는 브라우저이고, 그 안에 비밀번호 금고(Aside Vault)가 있�
  "note": "...", "secure_input": {"request_id": "<id 또는 null>"}}
 ```
 
-- `via`는 `"keychain"`(키체인 값으로 열었다), `"link"`(링크를 썼다), `null`(열기를 시도하지 않았다)이다. `target: "aside"`의 모든 결과에 `via`와 `vaults`가 있다.
-- `vaults`는 확인한 금고 계정마다 `{"id", "profiles", "state"}`이고 `state`는 `unlocked`, `locked`, `unknown`이다. 1번에서 끝나면 빈 목록이다.
+- `via`는 `"keychain"`(앞서 키체인 값으로 열린 금고가 있다), `"link"`(링크 값을 사용한 시도 뒤의 결과), `null`(그 출처가 아직 없다)이다. 성공 증명이 아니며 금고별 상태와 `success`를 함께 본다. 링크 사용 후 native 결과는 `request_id`를 보존하고 `via: "link"`를 쓴다. `target: "aside"`의 모든 결과에 `via`와 `vaults`가 있다.
+- `vaults`는 확인한 금고 계정마다 `{"id", "profiles", "state"}`이고 `state`는 `unlocked`, `locked`, `native_auth_required`, `unknown`이다. 1번에서 끝나면 빈 목록이다.
 
 | `status` | 뜻 | `reason` |
 |---|---|---|
@@ -1268,7 +1269,7 @@ Aside는 브라우저이고, 그 안에 비밀번호 금고(Aside Vault)가 있�
 | `already_unlocked` | 이미 열려 있었다. 링크를 만들지 않았다. | `null` |
 | `declined` | 사용자가 거절했거나, 링크가 만료됐거나, 요청을 만들지 못했다. | `expired`, `cancelled`, `start_failed`, `failed` |
 | `unlock_failed` | 링크로 받은 비밀번호를 Aside가 받아들이지 않았다. | `aside_rejected` |
-| `unavailable` | 이 장비에서는 지금 열 수 없다. | `aside_not_found`, `aside_not_running`, `no_vault_account`, `busy` |
+| `unavailable` | 지금 열 수 없거나 검증된 native 입력 소비자가 없다(플랫폼 자체의 불가능 판정이 아니다). | `aside_not_found`, `aside_not_running`, `no_vault_account`, `busy`, `native_input_unsupported` |
 | `failed` | 그 밖. | `unknown_vault`, `aside_state_unknown`, `bad_purpose`, `config_error`, `store_disabled`(11.14절) |
 
 `note`의 문장은 13절에 있다. 열린 뒤의 `note`에는 "Aside 금고가 스스로 다시 잠기는 시간은 Aside 설정을 따릅니다."가 들어간다. 이 플러그인이 정하는 값이 아니다.

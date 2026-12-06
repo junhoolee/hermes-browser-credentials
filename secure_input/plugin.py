@@ -356,7 +356,13 @@ VAULT_UNLOCK_DESCRIPTION = (
     "password from the keychain item set in aside_password_keychain_item, then sends one link for the user to type "
     "it; aside_vault (an 8-character vault id from an earlier result's vaults) limits it to one vault. The result "
     "says via (keychain or link) and each vault's state, never the password. "
-    "채팅으로 Aside 비밀번호를 물어보지 말고 이 도구를 쓴다."
+    "채팅으로 Aside 비밀번호를 물어보지 말고 이 도구를 쓴다. "
+    "This link is for an Aside VAULT password, never a macOS login password. "
+    "Aside's native_auth_required mode returns unavailable/native_input_unsupported without creating an OS "
+    "password request; a native authentication mode is not a usable password field. Do not request an OS "
+    "password via secure_input_request, aside_unlock, keychain storage or chat, and do not use DOM fill or "
+    "global keystrokes as a fallback. Tell the user this path is unsupported; after they complete macOS "
+    "authentication themselves, recheck the vault."
 )
 VAULT_UNLOCK_SCHEMA = {
     "name": "secure_input_vault_unlock",
@@ -735,6 +741,112 @@ class SecureInput:
             return None
         return {"id": str(getattr(run, "job_id", "") or ""), "name": str(getattr(run, "job_name", "") or "")}
 
+    def native_auth_session(self, vault_id: str, *, capability, origin=None, probe=None, ttl=60):
+        """Private native specialization; NEVER returns a password or starts an ordinary request.
+
+        The caller must hold the explicit one-shot native capability and a trusted
+        origin adapter. Default Aside provenance is unavailable and denies before
+        creating a page, reading a keychain, or notifying anyone. This method is
+        intentionally absent from every agent-facing tool/schema.
+        """
+        import hashlib
+        from .native_auth import prepare_native
+        from .native_ax import AsideOrigin, MacAXBackend
+        from .native_consumer import NativeDenied, Scope
+        requester = self._native_requester()
+        if (type(requester) is not dict or requester.get("profile") != self.session_profile()
+                or not all(type(requester.get(k)) is str and requester[k]
+                           for k in ("profile", "platform", "session_key", "user_id"))):
+            raise NativeDenied("native_context_required")
+        context = hashlib.sha256(json.dumps({k: requester[k] for k in
+            ("profile", "platform", "session_key", "user_id")}, sort_keys=True).encode()).hexdigest()
+        return prepare_native(Scope(self.session_profile(), context, vault_id),
+                              backend=MacAXBackend(origin if origin is not None else AsideOrigin(), probe=probe),
+                              capability=capability, ttl=ttl)
+
+    def _native_requester(self):
+        """Private Aside-only policy gate. Never call saved-login precheck here."""
+        from .native_consumer import NativeDenied
+        policy = self.policy()
+        if policy.state == "error":
+            raise NativeDenied("config_error")
+        if not store_policy.allows(policy, "aside_vault") or self.setting(SETTING_ASIDE_VAULT, True) is False:
+            raise NativeDenied("store_disabled")
+        # Keep global cron metadata unchanged; native alone requires a human.
+        lookup = getattr(self.ctx, "current_cron_execution", None)
+        try:
+            if callable(lookup) and lookup() is not None:
+                raise NativeDenied("native_human_session_required")
+        except NativeDenied:
+            raise
+        except Exception:
+            raise NativeDenied("native_human_session_required") from None
+        requester = self.requester("agent")
+        if ("cron" in requester or requester.get("profile") != self.session_profile()
+                or not all(type(requester.get(k)) is str and requester[k].strip()
+                           for k in ("profile", "platform", "session_key", "user_id"))):
+            raise NativeDenied("native_human_session_required")
+        return requester
+
+    def native_password_prompt(self, descriptor=None, *, purpose: str, label: str,
+                               aside_account_checked: bool = False, capture_backend=None) -> str:
+        """Private Python coordinator entry, not an agent tool.
+
+        The authorized caller first checks this profile's connected Aside account.
+        With no descriptor, discover/capture the current unique Aside CoreAuth
+        window now. Only the existing server child sees/decrypts the password.
+        Supplying a descriptor is reserved for already-trusted capture callers.
+        """
+        from .native_consumer import NativeDenied
+        try:
+            requester = self._native_requester()
+            if aside_account_checked is not True:
+                raise NativeDenied("native_account_check_required")
+            if descriptor is None:
+                import uuid
+                from .native_capture import capture_aside
+                request_id = uuid.uuid4().hex  # one ID, issued BEFORE capture
+                descriptor = capture_aside(requester=requester, request_id=request_id,
+                                          **({'capture_backend': capture_backend} if capture_backend is not None else {}))
+            # This private entry has exactly one purpose, not general OS targeting.
+            if descriptor.get("app_name") != "Aside Daemon":
+                raise NativeDenied("native_aside_window_required")
+            spec = RequestSpec.for_native(descriptor=descriptor, purpose=purpose, label=label,
+                                          requester=requester, hermes_root=self.hermes_root())
+            resolve_profile_home(spec.target_profile, spec.hermes_root)
+            return self._run_blocking(spec)
+        except NativeDenied as exc:
+            reason = str(exc) if str(exc) in {"config_error", "store_disabled", "native_human_session_required",
+                "native_account_check_required", "native_aside_window_required"} else "native_denied"
+            return self._native_result(label=label, target_profile=self.session_profile(),
+                                       outcome=Outcome("failed", {"reason": reason}),
+                                       note="정책·계정·사람 세션 또는 현재 단일 창 검증 조건을 충족하지 않아 요청을 만들지 않았습니다.")
+        except (SpecError, ProfileError, TypeError, AttributeError):
+            return self.result(kind="macos_login_password", label=label, target_profile=self.session_profile(),
+                               note="검증된 대상과 현재 요청 컨텍스트가 없어 입력 요청을 만들지 않았습니다.")
+
+    def _native_result(self, *, label, target_profile, outcome=None, request_id=None, note=""):
+        status = outcome.status if outcome is not None else "failed"
+        meta = outcome.meta if outcome is not None else {}
+        delivered = status == "delivered" and meta.get("native_status") == "input_delivered"
+        unknown = meta.get("reason") in ("result_unknown", "child_exited", "no_result", "store_timeout")
+        native_status = "input_delivered" if delivered else ("input_cleanup_unknown" if unknown else "denied")
+        if not note:
+            if delivered:
+                note = "사용자가 확인한 단일 창에 입력을 전달했습니다. 저장하지 않았으며 인증 완료를 뜻하지 않습니다."
+            elif unknown:
+                note = "입력 또는 정리 결과를 확인할 수 없습니다. 자동 재시도하지 마세요. 인증 완료도 확인되지 않았습니다."
+            else:
+                note = "이 입력 요청을 종료했습니다. 인증 완료를 뜻하지 않습니다."
+        return json.dumps({"success": delivered, "status": status, "request_id": request_id or meta.get("request_id"),
+                           "kind": "macos_login_password", "label": label, "target_profile": target_profile,
+                           "storage": {"type": "native_window"}, "stores": [], "partial": False,
+                           "native_status": native_status, "authentication_verified": False,
+                           "provenance": "human_confirmed_window" if delivered or unknown else None,
+                           "error_code": "result_unknown" if unknown else (None if delivered else "native_denied"),
+                           "reason": "result_unknown" if unknown else meta.get("reason"), "note": note},
+                          ensure_ascii=False)
+
     def allow_list(self) -> list[dict]:
         """The setting ``keychain_items`` (plan 3.2 rule 1), parsed. Left-out items are logged by number and field
         name only, never by their text."""
@@ -906,7 +1018,9 @@ class SecureInput:
                         url=url, env_var=spec.env_var, origin=spec.origin, site=spec.site,
                         profile_editable=spec.profile_editable, title_prefix=self.title_prefix,
                         stores=tuple(spec.stores or ()), keychain=spec.keychain, open_s=open_s, submit_s=submit_s,
-                        funnel=funnel, overwrite_stores=tuple(overwrite_stores))
+                        funnel=funnel, overwrite_stores=tuple(overwrite_stores),
+                        native_app=(spec.native_descriptor(spec.native_request_id()).get("app_name")
+                                    if spec.kind == "macos_login_password" else None))
 
     def launch(self, spec: RequestSpec, overwrite_stores: tuple = (), aside_excluded: int = 0):
         """Start the request and show the link. Returns ``(handle, notifier, ref, card)``. ``aside_excluded``: the
@@ -916,10 +1030,12 @@ class SecureInput:
                                       "keychain_lock_after_s": self.keychain_lock_after(), **self._start_kwargs})
         with self._lock:
             self._live[handle.request_id] = handle
-        card = self._card(spec, handle.url, handle, overwrite_stores=overwrite_stores)
-        if aside_excluded:
-            card = dataclasses.replace(card, aside_excluded=aside_excluded)
         try:
+            # A short captured lifetime can pass after ready but before card
+            # construction. The already-owned child must still be cancelled.
+            card = self._card(spec, handle.url, handle, overwrite_stores=overwrite_stores)
+            if aside_excluded:
+                card = dataclasses.replace(card, aside_excluded=aside_excluded)
             notifier = self._notifier_factory(self.ctx)
             ref = notifier.post_link(card)
         except Exception:
@@ -1013,7 +1129,12 @@ class SecureInput:
 
     def finish(self, handle, notifier, ref, card: LinkCard, outcome: Outcome) -> None:
         try:
-            notifier.update(ref, result_text(card, outcome.status, outcome.meta))
+            if card.kind == "macos_login_password":
+                text = json.loads(self._native_result(label=card.label, target_profile=card.target_profile,
+                                  outcome=outcome, request_id=handle.request_id))["note"]
+            else:
+                text = result_text(card, outcome.status, outcome.meta)
+            notifier.update(ref, text)
         finally:
             self._forget(handle)
             from . import scope  # docs/protocol.md 11.13: a new login's first place is the requesting user
@@ -1104,6 +1225,9 @@ class SecureInput:
         mode adds :data:`FUNNEL_NOTE`. ``error_code`` (``would_overwrite``: no request was made) and
         ``would_overwrite`` (``[{"store", "ident"}]``) are always in the result (``null``, ``[]``), and so is
         ``reason``, the end reason word (docs/protocol.md 11)."""
+        if kind == "macos_login_password":
+            return self._native_result(label=label, target_profile=target_profile, outcome=outcome,
+                                       request_id=request_id, note=note)
         open_s, submit_s, funnel = _limits(handle)
         status = outcome.status if outcome is not None else "failed"
         meta = outcome.meta if outcome is not None else {}

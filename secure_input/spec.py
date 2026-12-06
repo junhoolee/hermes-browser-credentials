@@ -3,7 +3,11 @@
 from __future__ import annotations
 
 import re
-from dataclasses import asdict, dataclass, field
+import json
+import math
+import threading
+import time
+from dataclasses import dataclass, field, fields
 from pathlib import Path
 from typing import Any, Optional
 from urllib.parse import urlsplit
@@ -339,6 +343,46 @@ def normalize_hostname(value: str) -> str:
         raise SpecError("site", "host cannot be converted to ASCII (punycode)") from None
 
 
+class _NativeCapability:
+    """Trusted nonsecret capture, only on the inherited config pipe; never public JSON."""
+    def __init__(self, descriptor, requester, *, expires_at=None, request_id=None):
+        if type(descriptor) is not dict or not descriptor:
+            raise SpecError("native_request", "trusted descriptor required")
+        try:
+            self._descriptor = json.dumps(descriptor, allow_nan=False, ensure_ascii=True, sort_keys=True)
+            self._requester = json.dumps(requester, allow_nan=False, sort_keys=True)
+        except (TypeError, ValueError, RecursionError):
+            raise SpecError("native_request", "JSON descriptor required") from None
+        if len(self._descriptor) > 12 * 1024 * 1024:
+            raise SpecError("native_request", "descriptor too large")
+        self.expires_at = time.monotonic() + 60 if expires_at is None else expires_at
+        # Issued before capture by the trusted producer; never mint a second ID
+        # or rewrite the captured descriptor at the launcher boundary.
+        bound_id = descriptor.get("request_id")
+        if (type(bound_id) is not str or not re.fullmatch(r"[A-Za-z0-9_.:-]{1,128}", bound_id)
+                or (request_id is not None and request_id != bound_id)):
+            raise SpecError("native_request", "capture request ID mismatch")
+        self.request_id = bound_id
+        self._claimed = request_id is not None
+        self._lock = threading.Lock()
+
+    def validate(self, requester, request_id=None):
+        if (json.dumps(requester, sort_keys=True) != self._requester
+                or type(self.expires_at) not in (int, float) or not math.isfinite(self.expires_at)
+                or not 0 < self.expires_at - time.monotonic() <= 60
+                or (request_id is not None and request_id != self.request_id)):
+            raise SpecError("native_request", "scope or lifetime mismatch")
+
+    def claim(self, requester, request_id):
+        with self._lock:
+            self.validate(requester, request_id)
+            if self._claimed or type(request_id) is not str or not request_id:
+                raise SpecError("native_request", "capability already used or invalid")
+            self._claimed = True
+            return {"request_id": request_id, "requester": json.loads(self._requester),
+                    "expires_at": self.expires_at, "descriptor": json.loads(self._descriptor)}
+
+
 @dataclass(frozen=True)
 class RequestSpec:
     kind: str
@@ -366,6 +410,8 @@ class RequestSpec:
     # The profile's setting enabled_stores cut to this plugin's stores (docs/protocol.md 11.14): the rows are the
     # kind's stores in it. ``None``: no setting (every store of the kind).
     enabled_stores: Optional[list] = field(default=None, hash=False)
+
+    _native: Optional[_NativeCapability] = field(default=None, hash=False, repr=False, compare=False)
 
     def __post_init__(self):
         if self.kind in KIND_STORES:
@@ -405,8 +451,70 @@ class RequestSpec:
         """The vault ids the page may send back (``aside.choices[].id``); ``[]`` without the field."""
         return [c["id"] for c in (self.aside or {}).get("choices") or []]
 
+    @classmethod
+    def for_native(cls, *, descriptor, purpose, label, requester, hermes_root):
+        """Private Python API. A trusted captured descriptor is NOT a tool argument."""
+        requester = json.loads(json.dumps(requester))
+        return cls(kind="macos_login_password", purpose=purpose, label=label, requester=requester,
+                   target_profile=requester.get("profile"), profile_editable=False, hermes_root=hermes_root,
+                   _native=_NativeCapability(descriptor, requester))
+
     def to_dict(self) -> dict:
-        return asdict(self)
+        # Deliberately exclude the native capability from ordinary exported spec fields.
+        return json.loads(json.dumps({f.name: getattr(self, f.name) for f in fields(self) if f.name != "_native"}))
+
+    def to_server_config(self, request_id: str) -> dict:
+        out = {"spec": self.to_dict()}
+        if self.kind == "macos_login_password":
+            assert self._native is not None  # checked by the immutable spec constructor
+            out["native_request"] = self._native.claim(self.requester, request_id)
+        return out
+
+    @classmethod
+    def from_server_config(cls, cfg: dict, *, request_id: str):
+        """Private inherited-stdin parser. Public from_dict never accepts the capability."""
+        data = cfg["spec"]
+        if data.get("kind") != "macos_login_password":
+            if "native_request" in cfg:
+                raise SpecError("native_request", "only for native mode")
+            return cls.from_dict(data)
+        raw = cfg.get("native_request")
+        if (type(raw) is not dict or set(raw) != {"request_id", "requester", "expires_at", "descriptor"}
+                or raw["request_id"] != request_id or raw["requester"] != data.get("requester")):
+            raise SpecError("native_request", "scope mismatch")
+        # Validate all public fields using the same constructor, adding only the private capability.
+        if set(data) != {f.name for f in fields(cls) if f.name != "_native"}:
+            raise SpecError("spec", "unexpected fields")
+        cap = _NativeCapability(raw["descriptor"], raw["requester"], expires_at=raw["expires_at"], request_id=request_id)
+        cap.validate(data["requester"], request_id)
+        return cls(**data, _native=cap)
+
+    def native_request_id(self) -> str:
+        """Private immutable producer ID; ordinary requests still use launcher UUIDs."""
+        if self._native is None:
+            raise SpecError("native_request", "private captured capability required")
+        self._native.validate(self.requester)
+        return self._native.request_id
+
+    def native_remaining_s(self, *, clock=None) -> float:
+        """Minimum of the original wrapper and pre-input capture deadlines.
+
+        The optional clock is the server's existing injected monotonic OS seam;
+        production launcher, server and capture all use time.monotonic.
+        """
+        if self._native is None:
+            return 0.0
+        capture = json.loads(self._native._descriptor).get("expires_at")
+        if type(capture) not in (int, float) or not math.isfinite(capture):
+            return 0.0
+        return max(0.0, min(self._native.expires_at - time.monotonic(),
+                            capture - (clock or time.monotonic)()))
+
+    def native_descriptor(self, request_id: str) -> dict:
+        if self._native is None:
+            raise SpecError("native_request", "private captured capability required")
+        self._native.validate(self.requester, request_id)
+        return json.loads(self._native._descriptor)
 
     # -- validation ---------------------------------------------------------
     def _validate(self) -> None:
@@ -467,7 +575,15 @@ class RequestSpec:
         elif self.site is not None:
             raise SpecError("site", "only allowed for otp_code")
 
-        if self.kind in ("bitwarden_unlock", "aside_unlock"):  # docs/protocol.md 2: the requester's session only
+        if self.kind == "macos_login_password":
+            if type(self._native) is not _NativeCapability:
+                raise SpecError("native_request", "private captured capability required")
+            self._native.validate(r)
+            if not all(r[k] for k in ("profile", "platform", "session_key", "user_id")):
+                raise SpecError("requester", "native session context required")
+        elif self._native is not None:
+            raise SpecError("native_request", "only for native mode")
+        if self.kind in ("bitwarden_unlock", "aside_unlock", "macos_login_password"):  # docs/protocol.md 2: the requester's session only
             if self.profile_editable:
                 raise SpecError("profile_editable", f"must be false for {self.kind}")
             if self.target_profile != r["profile"]:

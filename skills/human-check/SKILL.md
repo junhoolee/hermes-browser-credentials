@@ -51,6 +51,12 @@ Passwords, API keys and codes are secrets: they go only through the link page or
 
 When `secure_input_request` makes no link because the Aside vault is locked (`aside_vault_locked`, `aside_vault_state_unknown`), call `secure_input_vault_unlock` with `target: "aside"`, then make a new request. `aside_not_running`: ask the user to start Aside. `aside_busy`: ask again a little later. When a request ended because a store failed (the result names the store and its reason, for example `vault_locked` or `keychain_locked`), unlock that store with the matching unlock tool, then make a new request. A line about a failed submit on the open link message needs no answer from you: the request is still open and the user can send again from the same page.
 
+## Aside native authentication is not a vault password
+
+`native_auth_required` means the Aside extension is in native macOS authentication mode; it does not prove that a live, usable native secure field exists. The macOS login password is not the Aside vault password or a keychain-file password. `secure_input_vault_unlock target="aside"` returns `unavailable` / `native_input_unsupported` for this mode, with no OS password request or input link.
+
+Do not request that OS password through `secure_input_request`, an `aside_unlock` page, keychain storage or chat. Do not use DOM fill, clipboard, AppleScript/global keystrokes or arbitrary foreground typing as a substitute. Tell the person that native input is unsupported and ask them to complete macOS authentication themselves; then recheck the vault. Never claim an Accessibility permission, a detected native mode or a successful test-UI input establishes real OS authentication acceptance.
+
 ## Human check: capture it and ask in chat
 
 Do this first, before any other work in the turn. The page can expire, and an idle browser session is closed after `browser.inactivity_timeout` (120 s by default) or when the turn ends. Look things up after the question is posted, not before.

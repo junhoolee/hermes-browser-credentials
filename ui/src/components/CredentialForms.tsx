@@ -5,6 +5,7 @@ import { useForm } from 'react-hook-form'
 import { FormActions, ProfileField, SECRET_ATTRS, TextField, useInfoToggle, type SendNote } from '@/components/form-parts'
 import { FieldLegend, FieldSet } from '@/components/ui/field'
 import { VaultChoice } from '@/components/VaultChoice'
+import { NativePasswordForm } from '@/components/NativePasswordForm'
 import { FORM, KEYCHAIN_FILE, LOGIN_EXISTS, REASON_TEXT, UNLOCK, type StoreAlert } from '@/lib/copy'
 import { loginIdState } from '@/lib/overwrite'
 import {
@@ -40,6 +41,7 @@ import { cn } from '@/lib/utils'
 
 export type FormProps = {
   open: OpenResponse
+  deadline: number
   sending: boolean
   formError: string | null
   /** Encrypts and submits. Resolves true when the server saved the value. */
@@ -84,7 +86,7 @@ function FormFrame({ children, onSubmit }: { children: React.ReactNode; onSubmit
   )
 }
 
-function Actions(p: FormProps & { extraNotes?: SendNote[]; extraBlock?: boolean }) {
+function Actions(p: FormProps & { extraNotes?: SendNote[]; extraBlock?: boolean; submitLabel?: string }) {
   return (
     <FormActions
       sending={p.sending}
@@ -94,8 +96,14 @@ function Actions(p: FormProps & { extraNotes?: SendNote[]; extraBlock?: boolean 
       storeAlert={p.storeAlert}
       notes={[...p.notes, ...(p.extraNotes ?? [])]}
       blocked={p.blocked || !!p.extraBlock}
+      submitLabel={p.submitLabel}
     />
   )
+}
+
+export function MacosLoginPasswordForm(p: FormProps) {
+  return <NativePasswordForm {...p} renderActions={({ blocked, onCancel, submitLabel }) =>
+    <Actions {...p} onCancel={onCancel} extraBlock={blocked} submitLabel={submitLabel} />} />
 }
 
 export function ApiKeyForm(p: FormProps) {

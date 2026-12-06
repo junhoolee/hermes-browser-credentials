@@ -23,7 +23,7 @@ SHUTDOWN_GRACE_S = 2.0
 READY_TIMEOUT_S = 20.0
 
 KINDS = ("api_key", "login", "otp_code", "secret", "keychain_password", "keychain_unlock", "bitwarden_unlock",
-         "aside_unlock")
+         "aside_unlock", "macos_login_password")
 # Kinds whose value goes to the parent once (``delivered``) and is never stored (docs/protocol.md 2).
 DELIVERED_KINDS = ("otp_code", "bitwarden_unlock", "aside_unlock")
 # The requesting profile's keychain file (docs/protocol.md 8.4, 8.6): change its password, or open it with one.
@@ -34,9 +34,9 @@ LOGIN_IDENTIFIER_TYPES = ("email", "phone", "username")
 STORE_NAMES = ("env", "hermes_vault", "aside_vault", "keychain")
 KIND_STORES = {"api_key": ("env", "keychain"), "login": ("hermes_vault", "aside_vault"), "secret": ("keychain",),
                "otp_code": (),
-               "keychain_password": (), "keychain_unlock": (), "bitwarden_unlock": (), "aside_unlock": ()}
+               "keychain_password": (), "keychain_unlock": (), "bitwarden_unlock": (), "aside_unlock": (), "macos_login_password": ()}
 KIND_DEFAULT_STORES = {"api_key": ("env",), "login": ("hermes_vault",), "secret": ("keychain",), "otp_code": (),
-                       "keychain_password": (), "keychain_unlock": (), "bitwarden_unlock": (), "aside_unlock": ()}
+                       "keychain_password": (), "keychain_unlock": (), "bitwarden_unlock": (), "aside_unlock": (), "macos_login_password": ()}
 # bitwarden_unlock: the master password's length limit (docs/protocol.md 4).
 BITWARDEN_PASSWORD_MAX_CHARS = 1024
 # aside_unlock: the Aside password's length limit (docs/protocol.md 4).

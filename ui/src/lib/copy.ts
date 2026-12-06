@@ -26,6 +26,7 @@ export const KIND_NAME: Record<Kind, string> = {
   keychain_unlock: '키체인 비밀번호',
   bitwarden_unlock: 'Bitwarden 마스터 비밀번호',
   aside_unlock: 'Aside 비밀번호',
+  macos_login_password: 'Mac 로그인 비밀번호',
 }
 
 /** A shorter band where the usual one would push the timer to a second line at phone width (390px). */
@@ -258,6 +259,20 @@ export const ASIDE = {
   otpNotSaved: 'Aside 금고에는 2차 인증 키를 넣지 않았습니다.',
   cacheLeft: 'Aside 브라우저 캐시에서 이번 저장이 남긴 파일을 지우지 못했습니다.',
   residue: 'Aside 브라우저의 세션 파일에 이번에 넣은 값이 남아 있을 수 있습니다.',
+}
+
+export const NATIVE = {
+  title: 'Mac 로그인 비밀번호 전달',
+  appLabel: '대상 앱',
+  review: '입력 전 캡처입니다. 앱 이름과 아래 창을 직접 보고, 지금 요청한 창이 맞는지 판단하세요. 다르거나 확신이 없으면 요청을 거절하세요.',
+  imageAlt: '입력 전 대상 창 캡처',
+  loading: '이 요청의 캡처를 확인하는 중…',
+  previewFailed: '이 요청의 캡처를 확인하지 못했거나 시간이 지났습니다. 비밀번호를 받지 않습니다. 요청을 거절하세요.',
+  notStored: 'Mac 로그인 비밀번호, 저장하지 않고 이 창에 한 번 전달',
+  passwordLabel: 'Mac 로그인 비밀번호',
+  passwordInvalid: '비밀번호는 1~1,024자로 입력하세요. 줄바꿈과 NUL 문자는 사용할 수 없습니다.',
+  confirmation: '버튼을 누르면 위 캡처의 창이 맞다고 직접 확인한 것으로 보고, 비밀번호를 이 기기에서 암호화해 그 창에 한 번 전달합니다.',
+  submit: '확인한 창에 한 번 전달',
 }
 
 export const FORM = {
@@ -547,6 +562,10 @@ export function doneText(open: OpenResponse, result: SubmitResult, chosenProfile
   const s = result.storage
   const label = result.label || open.label
   const profile = s.profile || chosenProfile
+  if (s.type === 'native_window') {
+    return { heading: '전달했습니다', rows: [{ term: NATIVE.appLabel, value: open.target.native?.app_name ?? '' }],
+      lines: ['비밀번호를 확인한 창에 한 번 전달했습니다.', '인증 성공이나 잠금 해제를 확인한 결과는 아닙니다.', ...doneCommon()] }
+  }
   if (s.type === 'keychain_file') {
     return {
       heading: KEYCHAIN_FILE.done[s.action === 'unlocked' ? 'unlocked' : 'password_changed'],
@@ -702,6 +721,8 @@ export type EndFacts = {
   unlock?: boolean
   /** store_failed: the stores of the 422 reply, each with its reason word. */
   failedStores?: UnavailableStore[]
+  /** Native one-shot transfer, not a store or an authentication result. */
+  native?: boolean
 }
 
 /** The pointer at the Slack result message, which repeats a keychain sentence with the item's name. */
@@ -753,6 +774,13 @@ function deadlineLines(f: EndFacts): string[] {
  */
 export function endText(reason: EndReason, r?: Requester, facts: EndFacts = {}): { heading: string; lines: string[] } {
   const heading = END_HEADING[reason]
+  if (facts.native && reason === 'result_unknown') {
+    return { heading: '입력 결과를 확인하지 못했습니다', lines: [
+      '입력이 이미 이루어졌을 수 있습니다. 대상 창의 입력 칸 정리는 확인되지 않았습니다.',
+      '다시 보내거나 자동 재시도하지 마세요. 대상 앱에서 직접 상태를 확인하세요.',
+      '이 브라우저 화면의 입력 칸은 비웠습니다. 이 창을 닫아도 됩니다.',
+    ] }
+  }
   switch (reason) {
     case 'already_opened':
       return {
