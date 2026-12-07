@@ -136,11 +136,11 @@
 
 | 설정 | 기본값 | 받는 값 | 뜻 |
 |---|---|---|---|
-| `login_timeout_seconds` | 90 | 20 이상 300 이하의 정수 | `secure_input_login` 한 번의 시간 상한(초). 넘으면 칸을 비우고 `timeout`으로 끝난다. 본체의 도구 호출 시한(기본 420초)보다 짧다. |
-| `login_hints` | 없음 | `{"<사이트 주소>": {...}}` 표 | 사이트별 힌트. 사이트 주소(`https://host[:port]`)마다 `identifier_selector`, `next_selector`, `submit_selector`(CSS 선택자, 1자에서 200자), `success_url_pattern`(정규식, 1자에서 200자), `allow_new_password`(`true`/`false`)를 적는다. 도구 인자로는 받지 않는다. |
+| `login_timeout_seconds` | 90 | 20 이상 300 이하의 정수 | `secure_input_login` 한 번의 시간 상한(초). 비밀번호를 넣기 전에 넘으면 `timeout`, 넣은 뒤에 넘으면 `submitted`로 끝난다. 칸은 비우지 않는다. 본체의 도구 호출 시한(기본 420초)보다 짧다. |
+| `login_hints` | 없음 | `{"<사이트 주소>": {...}}` 표 | 사이트별 힌트. 사이트 주소(`https://host[:port]`)마다 `identifier_selector`, `next_selector`, `submit_selector`(CSS 선택자, 1자에서 200자), `allow_new_password`(`true`/`false`)를 적는다. `success_url_pattern`(0.7.0의 성공 주소 정규식)은 0.8.0에서 쓰지 않는다. 남아 있어도 그 사이트 항목은 버리지 않고(1자에서 200자 글이면 정규식인지 보지 않는다) 그 칸만 읽지 않는다. 도구 인자로는 받지 않는다. |
 
 - `login_timeout_seconds`는 다른 시간 설정과 같은 규칙이다. 정수만 받고, 거부한 값은 90을 쓰며 경고 한 줄을 남긴다: `secure-input: setting login_timeout_seconds is not an integer from 20 to 300 (got <표시>); using 90`(`timeouts.parse_login_timeout`).
-- `login_hints`에서 틀린 항목(주소가 아닌 키, 표가 아닌 값, 모르는 칸, 빈 선택자, 컴파일되지 않는 정규식, 참/거짓이 아닌 `allow_new_password`)은 그 사이트 항목만 빼고 경고 한 줄을 남긴다: `secure-input: login_hints item <번호> left out (field <칸 이름>)`(`login_flow.parse_hints`). 줄에는 항목 번호와 칸 이름만 있고 선택자나 주소는 없다. 표가 아니면 전체를 무시하고 `secure-input: setting login_hints is not a table of sites; ignored`를 남긴다.
+- `login_hints`에서 틀린 항목(주소가 아닌 키, 표가 아닌 값, 모르는 칸, 빈 선택자, 참/거짓이 아닌 `allow_new_password`)은 그 사이트 항목만 빼고 경고 한 줄을 남긴다: `secure-input: login_hints item <번호> left out (field <칸 이름>)`(`login_flow.parse_hints`). 줄에는 항목 번호와 칸 이름만 있고 선택자나 주소는 없다. 표가 아니면 전체를 무시하고 `secure-input: setting login_hints is not a table of sites; ignored`를 남긴다.
 - 힌트가 있어도 비밀번호가 들어갈 칸은 본체가 고른다(본체의 주소 확인 `_bound_page_origin`과 비밀번호 칸 분류). 힌트의 선택자는 아이디 칸, 다음 단추, 제출 단추에만 쓰인다. `allow_new_password`가 참이면 그 사이트의 `autocomplete="new-password"` 비밀번호 칸을 `current-password`로 바꾼 뒤 본체에 채우기를 맡긴다.
 
 로그인마다 쓸 수 있는 곳과 승인(11.13절)의 설정도 같은 곳에 둔다. 도구와 명령을 부를 때마다 읽는다.
@@ -1308,27 +1308,28 @@ Aside는 브라우저이고, 그 안에 비밀번호 금고(Aside Vault)가 있�
 
 ### 11.11 로그인 도구 `secure_input_login` (`secure_input/login_flow.py`)
 
-에이전트가 로그인 페이지를 먼저 열고(브라우저 도구, 기본 세션) 이 도구를 한 번 부르면, 그 작업의 기본 브라우저 세션 현재 페이지에서 아이디 입력, 비밀번호 채우기, 제출, 일회용 코드 입력까지 끝난다. 에이전트가 직접 부르는 `browser_vault fill`은 저장된 로그인이면 기본으로 막힌다(1.4절 `intercept_core_fill`). 카드와 주소 채우기는 막지 않는다.
+에이전트가 로그인 페이지를 먼저 열고(브라우저 도구, 기본 세션) 이 도구를 한 번 부르면, 그 작업의 기본 브라우저 세션 현재 페이지에서 아이디 입력, 비밀번호 채우기, 제출까지 한다. 제출 뒤 화면이 일회용 코드를 묻고 그 로그인에 2차 인증 키가 있으면 코드도 넣고 제출한다. 도구는 거기서 멈춘다. 로그인이 됐는지는 도구가 판정하지 않는다. 에이전트가 화면을 보고 판단한다. 도구는 어느 끝에서도 페이지의 입력칸을 비우지 않는다. 에이전트가 직접 부르는 `browser_vault fill`은 저장된 로그인이면 기본으로 막힌다(1.4절 `intercept_core_fill`). 카드와 주소 채우기는 막지 않는다.
 
 #### 11.11.1 인자와 결과
 
 - 인자는 `site`(로그인 페이지의 호스트나 주소)와 `handle`(본체 `browser_vault list`의 handle) 둘뿐이다. 스키마는 `additionalProperties: false`다. 선택자, 좌표, 입력할 글자는 받지 않는다. 둘 다 없으면 `no_login`이다. `handle`이 있으면 `site`보다 앞선다.
 - `site` 맞추기(`login_flow.site_matches`): 주소(`https://...`)이면 그 origin이 로그인의 저장 주소(`origin`과 `allowed_origins`) 가운데 하나와 같아야 한다. 호스트이면 호스트가 같아야 하고, 포트를 적었으면 포트도 같아야 한다.
 - 결과는 JSON이고 칸은 `success`(참/거짓), `outcome`, `final_url`(끝난 뒤 페이지 주소에서 주소 안의 사용자 정보(`user:pass@`), 쿼리, 조각을 뗀 `scheme://host[:port]/path`. 호스트는 소문자)뿐이다. 아래 세 칸은 그 `outcome`일 때만 있다. 화면 글, 캡처, 입력칸 값, 가리지 않은 아이디, 안내 문장은 넣지 않는다.
+- `success`는 `outcome`이 `submitted`일 때만 참이다. 참은 "값을 보냈다"는 뜻이고 "로그인됐다"는 뜻이 아니다. 거짓이면 비밀번호를 보내지 않았다(비밀번호보다 먼저 코드 화면이 나온 로그인에서는 코드를 보냈을 수 있다).
+- 한 번의 호출에서 비밀번호 채우기가 성공했으면 그 호출은 어떤 길로 끝나든(시간 상한, 도구 안의 오류, 걸음 수 상한, 코드 넣기 실패, 다른 호스트로 이동) `submitted`다. `submitted`는 비밀번호 채우기가 성공한 호출에서만 나온다(`LoginFlow._exit`가 이 둘을 맞춘다).
 
 | `outcome` | 뜻 | 더하는 칸 |
 |---|---|---|
-| `ok` | 로그인이 끝났다(11.11.3절의 판정) | 없음 |
+| `submitted` | 비밀번호를 채워 제출했다. 제출 뒤 코드 화면이 나왔고 키가 있으면 코드도 제출했다. 로그인이 됐는지는 뜻하지 않는다 | 없음 |
 | `no_login` | 그 사이트나 handle에 저장된 로그인이 없다 | 없음 |
 | `ambiguous` | 그 사이트에 로그인이 여럿이다. 값을 풀지 않았고 페이지에 아무것도 넣지 않았다 | `candidates`: `[{"handle", "identifier_masked"}]`(가린 꼴은 11.10절과 같다) |
 | `origin_mismatch` | 페이지 주소가 저장 주소와 다르다. 호스트가 다르면 아이디도 넣지 않는다. 본체가 주소 불일치로 거절해도 이 낱말이다 | 없음 |
 | `no_field` | 입력칸을 찾지 못했다(프레임 안의 로그인 칸, `new-password` 칸에 힌트 없음, 아이디 화면이 두 번 넘어가지 않음 포함) | 없음 |
-| `needs_human` | 사람 확인이 필요하다 | `human_check`: `captcha`(보안 문자), `device_approval`(휴대폰 승인 대기, 코드 칸 없음), `code_without_key`(코드 칸이 나왔지만 2차 인증 키가 저장돼 있지 않음), `unknown`(그 밖, 도구 안의 오류 포함) |
-| `rejected` | 사이트가 거절했다(비밀번호 화면이나 코드 화면이 제출 뒤에도 그대로 남음) | 없음 |
+| `needs_human` | 비밀번호를 넣기 전에 사람 확인이 필요하다 | `human_check`: `captcha`(보안 문자), `device_approval`(휴대폰 승인 대기, 코드 칸 없음), `code_without_key`(코드 칸이 나왔지만 2차 인증 키가 저장돼 있지 않음), `unknown`(그 밖. 도구 안의 오류, 비밀번호 전에 넣은 코드 뒤에 코드 화면이 다시 나옴 포함) |
 | `refused` | 이 호출에서 이 로그인을 쓸 수 없다(`authorize`의 거절) | `reason`: `scope`, `approval_denied`, `approval_timeout`, `store_disabled`, `config_error` |
-| `timeout` | `login_timeout_seconds`를 넘었다 | 없음 |
+| `timeout` | 비밀번호를 넣기 전에 `login_timeout_seconds`를 넘었다 | 없음 |
 
-`refused`의 `scope`, `config_error`, `approval_denied`, `approval_timeout`은 11.13절이 정한다. `store_disabled`는 저장 위치 제한 판이 붙인다.
+`refused`의 `scope`, `config_error`, `approval_denied`, `approval_timeout`은 11.13절이 정한다. `store_disabled`는 저장 위치 제한 판이 붙인다. 0.7.0의 `ok`와 `rejected`는 0.8.0에서 없어졌다. 0.7.0이 남긴 기록 줄(11.12절)에는 그대로 있다.
 
 #### 11.11.2 순서
 
@@ -1336,55 +1337,60 @@ Aside는 브라우저이고, 그 안에 비밀번호 금고(Aside Vault)가 있�
 2. 로그인 고르기: 본체 `browser_vault list`(`ctx.dispatch_tool`)의 로그인 항목에서 `handle`이나 `site`로 고른다. 0건이면 `no_login`이다. 그다음 이 호출자가 쓸 수 있는 로그인만 남긴다(11.13절 `Gate.usable`). 하나도 남지 않으면 `refused`/`scope`(범위 파일이 깨졌으면 `config_error`)이고, 2건 이상 남으면 `ambiguous`다. `candidates`에는 남은 로그인만 들어간다.
 3. `authorize(login, requester, gate)`(`login_flow.authorize`): 값을 풀기 전에 반드시 지난다. `None`이면 허용이고, 거절 낱말이면 `refused`로 끝나며 본체 채우기와 코드 입력을 한 번도 부르지 않는다. 도구 처리기는 `gate`로 11.13절의 `scope.Gate`를 넘긴다(쓸 수 있는 곳, 그리고 승인 필요이면 사람의 승인). 허용된 뒤 시간 상한(`login_timeout_seconds`)을 이 자리에서 다시 센다. 승인을 기다린 시간(최대 180초)이 로그인 시간을 먹지 않게 하기 위해서다.
 4. 주소 확인: 현재 페이지 주소가 저장 주소 가운데 하나이거나, 호스트가 저장 주소의 호스트와 같아야 한다(아이디 화면이 다른 포트에 있는 사이트). 아니면 `origin_mismatch`.
-5. 화면마다 한 걸음(최대 12걸음, 기다리는 동안은 세지 않음): 보안 문자이면 끝, 코드 칸이면 코드 단계, 비밀번호 칸이면 아이디 칸이 비었을 때 저장된 아이디를 넣고 본체 `browser_vault fill`로 비밀번호를 채운 뒤 제출, 아이디 칸만 있으면 아이디를 넣고 다음 단추(없으면 Enter), 휴대폰 승인 화면이면 끝, "로그인 상태 유지" 화면이면 예 단추, 계정 고르기 화면이면 저장된 아이디의 타일을 누른다. 한 걸음 뒤에는 화면이 바뀌고 두 번 연속 같게 읽힐 때까지 기다린다(한 번에 최대 15초, `STEP_WAIT_S`).
-6. 코드 단계: 그 로그인에 2차 인증 키가 저장돼 있으면(`browser_vault list`의 `two_factor: "automatic"`) 본체 `browser_vault enter_code`로 코드를 넣고 제출한다. 코드 칸의 이름표가 한국어뿐이면 본체가 알아보도록 먼저 그 칸에 `autocomplete="one-time-code"`를 붙인다. 본체가 코드를 만들지 못하면 사용자에게 묻는 대신 빈 답으로 끝나게 물음 콜백을 그 호출 동안만 바꾼다. 키가 없으면 `needs_human`/`code_without_key`.
-7. 모든 끝은 출구 함수 하나(`LoginFlow._exit`)를 지난다. 성공이 아닌 끝에서는 페이지의 비밀번호 종류 칸(숨은 칸 포함)과 일회용 코드 칸을 빈 값으로 만든다. 확인은 페이지 안에서 "비었는지"만 참/거짓으로 계산한다. 답이 거짓이거나 비우기가 오류로 끝나면 한 번 더 비운다. 두 번째에도 비지 않으면 값 없는 경고 로그 한 줄을 남긴다. 그 뒤 `login_flow.EXIT_HOOKS`의 함수마다 값 없는 기록(`outcome`, `handle`, 가린 아이디, 저장 주소, `final_url`, `requester`, `human_check`, `reason`, `fields_cleared`)을 넘긴다. `fields_cleared`는 칸이 비었으면 참, 두 번 비워도 남았으면 거짓, 성공 끝이라 비우지 않았으면 `null`이다. 도구 결과에는 이 칸을 넣지 않는다.
+5. 비밀번호까지 화면마다 한 걸음(최대 12걸음, 기다리는 동안은 세지 않음). 11.11.3절의 표대로 한다. 한 걸음 뒤에는 화면이 바뀌고 두 번 연속 같게 읽힐 때까지 기다린다(한 번에 최대 15초, `STEP_WAIT_S`).
+6. 비밀번호 칸이 보이면 아이디 칸이 비었을 때 저장된 아이디를 넣고, 본체 `browser_vault fill`로 비밀번호를 채운 뒤 제출한다(단추, 없으면 Enter). 비밀번호 채우기는 한 번의 호출에서 한 번뿐이다.
+7. 제출 뒤: 화면이 바뀌기를 한 번 기다린다(최대 15초). 화면이 불러오는 중이면 시간 상한 안에서 더 기다린다. 그 화면이 저장 주소와 같은 호스트이고, 코드 칸이 있고, 그 로그인에 2차 인증 키가 저장돼 있고(`browser_vault list`의 `two_factor: "automatic"`), 이 호출에서 코드를 아직 넣지 않았으면 본체 `browser_vault enter_code`로 코드를 넣고 제출한 뒤 한 번 더 기다린다. 코드 칸의 이름표가 한국어뿐이면 본체가 알아보도록 먼저 그 칸에 `autocomplete="one-time-code"`를 붙인다. 본체가 코드를 만들지 못하면 사용자에게 묻는 대신 빈 답으로 끝나게 물음 콜백을 그 호출 동안만 바꾼다. 그 밖의 경우는 아무것도 하지 않는다. 어느 쪽이든 `submitted`로 끝난다.
+8. 모든 끝은 출구 함수 하나(`LoginFlow._exit`)를 지난다. 출구는 페이지의 입력칸을 건드리지 않는다. 출구는 결과를 만들고 `login_flow.EXIT_HOOKS`의 함수마다 값 없는 기록(`outcome`, `success`, `handle`, 가린 아이디, 저장 주소, `final_url`, `requester`, `human_check`, `reason`, `backend`)을 넘긴다.
 
-값이 가는 길: 비밀번호와 코드는 본체 `browser_vault`의 `fill`과 `enter_code`(`ctx.dispatch_tool`, 본체의 주소 확인과 값 가림 등록 그대로)만 넣는다. 플러그인 코드는 비밀번호와 코드를 읽지 않고 변수에 들지 않는다. 아이디는 비밀이 아니므로 플러그인이 `browser_exec`로 넣고, 결과와 로그에는 가린 꼴만 낸다. 화면 읽기, 단추 누르기, 기다리기, 칸 비우기는 본체 `browser_exec`(기본 세션)로 하며 페이지는 참/거짓과 주소만 돌려준다.
+값이 가는 길: 비밀번호와 코드는 본체 `browser_vault`의 `fill`과 `enter_code`(`ctx.dispatch_tool`, 본체의 주소 확인과 값 가림 등록 그대로)만 넣는다. 플러그인 코드는 비밀번호와 코드를 읽지 않고 변수에 들지 않는다. 아이디는 비밀이 아니므로 플러그인이 `browser_exec`로 넣고, 결과와 로그에는 가린 꼴만 낸다. 화면 읽기, 단추 누르기, 기다리기는 본체 `browser_exec`(기본 세션)로 하며 페이지는 참/거짓과 주소만 돌려준다.
 
-#### 11.11.3 끝의 판정
+#### 11.11.3 비밀번호까지의 걸음과 제출 뒤
 
-비밀번호를 제출한 뒤 화면을 읽어 아래 표의 위에서부터 처음 맞는 줄로 정한다. 화면 읽기는 문서와 열린 shadow root만 본다(프레임 안은 보지 않는다). 입력칸은 보이고, 화면 밖으로 밀려나지 않았고, `aria-hidden`이나 `tabindex=-1`이 아닌 것만 센다.
+비밀번호를 제출하기 전에는 화면을 읽어 아래 표의 위에서부터 처음 맞는 줄대로 한다. 화면 읽기는 문서와 열린 shadow root만 본다(프레임 안은 보지 않는다). 입력칸은 보이고, 화면 밖으로 밀려나지 않았고, `aria-hidden`이나 `tabindex=-1`이 아닌 것만 센다.
 
-| 화면 | 끝 |
+| 화면(비밀번호 제출 전) | 하는 일 |
 |---|---|
-| 불러오는 중(`aria-busy=true`나 `role=progressbar`가 보임), 또는 주소를 읽지 못함 | 기다린다(시간 상한까지) |
-| 저장 주소와 호스트가 다른 페이지 | 거기서는 아무것도 넣거나 누르지 않는다. 비밀번호를 제출한 뒤 입력칸 없는 화면이면 아래 줄과 같이 판정한다(로그인 뒤 다른 호스트의 앱으로 넘어가는 사이트). 입력칸이 있으면 `origin_mismatch` |
+| 불러오는 중(`aria-busy=true`나 `role=progressbar`가 보임), 또는 주소를 읽지 못함 | 기다린다(시간 상한까지. 넘으면 `timeout`) |
+| 저장 주소와 호스트가 다른 페이지 | 거기서는 아무것도 넣거나 누르지 않는다. 보안 문자이면 `needs_human`/`captcha`, 아니면 `origin_mismatch` |
 | 보안 문자(reCAPTCHA, hCaptcha, Turnstile 틀, `captcha` 이름, "보안 문자", "자동입력 방지") | `needs_human`/`captcha` |
-| 일회용 코드 칸 | 11.11.2절 6. 코드를 넣은 뒤에도 코드 칸이 그대로이면 `rejected` |
-| 비밀번호 칸이 제출 뒤에도 보임(오류 글이 있든 없든) | `rejected` |
+| 일회용 코드 칸 | 키가 있으면 코드를 넣고 제출하고 계속(그 뒤 코드 화면이 다시 나오면 `needs_human`/`unknown`). 키가 없으면 `needs_human`/`code_without_key` |
+| 비밀번호 칸 | 11.11.2절 6. 그다음 제출 뒤 흐름(11.11.2절 7) |
+| 아이디 칸만 | 아이디를 넣고 다음 단추(없으면 Enter). 두 번 넘어가지 않으면 `no_field` |
 | 입력칸 없이 승인을 기다리는 글("승인", "approve", "check your phone" 등) | `needs_human`/`device_approval` |
-| 입력칸 없이 "로그인 상태 유지" 글과 단추 | 예 단추를 누르고 계속 |
 | 입력칸 없이 저장된 아이디의 계정 타일 | 그 타일을 누르고 계속 |
-| 위의 어느 것도 아니고 오류 글도 없음 | `ok`. 단 그 사이트 힌트에 `success_url_pattern`이 있으면 끝난 뒤 주소가 그 정규식에 맞을 때만 `ok`이고, 맞을 때까지 기다린다 |
-| 비밀번호를 아직 제출하지 않았는데 아무 칸도 없음 | `no_field` |
+| 위의 어느 것도 아님 | `no_field` |
 
-#### 11.11.4 화면 꼴 14종
+비밀번호를 제출한 뒤에는 이 표를 쓰지 않는다. 제출 뒤 화면의 오류 글, 보안 문자, 승인 대기 글, "로그인 상태 유지" 글, 계정 타일, 다시 보이는 비밀번호 칸으로 결과를 가르지 않는다. 이 신호들은 화면이 바뀌었는지 알아채는 데만 쓴다(`login_flow.STATE_KEYS`, `signature`). 제출 뒤에 도구가 하는 일은 11.11.2절 7의 코드 넣기 하나뿐이다. 사이트 힌트의 `success_url_pattern`(0.7.0)은 받지만 쓰지 않는다(1.4절).
 
-`tests/fixtures/login_pages/`(서버 `server.py`, 표 `cases.json`)가 `127.0.0.1`에서 내는 가짜 페이지와 기대 결과다. `scripts/live_login_flow.py`가 실제 본체 브라우저로 돌린다. 15번은 시간 상한 시험이다(`login_timeout_seconds` 20).
+제출 뒤 화면을 다루는 것은 에이전트다. 로그인됐으면 일을 이어 간다. 틀린 비밀번호 안내이면 사용자에게 알리고 도구를 되풀이해 부르지 않는다(계정이 잠길 수 있다). 제출 뒤에 뜬 안내 창(비밀번호 만료 안내, 로그인 상태 유지 등)은 그 화면의 단추로 직접 넘긴다. 코드 화면이면 `secure_input_enter_code`, 보안 문자나 기기 승인이면 사람 확인 절차를 쓴다. 도구가 칸을 비우지 않으므로, 제출 뒤에도 페이지가 그대로인 사이트에서는 비밀번호가 페이지의 칸에 남은 채로 에이전트가 그 화면을 다룬다. 비밀번호 만료 안내 창의 "다음에 변경" 단추처럼 로그인 양식에 남은 비밀번호로 로그인을 다시 보내는 사이트가 있기 때문이다.
+
+#### 11.11.4 화면 꼴 15종
+
+`tests/fixtures/login_pages/`(서버 `server.py`, 표 `cases.json`)가 `127.0.0.1`에서 내는 가짜 페이지와 기대 결과다. `scripts/live_login_flow.py`가 실제 본체 브라우저로 돌린다(모델은 부르지 않는다). 15번은 시간 상한 시험이다(`login_timeout_seconds` 20). 16번은 도구가 끝난 뒤 시험이 에이전트 대신 "다음에 변경" 단추를 눌러 로그인된 화면에 닿는지도 본다.
 
 | 번호 | 화면 | 기대 결과 |
 |---|---|---|
-| 1 | 아이디, 비밀번호, 제출이 한 화면 | `ok` |
-| 2 | 아이디, 다음, 비밀번호(같은 주소). 아이디 화면에 화면 밖으로 밀린 비밀번호 칸이 있음 | `ok` |
-| 3 | 아이디, 다음, 다른 주소(같은 호스트, 다른 포트)의 비밀번호 화면. 저장 주소는 비밀번호 화면 쪽 | `ok` |
-| 4 | 비밀번호 칸이 `autocomplete="new-password"`(사이트 힌트 `allow_new_password: true`. 힌트가 없으면 `no_field`) | `ok` |
-| 5 | `<form>` 없이 스크립트 단추로 보냄 | `ok` |
+| 1 | 아이디, 비밀번호, 제출이 한 화면 | `submitted` |
+| 2 | 아이디, 다음, 비밀번호(같은 주소). 아이디 화면에 화면 밖으로 밀린 비밀번호 칸이 있음 | `submitted` |
+| 3 | 아이디, 다음, 다른 주소(같은 호스트, 다른 포트)의 비밀번호 화면. 저장 주소는 비밀번호 화면 쪽 | `submitted` |
+| 4 | 비밀번호 칸이 `autocomplete="new-password"`(사이트 힌트 `allow_new_password: true`. 힌트가 없으면 `no_field`) | `submitted` |
+| 5 | `<form>` 없이 스크립트 단추로 보냄 | `submitted` |
 | 6 | 로그인 칸이 iframe 안(지원하지 않음) | `no_field` |
-| 7 | 비밀번호 뒤 일회용 코드 화면, 2차 인증 키 저장됨 | `ok` |
-| 8 | 일회용 코드 칸의 이름표가 한국어뿐 | `ok` |
-| 9 | 틀린 비밀번호(같은 화면에 오류와 함께 남음). 끝난 뒤 칸이 비어 있음 | `rejected` |
-| 10 | 제출 뒤 보안 문자. 끝난 뒤 칸이 비어 있음 | `needs_human` |
-| 11 | 휴대폰 승인 대기(코드 칸 없음). 끝난 뒤 숨은 비밀번호 칸도 비어 있음 | `needs_human` |
-| 12 | Enter로만 보내짐(단추 없음) | `ok` |
-| 13 | 비밀번호 뒤 "로그인 상태 유지" 화면 | `ok` |
-| 14 | 계정 고르기 화면(저장된 아이디의 타일을 눌러야 함) | `ok` |
-| 15 | 제출 뒤 페이지가 답하지 않음(불러오는 중이 끝나지 않음). 끝난 뒤 숨은 칸도 비어 있음 | `timeout` |
+| 7 | 비밀번호 뒤 일회용 코드 화면, 2차 인증 키 저장됨(코드도 넣는다) | `submitted` |
+| 8 | 일회용 코드 칸의 이름표가 한국어뿐(코드도 넣는다) | `submitted` |
+| 9 | 틀린 비밀번호(같은 화면에 오류와 함께 남음) | `submitted` |
+| 10 | 제출 뒤 보안 문자 | `submitted` |
+| 11 | 제출 뒤 휴대폰 승인 대기(코드 칸 없음) | `submitted` |
+| 12 | Enter로만 보내짐(단추 없음) | `submitted` |
+| 13 | 비밀번호 뒤 "로그인 상태 유지" 화면(도구는 누르지 않는다) | `submitted` |
+| 14 | 계정 고르기 화면(저장된 아이디의 타일을 눌러야 함) | `submitted` |
+| 15 | 제출 뒤 페이지가 답하지 않음(불러오는 중이 끝나지 않음). 시간 상한까지 기다린다 | `submitted` |
+| 16 | 비밀번호 만료: 제출 뒤 같은 주소에 비밀번호 칸 3개(기존, 새, 새 확인)의 "비밀번호 변경" 창. "다음에 변경"은 로그인 양식의 비밀번호 칸 값으로 로그인을 다시 보낸다 | `submitted` |
 
 #### 11.11.5 뒤의 판이 붙을 자리
 
 - `login_flow.authorize(login, requester, gate)`: 값을 풀기 전의 유일한 관문이다. 쓸 수 있는 곳과 승인 확인(11.13절)이 `gate`로 붙는다. `gate`가 없으면(단위 시험의 흐름) `None`(허용)이다.
-- `login_flow.EXIT_HOOKS`와 `LoginFlow._exit`: 성공, 실패, 거절, 시간 초과, 도구 안의 오류가 모두 지나는 출구다. 사용 기록(11.12절)이 여기에 붙는다. `LoginFlow.run`의 `return`은 `_exit` 하나뿐이고 클래스 안에서 JSON을 돌려주는 곳도 `_exit`뿐이다(`tests/test_login_flow_exit.py`). 출구 기록에는 위 칸 말고도 `backend`(본체 목록 항목의 백엔드 이름)가 있고, 로그인을 고르지 못한 끝(`no_login`, `ambiguous`)의 저장 주소 칸에는 `site` 인자의 origin이나 호스트(`login_flow.asked_site`. 둘 다 아니면 `null`)가 들어간다. `LoginFlow(exit_hooks=...)`는 그 호출에만 붙는 출구 함수이고 `EXIT_HOOKS` 뒤에 불린다. 도구 처리기(`SecureInput.tool_login`)가 사용 기록을 여기로 붙인다.
+- `login_flow.EXIT_HOOKS`와 `LoginFlow._exit`: 제출, 실패, 거절, 시간 초과, 도구 안의 오류가 모두 지나는 출구다. 사용 기록(11.12절)이 여기에 붙는다. `LoginFlow.run`의 `return`은 `_exit` 하나뿐이고 클래스 안에서 JSON을 돌려주는 곳도 `_exit`뿐이다(`tests/test_login_flow_exit.py`). 로그인을 고르지 못한 끝(`no_login`, `ambiguous`)의 저장 주소 칸에는 `site` 인자의 origin이나 호스트(`login_flow.asked_site`. 둘 다 아니면 `null`)가 들어간다. `LoginFlow(exit_hooks=...)`는 그 호출에만 붙는 출구 함수이고 `EXIT_HOOKS` 뒤에 불린다. 도구 처리기(`SecureInput.tool_login`)가 사용 기록을 여기로 붙인다.
 
 ### 11.12 저장된 로그인을 쓴 기록 (`secure_input/usage.py`)
 
@@ -1409,7 +1415,7 @@ Aside는 브라우저이고, 그 안에 비밀번호 금고(Aside Vault)가 있�
 
 **읽기**: 로그 파일을 한 줄씩 한 번 읽고, JSON 객체가 아니거나 `login_use`가 아니거나 시각을 읽을 수 없는 줄은 건너뛴다(`usage.read_uses`). 파일은 잘라 내지 않는다.
 
-**목록(11.10절)의 두 칸**: 로그인 항목마다 `last_used`(마지막 `ok` 줄의 시각, 없으면 `null`)와 `uses_30d`(최근 30일의 `ok` 줄 수)다. 세는 것은 `login_use` 가운데 `outcome`이 `ok`인 줄만 센다. 시도 전부를 세지 않는다. 목록 항목에는 `handle`이 없으므로 항목과 줄은 (저장 위치, 사이트, 가린 아이디)로 맞춘다. 같은 사이트에 가린 꼴이 같은 로그인이 둘이면(앞 두 글자와 도메인이 같은 아이디) 두 항목이 같은 수를 보인다. 결과 최상위의 `usage`는 `refused_30d`(최근 30일에 `outcome`이 `refused`인 줄의 수), `refused_by_reason`(그 줄들의 `reason`별 수. `reason`이 없거나 낱말이 아니면 `unknown`), `since`(첫 `login_use` 줄의 시각), `since_within_30d`(그 시각이 30일보다 가까운지)다. 에이전트용 목록 도구에도 같은 칸이 나온다.
+**목록(11.10절)의 두 칸**: 로그인 항목마다 `last_used`(마지막 사용 줄의 시각, 없으면 `null`)와 `uses_30d`(최근 30일의 사용 줄 수)다. 세는 것은 `login_use` 가운데 `outcome`이 `submitted`이거나 `ok`인 줄만 센다(`usage.USE_OUTCOMES`). `submitted`는 0.8.0 로그인 도구의 줄이고, `ok`는 0.7.0 로그인 도구가 남긴 줄과 코드 입력 도구, 직접 호출의 줄이다. 이미 쌓인 0.7.0 줄(`ok`, `rejected`, `fields_cleared`가 있는 줄)은 고치거나 옮기지 않고 그대로 읽는다. 시도 전부를 세지 않는다. 목록 항목에는 `handle`이 없으므로 항목과 줄은 (저장 위치, 사이트, 가린 아이디)로 맞춘다. 같은 사이트에 가린 꼴이 같은 로그인이 둘이면(앞 두 글자와 도메인이 같은 아이디) 두 항목이 같은 수를 보인다. 결과 최상위의 `usage`는 `refused_30d`(최근 30일에 `outcome`이 `refused`인 줄의 수), `refused_by_reason`(그 줄들의 `reason`별 수. `reason`이 없거나 낱말이 아니면 `unknown`), `since`(첫 `login_use` 줄의 시각), `since_within_30d`(그 시각이 30일보다 가까운지)다. 에이전트용 목록 도구에도 같은 칸이 나온다.
 
 **명령 글**: 목록 글의 로그인 줄 끝에 "마지막 사용 YYYY-MM-DD HH:MM, 최근 30일 N회" 또는 "사용 기록 없음"이 붙는다(시각은 줄을 쓴 Mac의 시간대). 그 뒤에 쓸 수 있는 곳(11.13절)이 붙는다. 제목 아래에 `refused_30d`가 0보다 크면 "거절된 시도 N건(최근 30일): 쓸 수 없는 곳에서 2건, 직접 채우려 해서 막음 3건. 사이트별로는 !secure-input log <사이트>, 모든 사이트는 !secure-input log 로 봅니다."처럼 까닭별 건수가 붙은 줄이 나온다(`usage.refused_line`). 까닭은 `usage.REASON_SHORT_KO`의 순서로 적고, 0건인 까닭은 적지 않으며, 모르는 까닭은 "사유 모름"으로 맨 끝에 적는다. 까닭별 수를 더하면 N이다. 세는 범위는 `outcome`이 `refused`인 줄 전부다(막힌 직접 호출 포함). `since_within_30d`가 참이면 "최근 30일 횟수는 기록을 시작한 YYYY-MM-DD부터 셉니다."가 나온다.
 
@@ -1423,19 +1429,20 @@ Aside는 브라우저이고, 그 안에 비밀번호 금고(Aside Vault)가 있�
 | `direct_call_blocked` | 직접 채우려 해서 막음 |
 | `blocked_by_other` | 다른 플러그인이 막음 |
 
-**`/secure-input log [<사이트>]`**: 사이트는 호스트 이름이나 주소(호스트만 쓴다)다. 그 호스트와 하위 도메인의 줄을 최신순으로 `LOG_LIMIT` = 20건까지 보인다. 첫 줄은 "`호스트` 로그인 사용 기록(프로필 P): 최신순 N건, 전체 M건"이고, 그 사이트의 최근 30일 `outcome`이 `refused`인 줄이 있으면 "거절된 시도 N건(최근 30일): <까닭별 건수>."가 이어진다. 사이트를 빼면 모든 사이트의 줄(사이트 칸이 빈 줄 포함. 목록에 없는 `handle`로 부른 시도가 그렇다)을 같은 방식으로 보이고, 첫 줄은 "모든 사이트의 로그인 사용 기록(프로필 P): 최신순 N건, 전체 M건", 0건이면 "저장된 로그인을 쓴 기록이 없습니다(프로필 P, 0건)."이다. 이때 줄마다 "사이트 `호스트`"를 붙이고, 사이트 칸이 비었거나 호스트로 읽히지 않으면 "사이트 모름"을 붙인다(줄의 사이트 칸은 호스트만 보이고 주소의 사용자 정보는 떼어 낸다). 한 줄은 시각, 결과, 시킨 곳(예약 작업이면 "예약 작업 `이름`", 아니면 "Slack 사용자 `U...`"), 가린 아이디, 들어온 길이고, 물은 호스트와 다른 하위 도메인이면 "사이트 `주소`", `fields_cleared`가 거짓이면 "입력칸을 비우지 못함(비밀번호가 페이지에 남았을 수 있음)"이 붙는다. 0건이면 "`호스트`에서 저장된 로그인을 쓴 기록이 없습니다(프로필 P, 0건)."이다. 같은 목록에 그 사이트의 `scope_change` 줄(11.13절, 예: "승인 필요를 켬")과 `session_logout` 줄(11.15절, "세션 지움(Aside 쿠키 N개, 쿠키 파일 M개)")도 시간순으로 함께 나온다(`usage.read_log`, `usage.event_text`). 사람이 "이 사이트에 무슨 일이 있었나"를 한 곳에서 보게 하려는 것이다. 두 줄에는 들어온 길이 없고, 거절된 시도와 사용 횟수는 `login_use` 줄로만 센다. `scope apply` 줄은 사이트가 하나가 아니라 사이트를 뺀 `log`에서만 "사이트 모름"으로 보인다. 사이트가 호스트도 주소도 아니면 "사이트는 호스트 이름(login.example.com)이나 주소(https://login.example.com)로 적습니다."다. 명령 처리기가 바로 돌려주는 글이고 모델을 거치지 않는다(11.10절의 명령 글과 같은 길). 가린 아이디, 사용자 id, 예약 작업 이름, 호스트는 백틱 한 쌍으로 감싼다.
+**`/secure-input log [<사이트>]`**: 사이트는 호스트 이름이나 주소(호스트만 쓴다)다. 그 호스트와 하위 도메인의 줄을 최신순으로 `LOG_LIMIT` = 20건까지 보인다. 첫 줄은 "`호스트` 로그인 사용 기록(프로필 P): 최신순 N건, 전체 M건"이고, 그 사이트의 최근 30일 `outcome`이 `refused`인 줄이 있으면 "거절된 시도 N건(최근 30일): <까닭별 건수>."가 이어진다. 사이트를 빼면 모든 사이트의 줄(사이트 칸이 빈 줄 포함. 목록에 없는 `handle`로 부른 시도가 그렇다)을 같은 방식으로 보이고, 첫 줄은 "모든 사이트의 로그인 사용 기록(프로필 P): 최신순 N건, 전체 M건", 0건이면 "저장된 로그인을 쓴 기록이 없습니다(프로필 P, 0건)."이다. 이때 줄마다 "사이트 `호스트`"를 붙이고, 사이트 칸이 비었거나 호스트로 읽히지 않으면 "사이트 모름"을 붙인다(줄의 사이트 칸은 호스트만 보이고 주소의 사용자 정보는 떼어 낸다). 한 줄은 시각, 결과, 시킨 곳(예약 작업이면 "예약 작업 `이름`", 아니면 "Slack 사용자 `U...`"), 가린 아이디, 들어온 길이고, 물은 호스트와 다른 하위 도메인이면 "사이트 `주소`"가 붙는다. 0.7.0 줄의 `fields_cleared`는 보이지 않는다. 0건이면 "`호스트`에서 저장된 로그인을 쓴 기록이 없습니다(프로필 P, 0건)."이다. 같은 목록에 그 사이트의 `scope_change` 줄(11.13절, 예: "승인 필요를 켬")과 `session_logout` 줄(11.15절, "세션 지움(Aside 쿠키 N개, 쿠키 파일 M개)")도 시간순으로 함께 나온다(`usage.read_log`, `usage.event_text`). 사람이 "이 사이트에 무슨 일이 있었나"를 한 곳에서 보게 하려는 것이다. 두 줄에는 들어온 길이 없고, 거절된 시도와 사용 횟수는 `login_use` 줄로만 센다. `scope apply` 줄은 사이트가 하나가 아니라 사이트를 뺀 `log`에서만 "사이트 모름"으로 보인다. 사이트가 호스트도 주소도 아니면 "사이트는 호스트 이름(login.example.com)이나 주소(https://login.example.com)로 적습니다."다. 명령 처리기가 바로 돌려주는 글이고 모델을 거치지 않는다(11.10절의 명령 글과 같은 길). 가린 아이디, 사용자 id, 예약 작업 이름, 호스트는 백틱 한 쌍으로 감싼다.
 
 결과 글(`usage.OUTCOME_KO`, `HUMAN_CHECK_KO`, `REASON_KO`, `VIA_KO`):
 
 | 낱말 | 글 |
 |---|---|
-| `ok` | 성공 |
+| `submitted` | 제출함 |
+| `ok` | 성공(0.7.0 로그인 도구 줄, 코드 입력 도구, 직접 호출) |
 | `no_login` | 저장된 로그인 없음 |
 | `ambiguous` | 로그인이 여럿이라 고르지 않음 |
 | `origin_mismatch` | 페이지 주소가 저장된 사이트와 달라 멈춤 |
 | `no_field` | 입력칸을 찾지 못함 |
 | `needs_human` | 사람 확인 필요(보안 문자 / 휴대폰 승인 / 일회용 코드, 저장된 2차 인증 키 없음 / 종류 모름) |
-| `rejected` | 사이트가 거절 |
+| `rejected` | 사이트가 거절(0.7.0 로그인 도구 줄만) |
 | `refused` | 거절(쓸 수 있는 곳이 아님 / 승인 거절 / 승인 시간 지남 / 이 프로필에서 꺼진 저장 위치 / 설정 오류 / 에이전트가 직접 채우려 해서 막음 / 다른 플러그인이 막음) |
 | `timeout` | 시간 초과 |
 | `via` | 로그인 도구 / 코드 입력 도구 / 에이전트의 직접 호출 / 에이전트의 직접 호출(막지 않음) |
@@ -1645,7 +1652,7 @@ Aside는 브라우저이고, 그 안에 비밀번호 금고(Aside Vault)가 있�
 | `cleanup` | `by`(`server` 또는 `launcher`), `serve_removed` |
 | `vault_unlock` | `target`(`bitwarden` 또는 `aside`), `vault`(Aside 금고 식별자 8자, Bitwarden이거나 정할 수 없으면 `null`), `via`(`keychain`, `link`, `null`), `result`(도구 결과의 `status`), `reason`(도구 결과의 `reason`, 없으면 `null`). 이 다섯 칸뿐이다. |
 | `inventory` | `entry`(`tool` 또는 `command`), `filtered`(`stores`나 `site` 인자를 썼는지 참/거짓만. 인자가 맞지 않아 아무것도 읽지 않았을 때도 참), `stores`(이 프로필의 저장소 줄마다 `store`, `status`, `count`. Aside 줄은 8자 `vault`도. 인자가 맞지 않았으면 빈 목록), `other_profiles`(프로필마다 `profile`과 저장소별 `count`, 키체인 파일은 `exists`). 이 네 칸뿐이다. 사이트, 아이디(가린 것도), 변수 이름, 키체인 항목 이름, `site` 인자의 값은 쓰지 않는다. |
-| `login_use` | `handle`(본체 목록의 handle, 모르면 `null`), `identifier_masked`(11.10절의 가린 꼴), `outcome`(11.11.1절의 낱말), 있을 때 `reason`이나 `human_check`, `via`(11.12절), `store`(로그인이 있는 저장 위치: `hermes_vault`나 본체 로그인 백엔드 이름, 모르면 `null`). 로그인 도구 줄은 `fields_cleared`(11.11.2절 7). 직접 호출 줄은 `action`(`fill`, `enter_code`)과, `handle`이 목록에 없을 때 `unknown_handle`(참). 본체 결과로 정한 줄은 본체 낱말이 있을 때 `core_error`. 비밀번호, 일회용 코드, 가리지 않은 아이디, 쿼리가 붙은 주소는 쓰지 않는다. |
+| `login_use` | `handle`(본체 목록의 handle, 모르면 `null`), `identifier_masked`(11.10절의 가린 꼴), `outcome`(11.11.1절의 낱말), 있을 때 `reason`이나 `human_check`, `via`(11.12절), `store`(로그인이 있는 저장 위치: `hermes_vault`나 본체 로그인 백엔드 이름, 모르면 `null`). 0.8.0 로그인 도구 줄에는 `fields_cleared`가 없다(0.7.0 줄에는 있을 수 있고, 읽을 때 무시한다). 직접 호출 줄은 `action`(`fill`, `enter_code`)과, `handle`이 목록에 없을 때 `unknown_handle`(참). 본체 결과로 정한 줄은 본체 낱말이 있을 때 `core_error`. 비밀번호, 일회용 코드, 가리지 않은 아이디, 쿼리가 붙은 주소는 쓰지 않는다. |
 | `scope_change` | `change`(`initial`, `apply`, `allow_user`, `allow_job`, `deny_user`, `deny_job`, `clear`, `approval_on`, `approval_off`), 한 로그인을 바꾸면 `identifier_masked`, `store`, `place`(더하거나 뺀 곳, 없으면 `null`), `allow`(바꾼 뒤 쓸 수 있는 곳, 정하지 않았으면 `null`), `approval_required`. `apply`는 `logins`(로그인마다 `site`, `identifier_masked`, `store`, `allow`). 값과 가리지 않은 아이디는 쓰지 않는다(11.13절). |
 | `session_logout` | `site`(지운 사이트의 호스트), `aside_status`(`ok`, `partial`, `failed`, `not_set_up`, 설정으로 꺼졌으면 `off`), `aside_cookies`(지운 Aside 브라우저 쿠키 수, 꺼졌으면 `null`), `session_files`(휴지통으로 옮긴 쿠키 파일 수). 이 네 칸뿐이다. 쿠키 이름과 값, 파일 이름과 경로, 예약 작업 이름은 쓰지 않는다. `kind`는 `session_logout`, `storage`는 `{"type": "session"}`, `request_id`, `path_fp`, `purpose`, `label`은 `null`, `stores`는 빈 목록, `requester`는 `user`다(`sessions.logout_command`, `audit.write_unbound`). `--confirm`을 기다리느라 아무것도 지우지 않은 호출은 줄을 쓰지 않는다. |
 

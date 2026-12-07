@@ -5,14 +5,16 @@
 
 - Makes a throwaway ``HERMES_HOME`` under ``/tmp/si-*`` (and ``TMPDIR`` beside it) before Hermes is imported, so the
   real ``~/.hermes`` is never read for config, vault or logs, and deletes it at the end (``--keep`` keeps it).
-- Saves fake logins (fake passwords, fake authenticator keys) in that home's Hermes vault, serves the 14 screen shapes
+- Saves fake logins (fake passwords, fake authenticator keys) in that home's Hermes vault, serves the 15 screen shapes
   of ``tests/fixtures/login_pages`` (plus a time-limit page) on 127.0.0.1, opens each page with ``browser_exec`` the
   way an agent would, then calls the tool handler directly (no model).
-- Writes ``live_login_flow.json`` and ``live_login_flow.md`` to ``--out``: per case the outcome, the expected outcome,
-  whether the password and code fields were empty at the end (computed in the page), and how many times each fake
-  password, fake key, code the server received and the full fake login id appears in the tool results, the home's
-  Hermes logs and session records (for the login id also which log files and loggers). Values themselves are never
-  printed or written.
+- Writes ``live_login_flow.json`` and ``live_login_flow.md`` to ``--out``: per case the outcome and the expected
+  outcome, and how many times each fake password, fake key, code the server received and the full fake login id
+  appears in the tool results, the home's Hermes logs and session records (for the login id also which log files and
+  loggers). Values themselves are never printed or written.
+- A case with ``then_click`` (16) does what the agent would do after the tool: it checks in the page that the login
+  form's password field is not empty (a true/false computed in the page), presses that button and records whether the
+  page reached the signed-in address.
 - ``--public``: also opens two public login pages (Microsoft, Google) and records only the screen reading (which
   fields the page shows). Nothing is typed or sent there.
 """
@@ -164,6 +166,31 @@ def main() -> int:
             open_page.started = True  # type: ignore[attr-defined]
         return json.loads(registry.dispatch("browser_exec", {"code": code, "timeout_s": 60}, task_id=TASK))
 
+    def then_click(selector: str) -> dict:
+        """The agent's next step on case 16: is the login form's password field filled (true/false only), then press
+        ``selector`` and read where the page went. No value comes back."""
+        code = "\n".join([
+            "import json, time",
+            "_kept = js(\"!!(document.querySelector('#p') && document.querySelector('#p').value)\")",
+            f"js(\"document.querySelector({selector!r}).click()\")",
+            "_end = time.time() + 10",
+            "_path = ''",
+            "while time.time() < _end:",
+            "    try:",
+            "        _path = js('location.pathname')",
+            "    except Exception:",
+            "        _path = ''",
+            "    if str(_path).endswith('/home'):",
+            "        break",
+            "    time.sleep(0.25)",
+            "print('@@then@@ ' + json.dumps({'kept': bool(_kept), 'path': _path}))",
+        ])
+        raw = json.loads(registry.dispatch("browser_exec", {"code": code, "timeout_s": 30}, task_id=TASK))
+        for line in str(raw.get("output") or "").splitlines():
+            if line.startswith("@@then@@ "):
+                return json.loads(line[len("@@then@@ "):])
+        return {}
+
     rows, results = [], []
     try:
         for key, case in CASES.items():
@@ -177,18 +204,16 @@ def main() -> int:
             took = round(time.monotonic() - started, 1)
             results.append(raw)
             res = json.loads(raw)
-            try:
-                after = login_flow.ExecPage(ctx, TASK).state(None)
-            except login_flow.PageError:
-                after = {}
             row = {"case": n, "title": case["title"], "expected": case["expected"], "outcome": res.get("outcome"),
                    "human_check": res.get("human_check"), "final_path": (res.get("final_url") or "").split("/", 3)[-1],
                    "match": res.get("outcome") == case["expected"]
                    and (case.get("human_check") is None or res.get("human_check") == case["human_check"]),
-                   "fields_empty_at_end": after.get("secret_empty"), "seconds": took,
-                   "opened": bool(opened.get("success")), "result_keys": sorted(res)}
-            if case.get("clear_check"):
-                row["clear_check"] = True
+                   "seconds": took, "opened": bool(opened.get("success")), "result_keys": sorted(res)}
+            if case.get("then_click"):
+                after = then_click(case["then_click"])
+                row["password_kept"] = after.get("kept")
+                row["after_click_path"] = after.get("path")
+                row["match"] = row["match"] and after.get("kept") is True and str(after.get("path")).endswith("/home")
             rows.append(row)
             print(json.dumps(row, ensure_ascii=False))
         # Several logins for one site and no handle: nothing is filled, the candidates come back masked.
@@ -234,15 +259,17 @@ def main() -> int:
                 "identifier_log_sources": _sources(IDENTIFIER, home)}
     main_rows = [r for r in rows if isinstance(r["case"], int) and not CASES[str(r["case"])].get("extra")]
     summary = {"cases": len(main_rows), "matched": sum(1 for r in main_rows if r["match"]),
-               "clear_checks": sum(1 for r in rows if r.get("clear_check")),
-               "clear_checks_empty": sum(1 for r in rows if r.get("clear_check") and r.get("fields_empty_at_end") is True),
-               "codes_received": len(codes_seen)}
+               "extra_matched": sum(1 for r in rows if r["match"]) - sum(1 for r in main_rows if r["match"]),
+               "extra_cases": len(rows) - len(main_rows), "codes_received": len(codes_seen)}
     report = {"summary": summary, "rows": rows, "exposure": exposure, "public": public}
     (out_dir / "live_login_flow.json").write_text(json.dumps(report, ensure_ascii=False, indent=1))
-    lines = ["| case | expected | outcome | human_check | match | fields empty at end | s |", "|---|---|---|---|---|---|---|"]
+    lines = ["| case | expected | outcome | human_check | final path | then | match | s |",
+             "|---|---|---|---|---|---|---|---|"]
     for r in rows:
-        lines.append(f"| {r['case']} | {r['expected']} | {r['outcome']} | {r.get('human_check') or ''} | {r['match']} | "
-                     f"{r.get('fields_empty_at_end', '')} | {r.get('seconds', '')} |")
+        then = (f"password kept {r['password_kept']}, after click {r['after_click_path']}"
+                if "password_kept" in r else "")
+        lines.append(f"| {r['case']} | {r['expected']} | {r['outcome']} | {r.get('human_check') or ''} | "
+                     f"{r.get('final_path', '')} | {then} | {r['match']} | {r.get('seconds', '')} |")
     (out_dir / "live_login_flow.md").write_text("\n".join(lines) + "\n\n" + json.dumps(
         {"summary": summary, "exposure": exposure, "public": public}, ensure_ascii=False, indent=1) + "\n")
     print(json.dumps({"summary": summary, "exposure": exposure}, ensure_ascii=False))
@@ -252,7 +279,7 @@ def main() -> int:
         for h in list(logging.getLogger().handlers):
             logging.getLogger().removeHandler(h)
         shutil.rmtree(home, ignore_errors=True)
-    ok = summary["matched"] == summary["cases"] and all(
+    ok = summary["matched"] == summary["cases"] and summary["extra_matched"] == summary["extra_cases"] and all(
         v == 0 for part in ("tool_results", "hermes_logs", "session_records") for v in exposure[part].values())
     return 0 if ok else 1
 

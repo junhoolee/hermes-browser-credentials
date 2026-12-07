@@ -28,6 +28,7 @@ class Screen:
     submit_when: Optional[Callable[["FakePage"], Optional[str]]] = None  # override on_submit by page state
     keeps_secret: bool = True  # the previous screen's password field stays in the page (hidden)
     id_prefilled: bool = False
+    buttons: dict = field(default_factory=dict)  # name -> (page -> next screen): a button the agent presses later
 
 
 class FakeClock:
@@ -55,8 +56,6 @@ class FakePage:
         self.id_value = ""
         self.marked_otp = False
         self.new_password_allowed = False
-        self.cleared = 0
-        self.clear_answers: list = []  # answers of clear() in order: True, False or "raise"; then True
         self.calls: list = []
         self.broken: Optional[str] = None  # raise on this call name
 
@@ -123,6 +122,11 @@ class FakePage:
             return True
         return role in ("submit", "next")
 
+    def press(self, name: str) -> str:
+        """What the agent does after the tool: press one of the screen's own buttons. Not part of the driver API."""
+        self.name = self.screen.buttons[name](self)
+        return self.name
+
     def mark_otp_field(self) -> bool:
         self._check("mark_otp_field")
         if "otp_unlabeled" in self.screen.flags:
@@ -147,17 +151,6 @@ class FakePage:
         else:
             self.clock.sleep(seconds)
         return self.state()
-
-    def clear(self) -> bool:
-        self._check("clear")
-        self.cleared += 1
-        answer = self.clear_answers.pop(0) if self.clear_answers else True
-        if answer == "raise":
-            raise RuntimeError("fake clear failure")
-        if answer:
-            self.pw_value = ""
-            self.otp_value = ""
-        return bool(answer)
 
 
 class FakeVault:

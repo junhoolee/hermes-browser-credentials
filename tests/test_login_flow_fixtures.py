@@ -1,4 +1,4 @@
-"""The fake login pages of scripts/live_login_flow.py: the table of 14 screen shapes and the server that serves them.
+"""The fake login pages of scripts/live_login_flow.py: the table of 15 screen shapes and the server that serves them.
 
 The browser run itself needs Hermes' browser (scripts/live_login_flow.py); here the table and the server are fixed.
 """
@@ -16,16 +16,22 @@ PAGES = Path(__file__).resolve().parent / "fixtures" / "login_pages"
 sys.path.insert(0, str(PAGES))
 from server import CASES, LoginPageServer  # noqa: E402
 
-EXPECTED = {1: "ok", 2: "ok", 3: "ok", 4: "ok", 5: "ok", 6: "no_field", 7: "ok", 8: "ok", 9: "rejected",
-            10: "needs_human", 11: "needs_human", 12: "ok", 13: "ok", 14: "ok"}
+EXPECTED = {n: "submitted" for n in (1, 2, 3, 4, 5, 7, 8, 9, 10, 11, 12, 13, 14, 16)} | {6: "no_field"}
 
 
-def test_the_table_fixes_the_14_shapes_and_their_expected_outcomes():
+def test_the_table_fixes_the_15_shapes_and_their_expected_outcomes():
     main = {int(k): v["expected"] for k, v in CASES.items() if not v.get("extra")}
     assert main == EXPECTED
-    assert CASES["10"]["human_check"] == "captcha" and CASES["11"]["human_check"] == "device_approval"
-    assert [int(k) for k, v in CASES.items() if v.get("clear_check")] == [9, 10, 11, 15]
-    assert CASES["15"]["expected"] == "timeout" and CASES["15"]["timeout_s"] == 20
+    assert not any("clear_check" in v or "human_check" in v for v in CASES.values())
+    assert CASES["15"]["expected"] == "submitted" and CASES["15"]["timeout_s"] == 20
+    assert CASES["16"]["then_click"] == "#later"
+
+
+def test_case_16_change_later_sends_the_login_form_password_and_says_so_when_it_is_empty():
+    text = (PAGES / "case16.html").read_text()
+    assert text.count('type=password') == 4  # the login form's field and the box's three
+    assert "post('later', {identifier: $('#u').value, password: $('#p').value})" in text
+    assert "if (!$('#p').value) { fail(" in text
 
 
 def test_every_page_is_served_and_names_only_example_values():
@@ -36,7 +42,7 @@ def test_every_page_is_served_and_names_only_example_values():
     srv = LoginPageServer(lambda case, kind, value: seen.append((case, kind)) or True)
     srv.start()
     try:
-        for n in EXPECTED:
+        for n in sorted(EXPECTED):
             with urllib.request.urlopen(srv.url(n), timeout=5) as r:
                 assert r.status == 200 and b"common.js" in r.read()
         with urllib.request.urlopen(f"{srv.origin('alt')}/c/03/password", timeout=5) as r:

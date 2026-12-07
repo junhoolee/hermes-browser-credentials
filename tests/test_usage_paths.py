@@ -60,9 +60,9 @@ def test_a_login_from_a_slack_conversation_leaves_one_line(hermes_root, hermes_p
     page, _writes, clock = hermes_page
     meta = saved_login(canary, otp_seed="JBSWY3DPEHPK3PXP")
     out = json.loads(make_svc(hermes_root, page, clock).tool_login({"site": "login.example.invalid"}, task_id="t1"))
-    assert out["outcome"] == "ok"
+    assert out["outcome"] == "submitted"
     [line] = uses(hermes_root)
-    assert line["detail"]["via"] == "login_tool" and line["detail"]["outcome"] == "ok"
+    assert line["detail"]["via"] == "login_tool" and line["detail"]["outcome"] == "submitted"
     assert line["detail"]["handle"] == meta.id and line["detail"]["store"] == "hermes_vault"
     assert line["detail"]["identifier_masked"] == "ex***@example.invalid"
     assert line["storage"] == {"type": "vault", "origin": SITE}
@@ -75,22 +75,22 @@ def test_a_login_from_a_cron_job_names_the_job(hermes_root, hermes_page, canary)
     saved_login(canary, otp_seed="JBSWY3DPEHPK3PXP")
     ctx = CronCtx(FakeCronExecution("job-123", "example-nightly-check"))
     out = json.loads(make_svc(hermes_root, page, clock, ctx=ctx).tool_login({"site": SITE}, task_id="t1"))
-    assert out["outcome"] == "ok"
+    assert out["outcome"] == "submitted"
     [line] = uses(hermes_root)
     assert line["requester"]["cron"] == {"id": "job-123", "name": "example-nightly-check"}
     assert line["detail"]["via"] == "login_tool"
 
 
-def test_fields_left_filled_are_in_the_line(hermes_root, hermes_page, canary):
-    """The page is left at the code screen with no authenticator key: needs_human, and the clear fails twice."""
-    page, _writes, clock = hermes_page
+def test_a_code_screen_after_the_password_without_a_key_leaves_one_submitted_line(hermes_root, hermes_page, canary):
+    """The page is left at the code screen and the login has no authenticator key: the tool stops at submitted."""
+    page, writes, clock = hermes_page
     saved_login(canary)
-    page.clear_answers = [False, False]
     out = json.loads(make_svc(hermes_root, page, clock).tool_login({"site": SITE}, task_id="t1"))
-    assert out == {"success": False, "outcome": "needs_human", "human_check": "code_without_key",
-                   "final_url": SITE + "/verify"}
+    assert out == {"success": True, "outcome": "submitted", "final_url": SITE + "/verify"}
+    assert len(writes) == 1  # the password only
     [line] = uses(hermes_root)
-    assert line["detail"]["fields_cleared"] is False and line["detail"]["human_check"] == "code_without_key"
+    assert line["detail"]["outcome"] == "submitted" and "fields_cleared" not in line["detail"]
+    assert "human_check" not in line["detail"] and canary not in json.dumps(line)
 
 
 def test_the_code_tool_with_a_saved_login_leaves_one_line(hermes_root, hermes_page, canary, slack_session):

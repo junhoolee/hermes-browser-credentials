@@ -278,10 +278,14 @@ def _now() -> datetime:
     return datetime.now(timezone.utc).astimezone()
 
 
+USE_OUTCOMES = ("ok", "submitted")  # the lines "마지막 사용, 최근 30일 N회" counts
+
+
 def summarize(uses: list, now: Optional[datetime] = None) -> dict:
-    """``logins``: per (store, site, masked id) the last ``ok`` time and the number of ``ok`` lines in the last 30
-    days; ``refused_30d``: ``refused`` lines in the last 30 days; ``since``: the first line's time and whether it is
-    less than 30 days ago (the counts then start there)."""
+    """``logins``: per (store, site, masked id) the last use time and the number of uses in the last 30 days (a use is
+    a line with outcome :data:`USE_OUTCOMES`: ``submitted`` of the 0.8.0 login tool, ``ok`` of 0.7.0 lines and of
+    the other ways in); ``refused_30d``: ``refused`` lines in the last 30 days; ``since``: the first line's time and
+    whether it is less than 30 days ago (the counts then start there)."""
     now = now or _now()
     start = now - WINDOW
     logins: dict = {}
@@ -295,7 +299,7 @@ def summarize(uses: list, now: Optional[datetime] = None) -> dict:
             reason = line["detail"].get("reason")
             reason = reason if isinstance(reason, str) and _WORD_RE.fullmatch(reason) else "unknown"
             by_reason[reason] = by_reason.get(reason, 0) + 1
-        if outcome != "ok":
+        if outcome not in USE_OUTCOMES:
             continue
         entry = logins.setdefault(login_key(line), {"last_used": None, "uses_30d": 0})
         if entry["last_used"] is None or when >= _when({"ts": entry["last_used"]}):
@@ -390,9 +394,9 @@ def list_head_lines(summary: Any, prefix: str) -> list:
 
 # -- /secure-input log <사이트> (docs/protocol.md 11.12) -----------------------------------------------------------------
 LOG_LIMIT = 20
-OUTCOME_KO = {"ok": "성공", "no_login": "저장된 로그인 없음", "ambiguous": "로그인이 여럿이라 고르지 않음",
-              "origin_mismatch": "페이지 주소가 저장된 사이트와 달라 멈춤", "no_field": "입력칸을 찾지 못함",
-              "needs_human": "사람 확인 필요", "rejected": "사이트가 거절", "refused": "거절", "timeout": "시간 초과"}
+OUTCOME_KO = {"submitted": "제출함", "ok": "성공", "no_login": "저장된 로그인 없음",
+              "ambiguous": "로그인이 여럿이라 고르지 않음", "origin_mismatch": "페이지 주소가 저장된 사이트와 달라 멈춤",
+              "no_field": "입력칸을 찾지 못함", "needs_human": "사람 확인 필요", "rejected": "사이트가 거절", "refused": "거절", "timeout": "시간 초과"}
 HUMAN_CHECK_KO = {"captcha": "보안 문자", "device_approval": "휴대폰 승인",
                   "code_without_key": "일회용 코드, 저장된 2차 인증 키 없음", "unknown": "종류 모름"}
 REASON_KO = {"scope": "쓸 수 있는 곳이 아님", "approval_denied": "승인 거절", "approval_timeout": "승인 시간 지남",
@@ -400,7 +404,6 @@ REASON_KO = {"scope": "쓸 수 있는 곳이 아님", "approval_denied": "승인
              "direct_call_blocked": "에이전트가 직접 채우려 해서 막음", "blocked_by_other": "다른 플러그인이 막음"}
 VIA_KO = {"login_tool": "로그인 도구", "enter_code_tool": "코드 입력 도구", "core_blocked": "에이전트의 직접 호출",
           "core_direct": "에이전트의 직접 호출(막지 않음)"}
-FIELDS_LEFT_KO = "입력칸을 비우지 못함(비밀번호가 페이지에 남았을 수 있음)"
 SITE_ARG_KO = "사이트는 호스트 이름(login.example.com)이나 주소(https://login.example.com)로 적습니다."
 _HOST_RE = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)*$")
 
@@ -486,8 +489,6 @@ def _row_text(line: dict, host: Optional[str]) -> str:
         parts.append(f"사이트 {_code(line_host)}" if line_host else "사이트 모름")
     elif line_host != host:
         parts.append(f"사이트 {_code(site_of(line))}")
-    if d.get("fields_cleared") is False:
-        parts.append(FIELDS_LEFT_KO)
     return "- " + ", ".join(parts)
 
 
@@ -524,6 +525,5 @@ def record_login_exit(svc: Any, rec: dict) -> bool:
     """The line of one ``secure_input_login`` end, from its exit record (docs/protocol.md 11.11.2)."""
     detail = _detail(handle=rec.get("handle"), identifier_masked=rec.get("identifier_masked"),
                      outcome=str(rec.get("outcome")), via="login_tool", store=store_name(rec.get("backend")),
-                     reason=rec.get("reason"), human_check=rec.get("human_check"),
-                     fields_cleared=rec.get("fields_cleared"))
+                     reason=rec.get("reason"), human_check=rec.get("human_check"))
     return _write(svc, origin=rec.get("site"), requester=dict(rec.get("requester") or {}), detail=detail)

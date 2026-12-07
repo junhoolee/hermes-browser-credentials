@@ -41,7 +41,7 @@ def test_one_login_in_scope_is_used_and_the_other_is_never_shown(hermes_page, ch
     scope_of(svc, {a: [U9], b: [U1]})
     raw = svc.tool_login({"site": SITE}, task_id="task-x")
     out = json.loads(raw)
-    assert out["outcome"] == "needs_human"  # b went on to its code screen (no authenticator key saved)
+    assert out["outcome"] == "submitted"  # b was filled and sent; its code screen (no key saved) is the agent's
     assert a.id not in raw and "al***" not in raw
     fills = [args.get("handle") for _n, args, _kw in ctx.dispatched if args.get("action") == "fill"]
     assert fills == [b.id]
@@ -73,7 +73,7 @@ def test_two_logins_in_scope_are_both_candidates(hermes_page, chat, canary):
     assert {c["handle"] for c in out["candidates"]} == {a.id, b.id}
 
 
-@pytest.mark.parametrize("mode, expect", [("open", "ambiguous"), ("closed", "needs_human")])
+@pytest.mark.parametrize("mode, expect", [("open", "ambiguous"), ("closed", "submitted")])
 def test_a_login_with_no_places_follows_the_default_among_the_candidates(hermes_page, chat, canary, mode, expect):
     page, writes, clock = hermes_page
     a, b = two_logins(canary)
@@ -81,7 +81,7 @@ def test_a_login_with_no_places_follows_the_default_among_the_candidates(hermes_
     svc._settings = lambda k, d: mode if k == "login_scope_default" else d
     scope_of(svc, {a: None, b: [U1]})
     raw = svc.tool_login({"site": SITE}, task_id="task-x")
-    assert json.loads(raw)["outcome"] == expect  # closed: b alone, filled, then its code screen
+    assert json.loads(raw)["outcome"] == expect  # closed: b alone, filled and sent
     if mode == "closed":
         assert a.id not in raw
         assert [x.get("handle") for _n, x, _k in ctx.dispatched if x.get("action") == "fill"] == [b.id]

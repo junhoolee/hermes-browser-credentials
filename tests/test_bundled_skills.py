@@ -112,3 +112,11 @@ def test_a_core_without_register_skill_or_a_failing_one_only_logs(caplog):
     assert "cannot register plugin skills" in caplog.text
     for name in SKILL_NAMES:
         assert f"skill {name} not registered" in caplog.text
+
+
+def test_human_check_reads_submitted_as_sent_not_signed_in():
+    _m, human = _frontmatter(SKILLS_DIR / "human-check" / "SKILL.md")
+    assert "| `submitted` |" in human and "It does not mean signed in" in human
+    assert "| `ok` |" not in human and "`rejected`" not in human and "returns `ok`" not in human
+    assert "Never read a field's value or screenshot the page after the submit" in human
+    assert "do not call again (the account can get locked)" in human

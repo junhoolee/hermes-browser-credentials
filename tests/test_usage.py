@@ -116,3 +116,25 @@ def test_a_use_older_than_30_days_is_the_last_use_but_not_counted(hermes_root):
     s = usage.summarize(usage.read_uses(str(hermes_root), "default"), now=NOW)
     key = ("hermes_vault", SITE, "ex***@example.invalid")
     assert s["logins"][key] == {"last_used": use_line(31)["ts"], "uses_30d": 0}
+
+
+def test_summary_counts_0_8_0_submitted_lines_together_with_0_7_0_ok_lines(hermes_root):
+    """A log written by 0.7.0 (ok, rejected, fields_cleared) and then by 0.8.0 (submitted) is read as it is."""
+    write_log(hermes_root, [use_line(9, "ok", fields_cleared=None), use_line(8, "rejected", fields_cleared=True),
+                            use_line(6, "ok", via="core_direct"), use_line(4, "submitted"), use_line(2, "submitted"),
+                            use_line(1, "needs_human", human_check="captcha")])
+    uses = usage.read_uses(str(hermes_root), "default")
+    assert [u["detail"]["outcome"] for u in uses] == ["ok", "rejected", "ok", "submitted", "submitted", "needs_human"]
+    s = usage.summarize(uses, now=NOW)
+    key = ("hermes_vault", SITE, "ex***@example.invalid")
+    assert s["logins"][key] == {"last_used": use_line(2)["ts"], "uses_30d": 4}
+
+
+def test_a_0_8_0_login_tool_line_has_no_fields_cleared_key(hermes_root):
+    svc = Svc(hermes_root)
+    rec = {"outcome": "submitted", "success": True, "handle": "vault_1", "identifier_masked": "ex***@example.invalid",
+           "site": SITE, "final_url": SITE + "/home", "requester": svc.requester("agent"), "human_check": None,
+           "reason": None, "backend": "local"}
+    assert usage.record_login_exit(svc, rec)
+    [line] = usage.read_uses(str(hermes_root), "default")
+    assert line["detail"]["outcome"] == "submitted" and "fields_cleared" not in line["detail"]

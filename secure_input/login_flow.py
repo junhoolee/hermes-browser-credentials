@@ -2,7 +2,9 @@
 
 The agent opens the site's login page first, then calls the tool with ``site`` or ``handle``. On the task's default
 browser session's current page the tool types the saved login id, moves past an id-only screen, has Hermes fill the
-password, submits, has Hermes enter the one-time code when the login has an authenticator key, and judges the end.
+password and submits. When the next screen asks for a one-time code and the login has an authenticator key, Hermes
+enters the code and the tool submits it. Then the tool stops with ``submitted``: whether the site signed the user in
+is for the agent to judge from the screen. The tool does not judge it and does not empty any field of the page.
 
 Where values go:
 
@@ -10,13 +12,14 @@ Where values go:
   through ``ctx.dispatch_tool``: its exact-origin check (``_bound_page_origin``) and its redaction registration stay
   Hermes'. This module never reads a password or a code and holds none in a variable.
 - The login id is not a secret; it is typed into the page by the page driver. Results and log lines show it masked.
-- Page work that is not a secret (read the screen, type the id, press buttons, wait, clear fields) runs through
+- Page work that is not a secret (read the screen, type the id, press buttons, wait) runs through
   ``browser_exec`` on the default session (:class:`ExecPage`). The page answers with booleans and the page address only;
   no screen text, no field value and no screenshot comes back.
 
-Every end goes through :meth:`LoginFlow._exit` (the one exit): it clears the password and code fields of the page on
-every end that is not a success, builds the result and calls :data:`EXIT_HOOKS`. :func:`authorize` is the one gate
-every login passes before Hermes is asked to fill anything.
+Every end goes through :meth:`LoginFlow._exit` (the one exit): it builds the result and calls :data:`EXIT_HOOKS`.
+Once the password was filled in a call, that call ends ``submitted`` whatever happens next (time limit, error, step
+cap); ``submitted`` comes from no other call. :func:`authorize` is the one gate every login passes before Hermes is
+asked to fill anything.
 """
 
 from __future__ import annotations
@@ -34,12 +37,12 @@ from .timeouts import SETTING_LOGIN_TIMEOUT, parse_login_timeout
 
 log = logging.getLogger(__name__)
 
-OUTCOMES = ("ok", "no_login", "ambiguous", "origin_mismatch", "no_field", "needs_human", "rejected", "refused",
-            "timeout")
+OUTCOMES = ("submitted", "no_login", "ambiguous", "origin_mismatch", "no_field", "needs_human", "refused", "timeout")
 HUMAN_CHECKS = ("captcha", "device_approval", "code_without_key", "unknown")
 REFUSE_REASONS = ("scope", "approval_denied", "approval_timeout", "store_disabled", "config_error")
 
 SETTING_HINTS = "login_hints"
+# success_url_pattern (0.7.0) is still accepted so an old setting keeps its site entry, but nothing reads it.
 HINT_FIELDS = ("identifier_selector", "next_selector", "submit_selector", "success_url_pattern", "allow_new_password")
 HINT_TEXT_MAX = 200
 
@@ -134,9 +137,9 @@ def signature(state: dict) -> str:
 
 
 def parse_hints(value: Any) -> dict:
-    """``login_hints``: ``{origin: {identifier_selector, next_selector, submit_selector, success_url_pattern,
-    allow_new_password}}``. An entry with a wrong field is left out whole; the log line names its number and the field,
-    never its text."""
+    """``login_hints``: ``{origin: {identifier_selector, next_selector, submit_selector, allow_new_password}}``
+    (``success_url_pattern`` of 0.7.0 is accepted and not used). An entry with a wrong field is left out whole; the
+    log line names its number and the field, never its text."""
     if value is None:
         return {}
     if not isinstance(value, dict):
@@ -166,11 +169,6 @@ def _bad_hint_field(origin: Any, entry: Any) -> Optional[str]:
             continue
         if not isinstance(val, str) or not val.strip() or len(val) > HINT_TEXT_MAX:
             return key
-        if key == "success_url_pattern":
-            try:
-                re.compile(val)
-            except re.error:
-                return key
     return None
 
 
@@ -229,12 +227,16 @@ class LoginFlow:
 
     def _exit(self, outcome: Outcome) -> str:
         r = self.run_state
-        cleared = None if outcome.outcome == "ok" else self._clear_fields()
+        # The password was filled in this call: whatever ended the call, the end is submitted (and only then).
+        if r.password_sent:
+            outcome = Outcome("submitted")
+        elif outcome.outcome == "submitted":
+            outcome = Outcome("needs_human", human_check="unknown")
         try:
             final = page_address(self.page.state(None).get("url"))
         except Exception:  # health: allow BLE001
             final = page_address(r.last_url)
-        out: dict[str, Any] = {"success": outcome.outcome == "ok", "outcome": outcome.outcome, "final_url": final}
+        out: dict[str, Any] = {"success": outcome.outcome == "submitted", "outcome": outcome.outcome, "final_url": final}
         if outcome.outcome == "needs_human":
             out["human_check"] = outcome.human_check or "unknown"
         if outcome.outcome == "refused":
@@ -246,28 +248,13 @@ class LoginFlow:
                   "identifier_masked": mask_identifier(login.get("identifier")),
                   "site": login_origins(login)[0] if login_origins(login) else r.asked_site, "final_url": final,
                   "requester": self.requester, "human_check": out.get("human_check"), "reason": out.get("reason"),
-                  "fields_cleared": cleared, "backend": login.get("backend")}
+                  "backend": login.get("backend")}
         for hook in list(EXIT_HOOKS) + list(self.exit_hooks):
             try:
                 hook(dict(record))
             except Exception as exc:  # health: allow BLE001
                 log.warning("secure-input: login exit hook failed (%s)", type(exc).__name__)
         return json.dumps(out, ensure_ascii=False)
-
-    def _clear_fields(self) -> bool:
-        """Empty the page's password and code fields; the page answers only whether they are empty. A site script
-        can put a value back, so a False or an error gets one more try; a field still filled leaves one warning."""
-        error = None
-        for _ in range(2):
-            try:
-                if self.page.clear() is True:
-                    return True
-                error = None
-            except Exception as exc:  # health: allow BLE001 - the kind of error only, never its text
-                error = type(exc).__name__
-        log.warning("secure-input: the login fields are still filled after two tries%s",
-                    f" ({error})" if error else "")
-        return False
 
     # -- steps ---------------------------------------------------------------------------------------------------
     def _remaining(self) -> float:
@@ -328,7 +315,7 @@ class LoginFlow:
             return Outcome("origin_mismatch")
 
         steps = 0
-        while True:  # ends by an outcome, by the step cap or by the time limit (_remaining raises)
+        while True:  # ends by an outcome, by the step cap, by the time limit (_remaining raises) or by the password
             self._remaining()
             if not state.get("busy"):
                 steps += 1
@@ -338,6 +325,28 @@ class LoginFlow:
             if isinstance(step, Outcome):
                 return step
             state = self._wait(step)
+            if r.password_sent:
+                return self._after_password(state)
+
+    def _after_password(self, st: dict) -> Outcome:
+        """The password was filled and submitted; ``st`` is the screen after one wait. Wait while it loads, enter the
+        code once when it asks for one on the saved host and the login has an authenticator key, then stop. Nothing on
+        this screen is judged: an error, a box, a password field again are for the agent to read."""
+        r = self.run_state
+        login = r.login or {}
+        while st.get("busy"):
+            st = self._wait(signature(st))
+        on_saved_host = _host(origin_of(st.get("url"))) in {_host(o) for o in login_origins(login)}
+        if (on_saved_host and (st.get("otp") or st.get("otp_unlabeled")) and login.get("two_factor") == "automatic"
+                and not r.code_sent):
+            if st.get("otp_unlabeled") and not st.get("otp"):
+                self.page.mark_otp_field()  # Hermes only recognises English names or autocomplete=one-time-code
+            entered = self.vault.enter_code(str(login.get("handle")))
+            if entered.get("success"):
+                r.code_sent += 1
+                self._press("submit")
+                self._wait(signature(st))
+        return Outcome("submitted")
 
     def _step(self, st: dict, identifier: str) -> Outcome | str:
         """Act on one screen. Returns the screen signature to wait away from, or the end."""
@@ -353,8 +362,6 @@ class LoginFlow:
         if st.get("otp") or st.get("otp_unlabeled"):
             return self._code_step(st, before)
         if st.get("pw"):
-            if r.password_sent:
-                return Outcome("rejected")
             if st.get("id_field") and not st.get("id_filled") and identifier:
                 self.page.type_identifier(identifier, r.hint.get("identifier_selector"))
             if st.get("pw_new_only"):
@@ -367,7 +374,7 @@ class LoginFlow:
             r.password_sent += 1
             self._press("submit")
             return before
-        if st.get("id_field") and not r.password_sent:
+        if st.get("id_field"):
             if r.id_steps >= 2:  # the id screen did not move on twice
                 return Outcome("no_field")
             r.id_steps += 1
@@ -377,45 +384,29 @@ class LoginFlow:
             return before
         if st.get("approval"):
             return Outcome("needs_human", human_check="device_approval")
-        if st.get("stay"):
-            if not self.page.click("stay", None):
-                return Outcome("needs_human", human_check="unknown")
-            return before
         if st.get("chooser"):
             if not self.page.click("account", None):
                 return Outcome("no_field")
             return before
-        if r.password_sent:
-            if st.get("error"):
-                return Outcome("rejected")
-            if self._done(st):
-                return Outcome("ok")
-            return before  # e.g. waiting for the address of success_url_pattern
         return Outcome("no_field")
 
-    def _foreign_step(self, st: dict) -> Outcome:
-        """The page moved to a host the login was not saved for. Nothing is typed, filled or pressed there: after the
-        password it may be the signed-in site (judged as usual); anything asking for input ends origin_mismatch."""
+    @staticmethod
+    def _foreign_step(st: dict) -> Outcome:
+        """Before the password the page moved to a host the login was not saved for: nothing is typed, filled or
+        pressed there."""
         if st.get("captcha"):
             return Outcome("needs_human", human_check="captcha")
-        if self.run_state.password_sent and not any(st.get(k) for k in ("pw", "otp", "otp_unlabeled", "id_field",
-                                                                          "stay", "chooser")):
-            if st.get("approval"):
-                return Outcome("needs_human", human_check="device_approval")
-            if st.get("error"):
-                return Outcome("rejected")
-            if self._done(st):
-                return Outcome("ok")
         return Outcome("origin_mismatch")
 
     def _code_step(self, st: dict, before: str) -> Outcome | str:
-        """A one-time code screen: Hermes enters the code when this login has an authenticator key; else a human."""
+        """A one-time code screen before the password: Hermes enters the code when this login has an authenticator
+        key; else a human."""
         r = self.run_state
         login = r.login or {}
         if login.get("two_factor") != "automatic":
             return Outcome("needs_human", human_check="code_without_key")
         if r.code_sent:  # the code screen came back after a code was entered
-            return Outcome("rejected")
+            return Outcome("needs_human", human_check="unknown")
         if st.get("otp_unlabeled") and not st.get("otp"):
             self.page.mark_otp_field()  # Hermes only recognises English names or autocomplete=one-time-code
         entered = self.vault.enter_code(str(login.get("handle")))
@@ -436,12 +427,6 @@ class LoginFlow:
         if result.get("error_type") in ("origin_mismatch", "origin_changed", "no_origin"):
             return Outcome("origin_mismatch")
         return Outcome("no_field")
-
-    def _done(self, st: dict) -> bool:
-        if any(st.get(k) for k in ("pw", "otp", "captcha", "approval", "stay", "busy", "error")):
-            return False
-        pattern = self.run_state.hint.get("success_url_pattern")
-        return not pattern or re.search(pattern, str(st.get("url") or "")) is not None
 
     def _wait(self, before: str) -> dict:
         state = self.page.wait_change(before, min(STEP_WAIT_S, self._remaining()))
@@ -563,11 +548,6 @@ st.secret_empty = pwFields().every((e) => !e.value) && codeFields().every((e) =>
 return st;
 """
 
-CLEAR_JS = r"""
-for (const e of [...pwFields(), ...codeFields()]) { if (e.value) setValue(e, ''); }
-return pwFields().every((e) => !e.value) && codeFields().every((e) => !e.value);
-"""
-
 ACTION_JS = r"""
 const anchor = () => { const c = codeFields().filter(usable); if (c.length) return c[0];
   const p = pwFields().filter(usable); if (p.length) return p[0]; const i = idFields(a.identifier_selector); return i[0] || null; };
@@ -657,9 +637,6 @@ class ExecPage:
 
     def allow_new_password(self) -> bool:
         return self._act(op="allow_new_password")
-
-    def clear(self) -> bool:
-        return self._run(CLEAR_JS, {}) is True
 
     def wait_change(self, before: str, seconds: float) -> dict:
         """Poll inside one browser_exec until the screen differs from ``before`` and reads the same twice in a row

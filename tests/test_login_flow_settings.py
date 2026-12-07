@@ -60,7 +60,6 @@ def test_unset_hints_are_empty():
     ({"identifier_selector": ""}, "identifier_selector"),
     ({"next_selector": 5}, "next_selector"),
     ({"submit_selector": "x" * 201}, "submit_selector"),
-    ({"success_url_pattern": "(unclosed"}, "success_url_pattern"),
     ({"allow_new_password": "yes"}, "allow_new_password"),
     ({"password_selector": "#pw"}, "password_selector"),
 ])
@@ -72,6 +71,19 @@ def test_a_wrong_entry_is_left_out_alone_and_logged_by_number_and_field(entry, f
     assert hints == {"https://good.example.invalid": {"next_selector": "#next"}}
     lines = [r.getMessage() for r in caplog.records]
     assert lines == [f"secure-input: login_hints item 2 left out (field {field})"]
+
+
+@pytest.mark.parametrize("pattern", ["/home$", "(unclosed"])
+def test_a_0_7_0_entry_with_success_url_pattern_keeps_the_whole_site_entry(pattern, caplog):
+    """0.8.0 does not use success_url_pattern; an old setting with it (even one that is not a valid regex) must not
+    lose the site's other hints."""
+    value = {"https://login.example.invalid": {"submit_selector": "#send", "success_url_pattern": pattern,
+                                               "allow_new_password": True}}
+    with caplog.at_level(logging.WARNING):
+        hints = parse_hints(value)
+    assert hints["https://login.example.invalid"]["submit_selector"] == "#send"
+    assert hints["https://login.example.invalid"]["allow_new_password"] is True
+    assert not caplog.records
 
 
 def test_a_hint_entry_keyed_by_something_that_is_not_an_address_is_left_out(caplog):

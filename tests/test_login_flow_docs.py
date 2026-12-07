@@ -34,8 +34,8 @@ def test_every_outcome_human_check_and_reason_word_is_documented():
         assert f"`{word}`" in s, word
 
 
-def test_the_14_shapes_table_matches_the_fixture_table():
-    s = section("#### 11.11.4 화면 꼴 14종")
+def test_the_15_shapes_table_matches_the_fixture_table():
+    s = section("#### 11.11.4 화면 꼴 15종")
     for key, case in CASES.items():
         row = next((line for line in s.splitlines() if line.startswith(f"| {key} |")), None)
         assert row is not None, key
@@ -51,9 +51,17 @@ def test_settings_of_the_login_tool_are_in_1_4():
         assert f"`{field}`" in s, field
 
 
-def test_success_rules_table_exists():
-    s = section("#### 11.11.3 끝의 판정")
-    assert "| 화면 |" in s and "`rejected`" in s and "`success_url_pattern`" in s
+def test_the_steps_table_stops_at_the_password_and_says_what_happens_after():
+    s = section("#### 11.11.3 비밀번호까지의 걸음과 제출 뒤")
+    assert "| 화면(비밀번호 제출 전) |" in s and "`success_url_pattern`" in s
+    assert "`rejected`" not in s and "`ok`" not in s
+    assert "결과를 가르지 않는다" in s and "칸을 비우지 않으므로" in s
+
+
+def test_11_11_says_submitted_is_not_signed_in():
+    s = section("#### 11.11.1 인자와 결과")
+    assert "참은 \"값을 보냈다\"는 뜻이고 \"로그인됐다\"는 뜻이 아니다" in s
+    assert "`ok`와 `rejected`는 0.8.0에서 없어졌다" in s
 
 
 def test_integration_notes_name_the_hermes_internals_with_file_and_line():

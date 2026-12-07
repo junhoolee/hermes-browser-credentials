@@ -52,8 +52,7 @@ def test_an_answer_without_the_mark_raises_page_error():
 
 @pytest.mark.parametrize("call,args", [("type_identifier", ("example-user@example.invalid", None)),
                                        ("click", ("next", "#next")), ("click", ("account", None)),
-                                       ("press_enter", ()), ("mark_otp_field", ()), ("allow_new_password", ()),
-                                       ("clear", ())])
+                                       ("press_enter", ()), ("mark_otp_field", ()), ("allow_new_password", ())])
 def test_actions_answer_a_boolean(call, args):
     ctx = ExecCtx([True])
     assert getattr(login_flow.ExecPage(ctx, "t"), call)(*args) is True
@@ -72,5 +71,9 @@ def test_wait_change_loops_inside_one_browser_exec_and_falls_back_to_a_fresh_rea
 
 def test_the_driver_scripts_never_read_a_field_value_back():
     """The page answers booleans: no script returns ``.value`` of a password or code field."""
-    for script in (login_flow.PROBE_JS, login_flow.CLEAR_JS):
+    for script in (login_flow.PROBE_JS, login_flow.ACTION_JS, login_flow.COMMON_JS):
         assert "return e.value" not in script and "values:" not in script
+
+
+def test_the_driver_has_no_call_that_empties_a_field():
+    assert not hasattr(login_flow.ExecPage, "clear") and not hasattr(login_flow, "CLEAR_JS")

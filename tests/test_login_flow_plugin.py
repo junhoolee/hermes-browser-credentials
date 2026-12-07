@@ -113,6 +113,13 @@ def test_login_schema():
     assert "anyOf" not in schema["parameters"]  # some model providers refuse a top-level anyOf
 
 
+def test_the_description_says_submitted_is_not_signed_in():
+    text = plugin_mod.LOGIN_SCHEMA["description"]
+    assert "submitted means the values were sent, not that the user is signed in" in text
+    assert "look at the screen" in text
+    assert "rejected" not in text and "'ok'" not in text and "ok (" not in text
+
+
 def test_plugin_yaml_lists_the_tool():
     from pathlib import Path
     text = (Path(plugin_mod.__file__).resolve().parent.parent / "plugin.yaml").read_text()
@@ -184,7 +191,7 @@ def test_password_and_code_are_written_only_by_hermes_browser_vault(hermes_page,
     svc, ctx = login_svc(page, clock)
     raw = svc.tool_login({"site": "login.example.invalid"}, task_id="task-login")
     out = json.loads(raw)
-    assert out == {"success": True, "outcome": "ok", "final_url": SITE + "/home"}
+    assert out == {"success": True, "outcome": "submitted", "final_url": SITE + "/home"}
     vault_calls = [(name, args.get("action"), args.get("handle")) for name, args, _kw in ctx.dispatched]
     assert vault_calls == [("browser_vault", "list", None), ("browser_vault", "fill", meta.id),
                            ("browser_vault", "enter_code", meta.id)]

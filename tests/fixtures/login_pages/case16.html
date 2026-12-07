@@ -1,0 +1,17 @@
+<!doctype html><html lang=ko><head><meta charset=utf-8><title>example login</title><script src="/common.js"></script></head><body>
+<form id=f><label>Email <input id=u type=email name=username autocomplete=username></label>
+<label>Password <input id=p type=password name=password autocomplete=current-password></label>
+<div id=err role=alert hidden></div><button type=submit>Sign in</button></form>
+<div id=expired hidden role=dialog aria-modal=true><h2>비밀번호 변경</h2><p>비밀번호를 바꾼 지 오래되었습니다. 비밀번호를 변경하세요.</p>
+<label>현재 비밀번호 <input id=old type=password name=old_password autocomplete=current-password></label>
+<label>새 비밀번호 <input id=new1 type=password name=new_password autocomplete=new-password></label>
+<label>새 비밀번호 확인 <input id=new2 type=password name=new_password_confirm autocomplete=new-password></label>
+<button id=save type=button>저장</button> <button id=later type=button>다음에 변경</button> <button id=cancel type=button>취소</button></div>
+<script>$('#f').onsubmit = async (e) => { e.preventDefault();
+  if (await post('login', {identifier: $('#u').value, password: $('#p').value})) show('#expired'); else fail(); };
+// "Change later" sends the sign-in again with what is left in the login form's password field.
+$('#later').onclick = async () => { if (!$('#p').value) { fail('비밀번호를 입력하세요.'); return; }
+  if (await post('later', {identifier: $('#u').value, password: $('#p').value})) home(); else fail(); };
+$('#cancel').onclick = () => { hide('#expired'); };
+$('#save').onclick = () => { fail('새 비밀번호를 입력하세요.'); };</script>
+</body></html>

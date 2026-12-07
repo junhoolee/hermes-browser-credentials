@@ -1016,9 +1016,9 @@ def test_inventory_schema_and_registration():
         assert gone not in d, gone
     root = Path(plugin_mod.__file__).resolve().parent.parent
     text = (root / "plugin.yaml").read_text()
-    assert "  - secure_input_inventory\n" in text and "version: 0.7.0" in text
-    assert "describes version 0.7.0 of the plugin" in (root / "README.md").read_text()
-    assert "플러그인 0.7.0판" in (root / "README.ko.md").read_text()
+    assert "  - secure_input_inventory\n" in text and "version: 0.8.0" in text
+    assert "describes version 0.8.0 of the plugin" in (root / "README.md").read_text()
+    assert "플러그인 0.8.0판" in (root / "README.ko.md").read_text()
     assert "secure_input_inventory" in (root / "scripts" / "plugin_load_check.py").read_text()
 
 

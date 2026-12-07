@@ -197,7 +197,8 @@ def test_an_unknown_site_changes_nothing():
     assert entries(svc) == {}
 
 
-def test_me_needs_a_user():
+def test_me_needs_a_user(monkeypatch):
+    monkeypatch.delenv("HERMES_SESSION_USER_ID", raising=False)  # a terminal inside a Hermes session has it set
     svc = make()
     add_login()
     assert "me" in run(svc, "scope login.example.invalid allow user me", source=SimpleNamespace(user_id=""))

@@ -67,6 +67,8 @@ def test_a_cron_job_is_named(hermes_root):
 
 
 @pytest.mark.parametrize("outcome, extra, words", [
+    ("submitted", {}, "제출함"),
+    ("ok", {}, "성공"),
     ("rejected", {}, "사이트가 거절"),
     ("needs_human", {"human_check": "captcha"}, "사람 확인 필요(보안 문자)"),
     ("needs_human", {"human_check": "code_without_key"}, "사람 확인 필요(일회용 코드, 저장된 2차 인증 키 없음)"),
@@ -82,11 +84,12 @@ def test_results_are_in_words(hermes_root, outcome, extra, words):
         assert word not in text_for(hermes_root).replace(HOST, "")
 
 
-def test_fields_left_filled_are_said_in_words(hermes_root):
-    write_log(hermes_root, [use_line(1, "rejected", fields_cleared=False), use_line(2, "rejected", fields_cleared=True)])
+def test_0_7_0_lines_with_fields_cleared_are_read_and_the_key_is_not_shown(hermes_root):
+    write_log(hermes_root, [use_line(1, "rejected", fields_cleared=False), use_line(2, "rejected", fields_cleared=True),
+                            use_line(3, "submitted")])
     rows = [ln for ln in text_for(hermes_root).splitlines() if ln.startswith("- ")]
-    assert rows[0].endswith(", 입력칸을 비우지 못함(비밀번호가 페이지에 남았을 수 있음)")
-    assert "입력칸" not in rows[1]
+    assert len(rows) == 3 and "사이트가 거절" in rows[0] and "제출함" in rows[2]
+    assert not any("입력칸" in r for r in rows)
 
 
 def test_the_refused_attempts_of_the_site_are_on_top(hermes_root):
@@ -114,7 +117,7 @@ def test_the_log_text_survives_the_slack_adapter(hermes_root):
     sent = _slack_format(text)
     assert f"`{HOST}`" in sent and "`U123`" in sent and "`ex***@example.invalid`" in sent
     assert sent.count("`") % 2 == 0 and "_*" not in sent and "*_" not in sent
-    assert "입력칸을 비우지 못함" in sent
+    assert "사이트가 거절" in sent
 
 
 def test_the_command_answers_from_the_handler(hermes_root, monkeypatch):

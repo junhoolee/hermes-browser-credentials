@@ -1,6 +1,7 @@
 """The two places later work attaches to: ``authorize`` (before any value) and the one exit (every end).
 
-Also the call's time limit (``login_timeout_seconds``): past it the fields are cleared and the end is ``timeout``.
+Also the call's time limit (``login_timeout_seconds``): past it the end is ``timeout`` before the password and
+``submitted`` after it. No end empties a field of the page.
 """
 
 from __future__ import annotations
@@ -51,10 +52,10 @@ def test_authorize_allows_by_default():
 
 def test_every_end_passes_the_exit_once(exits):
     cases = [
-        (one_screen(), "login", [item("v1", SITE)], {"handle": "v1"}, "ok"),
+        (one_screen(), "login", [item("v1", SITE)], {"handle": "v1"}, "submitted"),
         (one_screen(), "login", [], {"handle": "v1"}, "no_login"),
         (one_screen(), "login", [item("v1", SITE), item("v2", SITE)], {"site": SITE}, "ambiguous"),
-        (code_screens(), "login", [item("v1", SITE)], {"handle": "v1"}, "needs_human"),
+        ({"x": Screen(SITE + "/", {"otp"})}, "x", [item("v1", SITE)], {"handle": "v1"}, "needs_human"),
         ({"x": Screen("https://evil.example.invalid/", {"pw"})}, "x", [item("v1", SITE)], {"handle": "v1"},
          "origin_mismatch"),
         ({"x": Screen(SITE + "/", {"iframe"})}, "x", [item("v1", SITE)], {"handle": "v1"}, "no_field"),
@@ -72,15 +73,24 @@ def test_exit_record_has_the_masked_id_and_the_caller_but_no_values(exits):
     rec = exits[0]
     assert rec["handle"] == "v1" and rec["identifier_masked"] == "ex***@example.invalid"
     assert rec["requester"]["type"] == "agent" and rec["site"] == SITE
+    assert rec["outcome"] == "submitted" and rec["success"] is True
     assert "example-user" not in json.dumps(rec) and "FAKE-PW" not in json.dumps(rec)
 
 
-def test_an_error_inside_the_flow_ends_needs_human_unknown_through_the_exit_and_clears(exits):
+def test_the_exit_record_has_no_fields_cleared_key(exits):
+    for screens, start in ((one_screen(), "login"), ({"x": Screen(SITE + "/", {"iframe"})}, "x")):
+        exits.clear()
+        flow, *_ = make(screens, start, [item("v1", SITE)])
+        flow.run({"handle": "v1"})
+        assert "fields_cleared" not in exits[0]
+
+
+def test_an_error_before_the_password_ends_needs_human_unknown_through_the_exit(exits):
     flow, page, vault, _ = make(one_screen(), "login", [item("v1", SITE)])
     page.broken = "type_identifier"
     out = json.loads(flow.run({"handle": "v1"}))
-    assert out["outcome"] == "needs_human" and out["human_check"] == "unknown"
-    assert [e["outcome"] for e in exits] == ["needs_human"] and page.cleared == 1
+    assert out["outcome"] == "needs_human" and out["human_check"] == "unknown" and vault.fills == []
+    assert [e["outcome"] for e in exits] == ["needs_human"]
 
 
 def test_a_failing_exit_hook_does_not_change_the_result(monkeypatch):
@@ -88,7 +98,7 @@ def test_a_failing_exit_hook_does_not_change_the_result(monkeypatch):
         raise RuntimeError("x")
     monkeypatch.setattr(login_flow, "EXIT_HOOKS", [boom])
     flow, *_ = make(one_screen(), "login", [item("v1", SITE)])
-    assert json.loads(flow.run({"handle": "v1"}))["outcome"] == "ok"
+    assert json.loads(flow.run({"handle": "v1"}))["outcome"] == "submitted"
 
 
 def test_neither_site_nor_handle_is_no_login(exits):
@@ -97,44 +107,12 @@ def test_neither_site_nor_handle_is_no_login(exits):
     assert vault.fills == [] and len(exits) == 1
 
 
-# -- clearing the fields at the exit (criterion 2-3) -------------------------------------------------------------------
-def rejected_screens():
-    return {"login": Screen(SITE + "/login", {"id_field", "pw"}, on_submit="bad"),
-            "bad": Screen(SITE + "/login", {"id_field", "pw", "error"}, keeps_secret=True)}
-
-
-def test_clearing_once_on_a_failed_end_records_fields_cleared_true(exits):
-    flow, page, *_ = make(rejected_screens(), "login", [item("v1", SITE)])
-    assert json.loads(flow.run({"handle": "v1"}))["outcome"] == "rejected"
-    assert page.cleared == 1 and exits[0]["fields_cleared"] is True
-
-
-@pytest.mark.parametrize("first", [False, "raise"])
-def test_a_first_clear_that_fails_is_tried_once_more(exits, first):
-    flow, page, *_ = make(rejected_screens(), "login", [item("v1", SITE)])
-    page.clear_answers = [first, True]
-    out = json.loads(flow.run({"handle": "v1"}))
-    assert page.cleared == 2 and page.state()["secret_empty"]
-    assert exits[0]["fields_cleared"] is True
-    assert set(out) == {"success", "outcome", "final_url"}  # the tool result gets no new field
-
-
-@pytest.mark.parametrize("answers", [[False, False], ["raise", "raise"], [False, "raise"]])
-def test_fields_that_stay_filled_leave_one_warning_and_fields_cleared_false(exits, caplog, answers):
-    flow, page, *_ = make(rejected_screens(), "login", [item("v1", SITE)])
-    page.clear_answers = list(answers)
-    with caplog.at_level("WARNING", logger="secure_input"):
-        out = json.loads(flow.run({"handle": "v1"}))
-    assert page.cleared == 2 and exits[0]["fields_cleared"] is False
-    assert set(out) == {"success", "outcome", "final_url"} and out["outcome"] == "rejected"
-    stays = [r for r in caplog.records if "still filled" in r.getMessage()]
-    assert len(stays) == 1 and "FAKE-PW" not in caplog.text
-
-
-def test_a_success_does_not_clear_and_records_fields_cleared_none(exits):
-    flow, page, *_ = make(one_screen(), "login", [item("v1", SITE)])
-    assert json.loads(flow.run({"handle": "v1"}))["outcome"] == "ok"
-    assert page.cleared == 0 and exits[0]["fields_cleared"] is None
+def test_no_end_empties_a_field_of_the_page():
+    """The page driver has no clearing call any more, and the module has no script that writes an empty value."""
+    assert not hasattr(login_flow.ExecPage, "clear") and not hasattr(login_flow, "CLEAR_JS")
+    assert not hasattr(login_flow.LoginFlow, "_clear_fields")
+    text = SOURCE.read_text()
+    assert "setValue(e, '')" not in text and 'setValue(e, "")' not in text
 
 
 def test_run_is_the_only_function_that_returns_the_result_and_returns_only_through_exit():
@@ -164,27 +142,34 @@ def stuck_after_password():
 
 
 @pytest.mark.parametrize("limit", [20, 90, 300])
-def test_past_the_time_limit_the_end_is_timeout_and_the_fields_are_cleared(exits, limit):
+def test_a_page_still_loading_after_the_password_is_waited_for_until_the_limit_then_submitted(exits, limit):
     settings = {"login_timeout_seconds": limit} if limit != 90 else None
     flow, page, vault, clock = make(stuck_after_password(), "login", [item("v1", SITE)], settings)
     start = clock.now
     out = json.loads(flow.run({"handle": "v1"}))
-    assert out == {"success": False, "outcome": "timeout", "final_url": SITE + "/login"}
-    assert vault.fills == ["v1"] and page.cleared == 1 and page.state()["secret_empty"]
+    assert out == {"success": True, "outcome": "submitted", "final_url": SITE + "/login"}
+    assert vault.fills == ["v1"] and page.state()["secret_empty"] is False
     assert limit <= clock.now - start <= limit + login_flow.STEP_WAIT_S
-    assert [e["outcome"] for e in exits] == ["timeout"]
+    assert [e["outcome"] for e in exits] == ["submitted"]
 
 
 def test_a_wrong_time_limit_setting_uses_90_seconds():
     flow, page, vault, clock = make(stuck_after_password(), "login", [item("v1", SITE)],
                                     {"login_timeout_seconds": 5})
     start = clock.now
-    assert json.loads(flow.run({"handle": "v1"}))["outcome"] == "timeout"
+    assert json.loads(flow.run({"handle": "v1"}))["outcome"] == "submitted"
     assert 90 <= clock.now - start <= 90 + login_flow.STEP_WAIT_S
+
+
+def test_a_page_loading_before_the_password_times_out():
+    screens = {"spin": Screen(SITE + "/login", {"busy"})}
+    flow, page, vault, clock = make(screens, "spin", [item("v1", SITE)], {"login_timeout_seconds": 20})
+    out = json.loads(flow.run({"handle": "v1"}))
+    assert out == {"success": False, "outcome": "timeout", "final_url": SITE + "/login"} and vault.fills == []
 
 
 def test_id_screen_that_never_shows_a_password_field_times_out_or_ends_no_field():
     screens = {"id": Screen(SITE + "/login", {"id_field"}, on_next=None)}
     flow, page, vault, clock = make(screens, "id", [item("v1", SITE)], {"login_timeout_seconds": 20})
     out = json.loads(flow.run({"handle": "v1"}))
-    assert out["outcome"] in ("timeout", "no_field") and vault.fills == [] and page.cleared == 1
+    assert out["outcome"] in ("timeout", "no_field") and vault.fills == []

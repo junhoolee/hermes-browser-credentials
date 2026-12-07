@@ -1,4 +1,4 @@
-"""Fake login pages on 127.0.0.1 for ``secure_input_login`` (the 14 screen shapes of docs/protocol.md 13.4).
+"""Fake login pages on 127.0.0.1 for ``secure_input_login`` (the 15 screen shapes of docs/protocol.md 11.11.4).
 
 Two ports serve the same pages: ``main`` and ``alt`` (case 3 moves from the id screen on ``main`` to the password screen
 on ``alt``). Each case lives under ``/c/<NN>/``; ``/c/<NN>/home`` is the signed-in page. The pages post what was typed
