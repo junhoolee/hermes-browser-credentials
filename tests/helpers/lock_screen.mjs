@@ -45,6 +45,9 @@ function dom() {
   }
   doc.body = body;
   doc.querySelectorAll = sel => {
+    // These fixtures model the legacy password form/search, never keyless mode.
+    if (sel === '*') return [body, form, ...fields, group, ...search];
+    if (sel === 'button[data-slot="button"]') return [];
     if (sel === 'input[type=password]' || sel === 'input[type="password"]') return fields;
     if (sel === '[data-slot="input-group"] input[data-slot="input-group-control"][aria-label]') {
       return s.missingSearchLabel ? [] : search;

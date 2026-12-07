@@ -31,6 +31,8 @@ def path_fingerprint(token: str) -> str:
 
 
 def storage_descriptor(spec: RequestSpec) -> dict:
+    if spec.kind == "macos_login_password":
+        return {"type": "native_window"}
     if spec.kind == "api_key":
         return {"type": "env", "env_var": spec.env_var}
     if spec.kind == "login":

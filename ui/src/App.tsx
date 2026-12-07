@@ -9,6 +9,7 @@ import {
   KeychainPasswordForm,
   KeychainUnlockForm,
   LoginForm,
+  MacosLoginPasswordForm,
   OtpForm,
   SecretForm,
   type FormProps,
@@ -21,7 +22,7 @@ import { ApiError, cancelRequest, openRequest, submitRequest } from '@/lib/api'
 import {
   ASIDE,
   doneText,
-  END_HEADING,
+  endText,
   endReasonFor,
   FORM,
   formErrorText,
@@ -73,6 +74,7 @@ const FORMS: Record<OpenResponse['kind'], (p: FormProps) => React.JSX.Element> =
   keychain_unlock: KeychainUnlockForm,
   bitwarden_unlock: BitwardenUnlockForm,
   aside_unlock: AsideUnlockForm,
+  macos_login_password: MacosLoginPasswordForm,
 }
 
 /** Server error codes that close the page (everything except the retryable ones, types.ts RETRYABLE). */
@@ -149,8 +151,9 @@ export default function App() {
     setSending(false)
     setFormError(null)
     setStoreAlert(null)
-    setPhase({ t: 'end', reason, message, open, facts: { ...facts, submitDeadlineS: open?.submit_deadline_s ?? facts?.submitDeadlineS } })
-    setAnnounce(END_HEADING[reason])
+    const endFacts = { ...facts, native: open?.kind === 'macos_login_password' || facts?.native, submitDeadlineS: open?.submit_deadline_s ?? facts?.submitDeadlineS }
+    setPhase({ t: 'end', reason, message, open, facts: endFacts })
+    setAnnounce(endText(reason, open?.requester, endFacts).heading)
   }, [])
 
   useEffect(() => {
@@ -224,7 +227,12 @@ export default function App() {
       try {
         // A new key pair and iv for every attempt (contract 4.3, steps 1 and 4).
         const body = await encryptSubmission(open, pt)
+        if (pt.kind === 'macos_login_password') pt.password = ''
         const result = await submitRequest(body)
+        if (open.kind === 'macos_login_password' && (result.status !== 'delivered' || result.storage?.type !== 'native_window')) {
+          end('result_unknown', undefined, open, { native: true })
+          return false
+        }
         // Only whether a setup key was sent is passed on, never the key itself.
         const withOtpSecret = pt.kind === 'login' && !!pt.otp_secret
         const chosen = 'target_profile' in pt ? pt.target_profile : ''
@@ -235,6 +243,11 @@ export default function App() {
         return true
       } catch (e) {
         setSending(false)
+        if (open.kind === 'macos_login_password') {
+          // A native attempt is one-shot even after an ambiguous reply or replay. Never offer retry or no-input text.
+          end('result_unknown', undefined, open, { native: true })
+          return false
+        }
         const rows = (e instanceof ApiError && Array.isArray(e.data?.stores) ? e.data.stores : []) as StoreResult[]
         // A 5xx may come from a proxy in front of the server, so only a 4xx counts as the server's answer.
         if (e instanceof ApiError && e.status < 500) {
@@ -372,6 +385,7 @@ export default function App() {
               <div className="border-t border-line pt-7 lg:border-t-0 lg:border-l lg:pt-0 lg:pl-12">
                 <Form
                   open={phase.open}
+                  deadline={phase.deadline}
                   sending={sending}
                   formError={formError}
                   onSend={onSend}

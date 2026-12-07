@@ -30,6 +30,8 @@ HTTP_STATUS = {
     "deadline_passed": 410,
     "too_many_attempts": 429,
     "already_submitted": 409,
+    "result_unknown": 422,
+    "native_denied": 422,
     "saving_in_progress": 409,
     "store_unavailable": 422,
     "wrong_password": 422,  # keychain_password, keychain_unlock: the keychain password was wrong (counts)
@@ -140,6 +142,8 @@ class Lifecycle:
             if self.state in ("saved", "delivered"):
                 raise LifecycleError("already_submitted")
             if self.state == "failed":
+                if self.detail in ("result_unknown", "native_denied"):
+                    raise LifecycleError("already_submitted")
                 raise LifecycleError("too_many_attempts")
             if self.state in ("expired", "cancelled"):
                 raise LifecycleError("deadline_passed")

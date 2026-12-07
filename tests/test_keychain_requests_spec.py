@@ -27,7 +27,7 @@ def kc_spec(root, kind="keychain_password", **over):
 
 def test_kinds_and_their_stores():
     assert config.KINDS == ("api_key", "login", "otp_code", "secret", "keychain_password", "keychain_unlock",
-                            "bitwarden_unlock", "aside_unlock")
+                            "bitwarden_unlock", "aside_unlock", "macos_login_password")
     assert config.KEYCHAIN_FILE_KINDS == NEW_KINDS
     for kind in NEW_KINDS:
         assert config.KIND_STORES[kind] == () and config.KIND_DEFAULT_STORES[kind] == ()

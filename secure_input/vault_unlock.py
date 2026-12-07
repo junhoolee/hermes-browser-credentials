@@ -89,6 +89,7 @@ ASIDE_NOT_RUNNING_NOTE = ("Aside 앱이 떠 있지 않아 금고를 확인하지
                           "사용자에게 Aside 앱을 열어 달라고 알리세요.")
 NO_VAULT_ACCOUNT_NOTE = "이 장비의 Aside에는 금고가 연결된 브라우저 프로필이 없습니다."
 UNKNOWN_VAULT_NOTE = "aside_vault가 이 장비의 Aside 금고 식별자가 아닙니다. 요청을 만들지 않았습니다."
+ASIDE_AMBIGUOUS_VAULT_NOTE = "선택된 Aside 금고 식별자가 중복되어 대상을 구분할 수 없습니다. 요청을 만들지 않았습니다."
 ASIDE_VAULT_ARG_NOTE = "aside_vault는 target이 aside일 때만 받습니다. 요청을 만들지 않았습니다."
 ASIDE_BUSY_NOTE = "다른 Aside 금고 작업이 30초 안에 끝나지 않아 멈췄습니다. 잠시 뒤 이 도구를 다시 부르세요."
 ASIDE_REJECTED_NOTE = "Aside가 잠금 해제를 받아들이지 않았습니다. Aside 비밀번호가 맞는지 사용자에게 확인하세요."
@@ -473,6 +474,11 @@ def unlock_aside(svc: Any, *, purpose: str, task_id: Optional[str] = None, aside
     targets = [v for v in vaults if aside_vault is None or v.id == aside_vault]
     if not targets:
         return done("failed", reason="unknown_vault", note=UNKNOWN_VAULT_NOTE)
+    # Public IDs are truncated hashes. Reject ambiguity before ID-keyed state
+    # collection or any credential consumer can conflate distinct accounts.
+    if len({v.id for v in targets}) != len(targets):
+        return done("failed", reason="ambiguous_vault", note=ASIDE_AMBIGUOUS_VAULT_NOTE,
+                    vaults_shown=targets)
     if len(targets) == 1:
         audit["vault"] = targets[0].id
     lock = Path(svc.hermes_root()) / "secure-input" / "aside.lock"
@@ -480,6 +486,14 @@ def unlock_aside(svc: Any, *, purpose: str, task_id: Optional[str] = None, aside
     try:
         for v in targets:
             states[v.id] = _logged(aside.check_state(v, lock_path=lock), v, "state")
+        from . import native_auth
+        # Resolve every selected vault before any credential consumer, including
+        # native authentication. Unknown is not permission to try another vault.
+        if any(states[v.id] not in ("locked", "unlocked", native_auth.STATE) for v in targets):
+            return done("failed", reason="aside_state_unknown", note=ASIDE_STATE_UNKNOWN_NOTE,
+                        vaults_shown=targets)
+        if any(states[v.id] == native_auth.STATE for v in targets):
+            return done(**native_auth.denial(), vaults_shown=targets)
         if not any(states[v.id] == "locked" for v in targets):
             if all(states[v.id] == "unlocked" for v in targets):
                 return done("already_unlocked", note=ASIDE_ALREADY_UNLOCKED_NOTE, vaults_shown=targets)
@@ -496,6 +510,13 @@ def unlock_aside(svc: Any, *, purpose: str, task_id: Optional[str] = None, aside
                 states[v.id] = _logged(aside.try_unlock(v, value, lock_path=lock), v, "keychain unlock")
             finally:
                 value = None
+            if states[v.id] == native_auth.STATE:
+                return done(**native_auth.denial(), via=via, vaults_shown=targets)
+            # An unresolved recheck invalidates the whole operation, not just
+            # this vault: do not read or request another vault's password.
+            if states[v.id] not in ("locked", "unlocked"):
+                return done("failed", reason="aside_state_unknown", note=ASIDE_STATE_UNKNOWN_NOTE,
+                            via=via, vaults_shown=targets)
             if states[v.id] == "unlocked":
                 via = "keychain"
                 opened.append(v.id)
@@ -528,6 +549,8 @@ def unlock_aside(svc: Any, *, purpose: str, task_id: Optional[str] = None, aside
                     vaults_shown=targets)
     finally:
         password = None
+    if states[vault.id] == native_auth.STATE:
+        return done(**native_auth.denial(), via="link", request_id=request_id, vaults_shown=targets)
     if states[vault.id] == "unlocked":
         return done("unlocked", note=ASIDE_UNLOCKED_NOTE, via="link", request_id=request_id, vaults_shown=targets)
     if states[vault.id] == "locked":

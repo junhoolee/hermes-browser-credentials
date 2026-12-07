@@ -277,6 +277,7 @@ export function FormActions({
   storeAlert = null,
   notes = [],
   blocked = false,
+  submitLabel,
 }: {
   sending: boolean
   formError: string | null
@@ -289,6 +290,8 @@ export function FormActions({
   notes?: SendNote[]
   /** True when the page cannot send as it is (a value it may not overwrite, a keychain that changed). */
   blocked?: boolean
+  /** Native mode: this submit is the human confirmation, not another approval step. */
+  submitLabel?: string
 }) {
   const [confirming, setConfirming] = useState(false)
   const notesId = useId()
@@ -362,7 +365,7 @@ export function FormActions({
         ) : (
           <LockKeyhole aria-hidden="true" className="size-5" />
         )}
-        {saving ? FORM.saving : sending ? FORM.sending : FORM.submit}
+        {saving ? FORM.saving : sending ? FORM.sending : submitLabel ?? FORM.submit}
       </Button>
       <ul className="flex flex-col gap-1 text-sm text-ink-muted">
         <li>{FORM.afterSubmit}</li>

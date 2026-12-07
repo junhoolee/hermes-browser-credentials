@@ -10,6 +10,7 @@ export type Kind =
   | 'keychain_unlock'
   | 'bitwarden_unlock'
   | 'aside_unlock'
+  | 'macos_login_password'
 export type IdentifierType = 'email' | 'username' | 'phone'
 
 /** Kinds that touch only the requesting profile's keychain file (protocol 8.6): no store rows, no profile choice. */
@@ -26,7 +27,7 @@ export type UnlockKind = (typeof UNLOCK_KINDS)[number]
 export const isUnlockKind = (k: Kind): k is UnlockKind => (UNLOCK_KINDS as readonly string[]).includes(k)
 
 /** Kinds whose value is handed over once and never stored: the page shows no saving state for them. */
-export const isDeliveredKind = (k: Kind) => k === 'otp_code' || isUnlockKind(k)
+export const isDeliveredKind = (k: Kind) => k === 'otp_code' || k === 'macos_login_password' || isUnlockKind(k)
 
 /** Store names in STORE_NAMES order (A.1): the row order on screen and the order the server writes in. */
 export const STORE_NAMES = ['env', 'hermes_vault', 'aside_vault', 'keychain'] as const
@@ -83,6 +84,13 @@ export type AsideTarget = { choices: AsideChoice[]; selected: string | null; ove
 /** target.keychain_file of keychain_password and keychain_unlock (protocol 3.1). */
 export type KeychainFileTarget = { name: string; exists: boolean; needs_current: boolean }
 
+export type NativeTarget = {
+  app_name: string
+  preview_id: string
+  preview_sha256: string
+  preview_path: 'api/native-preview'
+}
+
 export type OpenResponse = {
   v: 2
   request_id: string
@@ -107,6 +115,8 @@ export type OpenResponse = {
     keychain_file?: KeychainFileTarget
     /** aside_unlock, and a login with the aside_vault row (protocol 3.1). */
     aside?: AsideTarget
+    /** Captured pre-input PNG and app label, immutable for this request. */
+    native?: NativeTarget
   }
   server_public_key: string
   sid: string
@@ -157,7 +167,7 @@ export type SubmitResult = {
   stores?: StoreResult[]
   storage: {
     /** `bitwarden` and `aside`: the password of an unlock kind was handed over (protocol 3.2). */
-    type: 'vault' | 'env' | 'keychain' | 'browser_page' | 'keychain_file' | 'aside_vault' | 'bitwarden' | 'aside'
+    type: 'vault' | 'env' | 'keychain' | 'browser_page' | 'keychain_file' | 'aside_vault' | 'bitwarden' | 'aside' | 'native_window'
     profile?: string
     origin?: string
     env_var?: string
@@ -192,6 +202,7 @@ export type Plaintext =
   /** Exactly these fields (protocol 4): no target_profile, no stores. */
   | { kind: 'bitwarden_unlock'; password: string }
   | { kind: 'aside_unlock'; password: string; aside_vault: string }
+  | { kind: 'macos_login_password'; password: string; preview_id: string; preview_sha256: string; human_confirmed: true }
 
 /** Error codes after which the same page may submit again (new key pair, new iv). */
 export const RETRYABLE = new Set(['decrypt_failed', 'invalid_payload', 'storage_failed', 'masked_value', 'store_unavailable', 'wrong_password'])

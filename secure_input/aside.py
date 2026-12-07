@@ -57,7 +57,7 @@ MAX_VALUE_SCAN_BYTES = 64 * 1024 * 1024
 CACHE_KEY_RE = re.compile(rb"https?://127\.0\.0\.1(?::\d+)?/trpc/passwordManager\.")
 _MARK_RE = re.compile(r"^.*?M_([A-Z_]+):(.*)$")
 _WORD_RE = re.compile(r"[a-z0-9_]{1,40}")
-LOCK_STATES = ("locked", "unlocked", "unknown")
+LOCK_STATES = ("locked", "unlocked", "native_auth_required", "unknown")
 
 
 class AsideBusy(Exception):
@@ -312,7 +312,80 @@ _LOCK_PROBE = " ".join("""(() => {
     if (!visible(document.body) || !document.body.children.length
         || [...document.querySelectorAll('[aria-busy=true],[role=progressbar],[role=alert],[role=dialog]')]
             .some(visible)) return 'unknown';
+    /* Find positive CURRENT mode evidence independently of button selectors or
+       the selected button's Fiber. Broken controls must not expose the ordinary
+       password/search branches. Inspect only structural props, never hooks. */
+    const nodes = [...document.querySelectorAll('*')];
+    if (nodes.length > 2000) return 'unknown';
+    const roots = new Set(), nativeModes = [];
+    for (const e of nodes) {
+        for (const k of Object.keys(e).filter(k => k.startsWith('__reactContainer$')
+            || k.startsWith('__reactFiber$'))) {
+            let top = e[k], depth = 0;
+            while (top && top.return && depth++ < 128) top = top.return;
+            if (top && !top.return && top.stateNode && top.stateNode.current)
+                roots.add(top.stateNode.current);
+        }
+    }
+    for (const root of roots) {
+        const stack = [root], seen = new Set();
+        while (stack.length) {
+            const f = stack.pop();
+            if (seen.has(f) || seen.size >= 2000) return 'unknown';
+            seen.add(f);
+            const p = f.memoizedProps;
+            if (typeof f.type === 'function' && p && p.state && p.standalone === false
+                && p.state.kind === 'keyless' && p.state.locked === true
+                && typeof p.onUnlocked === 'function') nativeModes.push(f);
+            if (f.sibling) stack.push(f.sibling);
+            if (f.child) stack.push(f.child);
+        }
+    }
+    const nativeContainer = (b) => {
+        /* Shipped keyless props bind the mode to this button, not its label.
+           Missing/uncommitted React internals fail closed. Follow the CURRENT
+           root; React may leave a stale alternate on a reused DOM node.
+           Read only kind/locked/standalone, never hooks/account data/values. */
+        const keys = Object.keys(b).filter(k => k.startsWith('__reactFiber$'));
+        if (keys.length !== 1) return null;
+        let top = b[keys[0]], depth = 0;
+        while (top && top.return && depth++ < 128) top = top.return;
+        if (!top || top.return || !top.stateNode || !top.stateNode.current) return null;
+        const stack = [top.stateNode.current]; let found = null, visited = 0;
+        while (stack.length && visited++ < 2000) {
+            const f = stack.pop();
+            if (f.stateNode === b) { found = f; break; }
+            if (f.sibling) stack.push(f.sibling);
+            if (f.child) stack.push(f.child);
+        }
+        let mode = null; depth = 0;
+        for (let f = found; f && depth++ < 128; f = f.return) {
+            const p = f.memoizedProps;
+            if (typeof f.type === 'function' && p && p.state && p.standalone === false
+                && p.state.kind === 'keyless' && p.state.locked === true
+                && typeof p.onUnlocked === 'function') {
+                if (mode || p !== f.pendingProps) return null;
+                mode = f;
+            }
+        }
+        const container = mode && mode.child && mode.child.stateNode;
+        return container && container === b.parentElement && container.ownerDocument === document ? container : null;
+    };
+    const buttons = [...document.querySelectorAll('button[data-slot="button"]')];
+    const native = buttons.map(b => ({b, container: nativeContainer(b)})).filter(x => x.container);
     const fields = [...document.querySelectorAll('input[type=password]')];
+    if (nativeModes.length || native.length) {
+        /* Positive mode evidence blocks ordinary branches even if its controls
+           are malformed. Native mode never authorizes password input/access. */
+        if (nativeModes.length !== 1 || nativeModes[0].memoizedProps !== nativeModes[0].pendingProps
+            || u.hash !== '#/popup/authentication' || native.length !== 1 || buttons.length !== 1
+            || document.querySelectorAll('input,textarea,form').length) return 'unknown';
+        const {b, container} = native[0], spinners = b.querySelectorAll('svg.animate-spin');
+        if (visible(b) && visible(container) && container.querySelectorAll('button').length === 1
+            && spinners.length <= 1 && b.disabled === (spinners.length === 1)
+            && b.getAttribute('aria-disabled') !== 'true') return 'native_auth_required';
+        return 'unknown';
+    }
     if (u.hash === '#/popup/vault' && fields.length === 0) {
         /* Shipped vault search structure includes empty vaults; never label text.
            A nonempty React root at the requested route is not authenticated UI. */
@@ -340,7 +413,7 @@ _HELPERS = (f"const __probe = async () => await v.evaluate({_J(_LOCK_PROBE)});"
             " for (let i = 0; i < 21; i++) { let state;"
             "  try { state = await __probe(); } catch (e) { return 'unknown'; }"
             "  same = state !== 'unknown' && state === last ? same + 1 : 1; last = state;"
-            "  if ((state === 'locked' || state === 'unlocked') && same >= 3) return state;"
+            "  if ((state === 'locked' || state === 'unlocked' || state === 'native_auth_required') && same >= 3) return state;"
             "  if (i < 20) await sleep(200); } return 'unknown'; };")
 _ACOFF = ("await v.evaluate(\"(() => { for (const e of document.querySelectorAll('form,input,textarea')) "
           "e.setAttribute('autocomplete','off'); return 1; })()\");")
@@ -466,7 +539,7 @@ def build_statement(op: str, *, value: Optional[str] = None, args: Optional[dict
                 # Recheck the document/form immediately before sending a value, not just
                 # before settling or disabling autocomplete. Never type on a stale decision.
                 "try { __st = await __probe(); } catch (e) { __st = 'unknown'; }"
-                "if (__st !== 'locked') __st = 'unknown'; else {"
+                "if (__st !== 'locked') { if (__st !== 'native_auth_required') __st = 'unknown'; } else {"
                 "const __loc = v.locator('input[type=password]'); await __loc.fill(__v); await __loc.press('Enter');"
                 f"await sleep({UNLOCK_WAIT_MS}); await v.close(); v = null;"
                 f"v = await openTab({_J(_GUARDED_URL)}); await sleep(1500);"
@@ -697,29 +770,39 @@ def _operation(vault: Vault, op: str, value: Optional[str] = None) -> dict:
     states = marks.get("STATE") or []
     complete = (got["rc"] == 0 and not got["timed_out"] and not marks.get("ERR")
                 and marks.get("DONE") == ["ok"] and len(states) == 1)
-    state = states[0] if complete and states[0] in ("locked", "unlocked") else "unknown"
+    state = states[0] if complete and states[0] in LOCK_STATES else "unknown"
     closed = (marks.get("CLOSED") or ["0"])[0]
     return {"state": state, "cache_cleaned": cleaned["cache_cleaned"], "removed": cleaned["removed"],
             "closed_tabs": int(closed) if closed.isdigit() else 0}
 
 
 def check_state(vault: Vault, *, lock_path: Path) -> dict:
-    """``{"state": locked|unlocked|unknown, "cache_cleaned", "removed", "closed_tabs"}`` from the vault screen."""
+    """``{"state": locked|unlocked|native_auth_required|unknown, ...}`` from the vault screen.
+
+    ``native_auth_required`` is mode evidence only, NOT proof of an OS prompt,
+    its identity, input capability, or successful authentication.
+    """
     with exclusive(lock_path):
         return _operation(vault, "state")
 
 
 def try_unlock(vault: Vault, value: str, *, lock_path: Path) -> dict:
-    """Type ``value`` once on the lock screen and read the state from a fresh vault page (same shape as
-    :func:`check_state`). The caller drops ``value`` afterwards."""
+    """Type ``value`` once ONLY on an ordinary DOM password lock screen, then recheck a fresh page.
+
+    Native-auth mode never types the value or clicks its native trigger. Same
+    result shape as :func:`check_state`. The caller drops ``value`` afterwards.
+    """
     with exclusive(lock_path):
         return _operation(vault, "unlock", value)
 
 
 def ensure_unlocked(vault: Vault, *, lock_path: Path,
                     keychain_value: Optional[Callable[[Vault], Optional[str]]] = None) -> str:
-    """``unlocked`` | ``locked`` | ``unknown``: check the vault and, when locked and ``keychain_value`` gives a value,
-    try it once. No link: a later card's save calls this before it writes."""
+    """Return a :data:`LOCK_STATES` value; try a saved master password only for ordinary ``locked``.
+
+    Native-auth mode returns unchanged without reading ``keychain_value``. No
+    link: a later card's save calls this before it writes.
+    """
     with exclusive(lock_path):
         state = _operation(vault, "state")["state"]
         if state != "locked" or keychain_value is None:

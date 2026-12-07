@@ -30,7 +30,7 @@ from .audit import AuditLog
 from .config import CANCEL_MARGIN_S, MAX_ACTIVE_REQUESTS, READY_TIMEOUT_S, kind_store_timeout_s
 from .profiles import ProfileError, all_profile_homes, resolve_profile_home
 from .serve import FunnelNotAllowed, ServeError, ServeManager, https_port_of, link_url
-from .spec import RequestSpec
+from .spec import RequestSpec, SpecError
 from . import storage as _storage
 from .storage import hermes_agent_dir
 from .timeouts import (DEFAULT_STALE_AFTER_S, HTTPS_PORT_DEFAULT, Timeouts, record_stale_after, server_ttl,
@@ -321,11 +321,14 @@ class RequestHandle:
             except FileNotFoundError:
                 pass
             if self._outcome is None:
+                native = self.spec.kind == "macos_login_password"
+                reason = "result_unknown" if native else "child_exited"
+                extra = {"storage": {"type": "native_window"}, "native_status": "input_cleanup_unknown"} if native else {}
                 self._outcome = Outcome(status="failed", meta={
                     "request_id": self.request_id, "kind": self.spec.kind, "label": self.spec.label,
-                    "target_profile": self.spec.target_profile, "reason": "child_exited",
-                    "returncode": self.returncode})
-                self._audit.write("failed", detail={"reason": "child_exited", "returncode": self.returncode})
+                    "target_profile": self.spec.target_profile, "reason": reason,
+                    "returncode": self.returncode, **extra})
+                self._audit.write("failed", detail={"reason": reason, "returncode": self.returncode, **extra})
             self._audit.write("cleanup", detail={"by": "launcher", "serve_removed": removed})
             if self.funnel:
                 self._check_funnel_left_on()
@@ -427,6 +430,11 @@ def start_request(spec: RequestSpec, *, static_dir=None, serve: Optional[ServeMa
     ttls = {"open": timeouts.open_s, "submit": timeouts.submit_s}
     if _test_ttls:
         ttls.update({k: v for k, v in _test_ttls.items() if k in ttls})
+    if spec.kind == "macos_login_password":
+        remaining = spec.native_remaining_s()
+        if remaining <= 0:
+            raise SpecError("native_request", "capture expired")
+        ttls = {k: min(server_ttl(k, v), remaining) for k, v in ttls.items()}
     root = spec.hermes_root
     requester_home = resolve_profile_home(spec.requester["profile"], root)
     resolve_profile_home(spec.target_profile, root)
@@ -467,7 +475,8 @@ def start_request(spec: RequestSpec, *, static_dir=None, serve: Optional[ServeMa
         raise StartError(str(exc), port=https_port) from None
 
     token = new_token()
-    request_id = uuid.uuid4().hex
+    request_id = spec.native_request_id() if spec.kind == "macos_login_password" else uuid.uuid4().hex
+    private_config = spec.to_server_config(request_id)  # claim before starting any child
     active_file = requester_home / "secure-input" / "active" / f"{request_id}.json"
 
     folder = _storage.child_keychain_dir(keychain_dir)
@@ -492,7 +501,7 @@ def start_request(spec: RequestSpec, *, static_dir=None, serve: Optional[ServeMa
             if stream:
                 stream.close()
         raise StartError(f"could not write active record ({type(exc).__name__})") from None
-    cfg = {"spec": spec.to_dict(), "token": token, "request_id": request_id, "static_dir": str(static.resolve()),
+    cfg = {**private_config, "token": token, "request_id": request_id, "static_dir": str(static.resolve()),
            "public_host": host, "tailscale_bin": serve.bin, "parent_pid": os.getpid(),
            "active_file": str(active_file), "python": python, "ttls": ttls, "funnel": funnel,
            "keychain_lock_after_s": keychain_lock_after_s, "https_port": https_port, "keychain_dir": folder}
@@ -505,7 +514,7 @@ def start_request(spec: RequestSpec, *, static_dir=None, serve: Optional[ServeMa
         proc.stdin.flush()
     except (OSError, ValueError):
         pass
-    cfg = {}
+    cfg = private_config = {}
     if not handle._ready.wait(READY_TIMEOUT_S) or handle.port is None:
         outcome = handle.cancel(grace=1.0)
         reason = outcome.meta.get("reason") or outcome.status

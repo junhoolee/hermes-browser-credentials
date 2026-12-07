@@ -2,9 +2,10 @@
 // (https://<host>/<token>/), so './api/open' resolves under the token path.
 
 import type { SubmitBody } from './crypto'
+import { nativeTargetOk } from './native'
 import { isKeychainFileKind, type Kind, type OpenResponse, type SubmitResult } from './types'
 
-const KINDS: Kind[] = ['api_key', 'login', 'otp_code', 'secret', 'keychain_password', 'keychain_unlock', 'bitwarden_unlock', 'aside_unlock']
+const KINDS: Kind[] = ['api_key', 'login', 'otp_code', 'secret', 'keychain_password', 'keychain_unlock', 'bitwarden_unlock', 'aside_unlock', 'macos_login_password']
 
 export class ApiError extends Error {
   readonly status: number
@@ -90,6 +91,9 @@ export function isOpenResponse(d: unknown): d is OpenResponse {
     typeof t.profile === 'string' &&
     Array.isArray(t.profiles) &&
     Array.isArray(t.stores) &&
+    (o.kind !== 'macos_login_password' ||
+      (nativeTargetOk(t.native) && t.profile_editable === false && t.stores.length === 0 &&
+        typeof o.submit_deadline_s === 'number' && Number.isFinite(o.submit_deadline_s) && o.submit_deadline_s > 0)) &&
     // aside_unlock, and a login with the Aside vault row, name their vault accounts (protocol 2).
     (!(o.kind === 'aside_unlock' || (t.stores as Record<string, unknown>[]).some((r) => r?.store === 'aside_vault')) || asideOk(t.aside)) &&
     (defaultKeychain === undefined || defaultKeychain === null || typeof defaultKeychain === 'string') &&
