@@ -1,13 +1,14 @@
 """Generated JS runs on reconstructed real React/linkedom DOM, not marker mocks.
 
-Run independently with `python -m unittest discover -s tests -p test_aside_native_auth.py`.
-NODE_PATH must resolve task-local linkedom, react and react-dom (npm install in
-an isolated prefix). Layout is explicitly shimmed; this is NOT a browser/native
+linkedom, react and react-dom come from ``ui/node_modules`` (``npm ci`` in ``ui``)
+or from ``NODE_PATH``; without them these tests are skipped. Layout is explicitly
+shimmed; this is NOT a browser/native
 OS authentication test. No real CLI, accounts, vaults or passwords are used.
 """
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 import shutil
 import subprocess
@@ -22,11 +23,17 @@ from secure_input import aside
 AUTH = aside.POPUP_URL + '#/popup/authentication'
 SCREEN = Path(__file__).parent / 'helpers' / 'native_auth_screen.mjs'
 NODE = shutil.which('node')
+UI_MODULES = Path(__file__).resolve().parents[1] / 'ui' / 'node_modules'
+NODE_PATHS = [p for p in os.environ.get('NODE_PATH', '').split(os.pathsep) if p] + [str(UI_MODULES)]
+NODE_DEPS = all(any((Path(p) / name).is_dir() for p in NODE_PATHS)
+                for name in ('linkedom', 'react', 'react-dom'))
 
 
 class NativeAuthStatementTests(unittest.TestCase):
     def run_screen(self, fixture, *, op='state', statement_line=None):
         self.assertIsNotNone(NODE, 'node is required for generated JS regression')
+        if not NODE_DEPS:
+            self.skipTest('linkedom/react/react-dom not installed: run npm ci in ui')
         with tempfile.TemporaryDirectory(prefix='native-auth-test-') as folder:
             statement = Path(folder) / 'statement.js'
             statement.write_text(statement_line or aside.build_statement(
@@ -37,7 +44,8 @@ class NativeAuthStatementTests(unittest.TestCase):
             data.write_text(json.dumps({'href': AUTH, **fixture}))
             assert NODE is not None
             proc = subprocess.run([NODE, str(SCREEN), str(statement), str(data)],
-                                  capture_output=True, text=True, timeout=10)
+                                  capture_output=True, text=True, timeout=10,
+                                  env={**os.environ, 'NODE_PATH': os.pathsep.join(NODE_PATHS)})
             self.assertEqual(proc.returncode, 0, proc.stderr)
             self.assertEqual(proc.stderr, '', 'fixture must finish without React/layout errors')
             result = json.loads(proc.stdout)

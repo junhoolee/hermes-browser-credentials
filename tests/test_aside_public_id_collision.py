@@ -1,4 +1,4 @@
-"""Repair-3: real discovery -> generated JS/parser -> handler, entirely offline.
+"""Real discovery -> generated JS/parser -> handler, entirely offline.
 
 Only CLI host discovery/transport, cache cleanup, credential reads and link
 creation are synthetic boundaries. No browser, real credentials or native UI.
@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from secure_input import aside, native_auth, vault_unlock
+from secure_input import aside, native_auth, store_policy, vault_unlock
 import test_aside_native_auth as native_fixture
 
 
@@ -83,7 +83,7 @@ class PublicIdCollisionTests(unittest.TestCase):
                            if use_keychain else None)
             allow_list = Mock(return_value=[item])
             dispatch = Mock(side_effect=AssertionError('native or credential dispatch is forbidden'))
-            svc = SimpleNamespace(hermes_root=lambda: str(root / 'hermes'), aside_unlock_prompt=prompt,
+            svc = SimpleNamespace(policy=lambda: store_policy.read_policy(None), hermes_root=lambda: str(root / 'hermes'), aside_unlock_prompt=prompt,
                                   session_profile=lambda: 'default', unlock_purpose=lambda p: p,
                                   requester=lambda _: {'type': 'agent'}, setting=setting, allow_list=allow_list,
                                   ctx=SimpleNamespace(dispatch_tool=dispatch))

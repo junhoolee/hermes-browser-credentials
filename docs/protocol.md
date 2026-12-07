@@ -27,15 +27,15 @@
 | `MAX_BODY_BYTES` | `65536` | POST 본문 한도(64 KB). |
 | `SHUTDOWN_GRACE_S` | `2.0` | 끝 상태가 된 서버가 응답을 보내고 내려가기까지의 여유(초). |
 | `READY_TIMEOUT_S` | `20.0` | 부모가 서버의 `ready` 줄을 기다리는 시간(초). 요청을 만들 때의 점검 10초가 이 안에 든다. |
-| `KINDS` | `("api_key", "login", "otp_code", "secret", "keychain_password", "keychain_unlock", "bitwarden_unlock", "aside_unlock")` | 요청 종류. |
+| `KINDS` | `("api_key", "login", "otp_code", "secret", "keychain_password", "keychain_unlock", "bitwarden_unlock", "aside_unlock", "macos_login_password")` | 요청 종류. `macos_login_password`는 에이전트 도구가 아니라 플러그인 안의 Python 진입점만 만드는 요청이다(`docs/native-delivery.md`). |
 | `DELIVERED_KINDS` | `("otp_code", "bitwarden_unlock", "aside_unlock")` | 저장하지 않고 받은 값을 부모에게 한 번 넘기는 종류(끝 상태 `delivered`). 서버가 결과를 알리지 못하고 끝나도(`child_exited`) "저장 여부를 확인하지 못했습니다"라고 하지 않는다. |
 | `BITWARDEN_PASSWORD_MAX_CHARS` | `1024` | `bitwarden_unlock`의 `password` 한도(1.3절). |
 | `ASIDE_PASSWORD_MAX_CHARS` | `1024` | `aside_unlock`의 `password` 한도(1.3절). |
 | `LOGIN_IDENTIFIER_TYPES` | `("email", "phone", "username")` | 로그인 아이디의 종류. |
 | `STORE_NAMES` | `("env", "hermes_vault", "aside_vault", "keychain")` | 저장소 이름. 이 순서가 화면의 줄 순서이고 쓰는 순서다. |
-| `KIND_STORES` | `{"api_key": ("env", "keychain"), "login": ("hermes_vault", "aside_vault"), "secret": ("keychain",), "otp_code": (), "keychain_password": (), "keychain_unlock": (), "bitwarden_unlock": (), "aside_unlock": ()}` | 종류마다 고를 수 있는 저장소. |
+| `KIND_STORES` | `{"api_key": ("env", "keychain"), "login": ("hermes_vault", "aside_vault"), "secret": ("keychain",), "otp_code": (), "keychain_password": (), "keychain_unlock": (), "bitwarden_unlock": (), "aside_unlock": (), "macos_login_password": ()}` | 종류마다 고를 수 있는 저장소. |
 | `OPTIONAL_STORES` | `("aside_vault",)` | 이 장비가 쓸 수 있을 때만 요청에 줄로 넣는 저장소(2.1절). 로그인의 Aside 금고다. |
-| `KIND_DEFAULT_STORES` | `{"api_key": ("env",), "login": ("hermes_vault",), "secret": ("keychain",), "otp_code": (), "keychain_password": (), "keychain_unlock": (), "bitwarden_unlock": (), "aside_unlock": ()}` | 에이전트가 `stores`를 넘기지 않았을 때 미리 켜지는 저장소. |
+| `KIND_DEFAULT_STORES` | `{"api_key": ("env",), "login": ("hermes_vault",), "secret": ("keychain",), "otp_code": (), "keychain_password": (), "keychain_unlock": (), "bitwarden_unlock": (), "aside_unlock": (), "macos_login_password": ()}` | 에이전트가 `stores`를 넘기지 않았을 때 미리 켜지는 저장소. |
 | `KEYCHAIN_FILE_KINDS` | `("keychain_password", "keychain_unlock")` | 저장소 없이 요청한 프로필의 키체인 파일(8.4절)만 다루는 종류. 비밀번호 바꾸기와 잠금 해제다(8.6절). |
 | `STORE_TIMEOUT_S` | `{"env": 10.0, "hermes_vault": 30.0, "aside_vault": 120.0, "keychain": 20.0}` | 저장소마다의 시한(초). 저장 프로세스 전체 시한을 셈하는 데만 쓴다(8.1절). 키체인 20초는 저장소 전체의 예산이고 `security` 호출 수 x 5초가 아니다(8.4절). Aside 금고 120초는 상태 확인과 열기, 문장 한 개(45초), 감사 로그를 다시 읽는 시간(30초), 캐시 정리를 합친 예산이다(9.4절). |
 | `PREFLIGHT_AT_CREATE_TIMEOUT_S` | `10.0` | 요청을 만들 때의 점검 전체의 시한(초). |
@@ -447,6 +447,8 @@ Aside 금고를 열 때 먼저 쓸 키체인 항목도 같은 곳에 둔다(11.9
 | `too_many_attempts` | 429 | (5번째 실패의 답) | 실패가 너무 많아 이 요청을 끝냈습니다. 새 링크를 요청하세요. |
 | `already_submitted` | 409 | 아니요 | 이미 제출이 끝난 요청입니다. |
 | `saving_in_progress` | 409 | 아니요 | 저장 중입니다. 저장이 끝날 때까지 기다려 주세요. |
+| `result_unknown` | 422 | 아니요 | 입력 또는 정리 결과를 확인할 수 없습니다. 자동으로 재시도하지 마세요. 인증 완료를 뜻하지 않습니다. |
+| `native_denied` | 422 | 아니요 | 대상 확인을 통과하지 못해 이 요청을 종료했습니다. |
 | `store_unavailable` | 422 | 아니요 | 지금 쓸 수 없는 저장 위치가 있어 아무 데도 저장하지 않았습니다. |
 | `wrong_password` | 422 | 예 | 비밀번호가 맞지 않습니다. 다시 입력해 주세요. |
 | `store_failed` | 422 | 아니요 (요청을 끝낸다) | 저장 위치를 쓸 수 없어 이 요청을 끝냈습니다. 새 링크를 요청하세요. |

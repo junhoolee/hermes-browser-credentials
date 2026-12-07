@@ -121,7 +121,9 @@ class NativeSafetyMatrix(unittest.TestCase):
                 return False
         probe=FailedPress(); s,_=self.make(MacAXBackend(Origin(),probe=probe)); opened=s.open()
         result=s.submit(envelope(s,opened))
-        self.assertEqual(result["status"],"denied")
+        # A non-positive press reply after the write cannot prove the press had no effect: the outcome is
+        # cleanup-unknown (never a retryable denial), and the still-owned original field is cleared.
+        self.assertEqual(result["status"],"input_cleanup_unknown")
         self.assertEqual(probe.writes,[("field-ref",PUBLIC),("field-ref","")])
         self.assertIsNone(s.key)
 

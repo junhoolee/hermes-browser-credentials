@@ -1,6 +1,6 @@
 // Offline reconstructed UI, NOT Aside, a native dialog, or authentication.
 // Real React DOM + linkedom selectors; only non-browser layout is shimmed.
-// Install linkedom/react/react-dom in an isolated prefix and set NODE_PATH.
+// linkedom/react/react-dom resolve through NODE_PATH (the test passes ui/node_modules).
 import fs from 'node:fs';
 import vm from 'node:vm';
 import {createRequire} from 'node:module';

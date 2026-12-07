@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from secure_input import aside, vault_unlock
+from secure_input import aside, store_policy, vault_unlock
 import test_aside_native_auth as native_fixture
 
 
@@ -43,7 +43,7 @@ class GeneratedNativeConsumerTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory(prefix='native-consumer-') as folder:
             prompt = Mock(side_effect=declined)
-            svc = SimpleNamespace(hermes_root=lambda: folder, aside_unlock_prompt=prompt)
+            svc = SimpleNamespace(policy=lambda: store_policy.read_policy(None), hermes_root=lambda: folder, aside_unlock_prompt=prompt)
             with patch.object(aside, 'aside_bin', return_value='/not-executed'), \
                     patch.object(aside, 'app_running', return_value=True), \
                     patch.object(aside, 'list_vaults', return_value=vaults), \
@@ -99,7 +99,7 @@ class GeneratedNativeConsumerTests(unittest.TestCase):
                 items = {vaults[0].id: {'service': 'synthetic', 'account': 'synthetic'}} if prior_keychain else {}
                 with tempfile.TemporaryDirectory(prefix='native-link-consumer-') as folder:
                     prompt = Mock(side_effect=submitted)
-                    svc = SimpleNamespace(hermes_root=lambda: folder, aside_unlock_prompt=prompt,
+                    svc = SimpleNamespace(policy=lambda: store_policy.read_policy(None), hermes_root=lambda: folder, aside_unlock_prompt=prompt,
                                           session_profile=lambda: 'default', unlock_purpose=lambda p: p,
                                           requester=lambda _: {'type': 'agent'})
                     with patch.object(aside, 'aside_bin', return_value='/not-executed'), \

@@ -39,6 +39,7 @@
 | vitest | 5.1.1 | 암호화와 입력 규칙 단위 시험을 돌립니다. |
 | jsdom | 26.1.0 | 기존 React 소스와 실제 Vite App 산출물을 오프라인 DOM fixture에서 시험합니다. 브라우저 이미지 디코딩·CSP 실행·실제 backend 증거는 아닙니다. |
 | @types/jsdom | 21.1.7 | 오프라인 DOM fixture의 타입 검사를 위한 개발 전용 정의입니다. |
+| linkedom | 0.18.15 | Aside 금고 화면과 Mac 비밀번호 입력 페이지를 흉내 낸 Node 시험 화면(`tests/helpers/native_auth_screen.mjs`, `tests/helpers/native_consumer_browser.cjs`)의 DOM입니다. pytest가 `ui/node_modules`에서 읽고, 없으면 그 시험을 건너뜁니다. 실제 브라우저 증거는 아닙니다. |
 | @playwright/test | 1.65.1 | chromium과 webkit에서 390x844, 1280x800 화면 시험과 캡처를 돌립니다. |
 | @axe-core/playwright | 4.14.0 | 화면 시험 중 접근성(WCAG 2.2 AA) 위반을 측정합니다. |
 | @types/node | 24.19.2 | 시험 코드와 설정 파일의 Node 타입 정의입니다. |

@@ -186,7 +186,9 @@ class CleanupSecurityTests(unittest.TestCase):
                 with self.subTest(initial=initial, press=press, clear=clear):
                     probe = OSProbe(clear=clear, initial=initial, press=press)
                     session, opened, body, result = self.submit(probe)
-                    self.assertEqual(result['status'], 'denied' if clear == 'ok' else 'input_cleanup_unknown')
+                    # Once a write or press was attempted, a false or raised reply cannot prove it had no
+                    # effect, so every case ends cleanup-unknown (no retry), even after a clean clear.
+                    self.assertEqual(result['status'], 'input_cleanup_unknown')
                     self.assertEqual(probe.calls[-1], ('write', 102, ''))
                     self.assertEqual(sum(c == ('write', 102, '') for c in probe.calls), 1)
                     self.assert_terminal_private(session, opened, body, result, probe)

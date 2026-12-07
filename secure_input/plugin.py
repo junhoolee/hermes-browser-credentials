@@ -1129,7 +1129,7 @@ class SecureInput:
 
     def finish(self, handle, notifier, ref, card: LinkCard, outcome: Outcome) -> None:
         try:
-            if card.kind == "macos_login_password":
+            if getattr(card, "kind", None) == "macos_login_password":
                 text = json.loads(self._native_result(label=card.label, target_profile=card.target_profile,
                                   outcome=outcome, request_id=handle.request_id))["note"]
             else:

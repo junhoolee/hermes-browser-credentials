@@ -7,6 +7,15 @@ from secure_input import native_auth
 from test_native_consumer import BoundBackend, scope, envelope, PUBLIC
 
 
+
+def _node_env(case):
+    """linkedom for the DOM fixture comes from ui/node_modules (npm ci in ui) or NODE_PATH."""
+    import os
+    from test_aside_native_auth import NODE_DEPS, NODE_PATHS
+    if not NODE_DEPS:
+        case.skipTest("linkedom not installed: run npm ci in ui")
+    return {**os.environ, "NODE_PATH": os.pathsep.join(NODE_PATHS)}
+
 class NativeHTTPTests(unittest.TestCase):
     def test_generated_webcrypto_submits_over_real_http_to_native_policy(self):
         import subprocess
@@ -74,7 +83,7 @@ class NativeHTTPTests(unittest.TestCase):
         probe = Probe()
         session = native_auth.prepare_native(scope(), backend=MacAXBackend(Origin(), probe=probe), capability="native-login-once")
         with NativeLink(session) as link:
-            proc = subprocess.run([shutil.which("node"), str(Path(__file__).parent/'helpers/native_consumer_browser.cjs')],
+            proc = subprocess.run([shutil.which("node"), str(Path(__file__).parent/'helpers/native_consumer_browser.cjs')], env=_node_env(self),
                 input=json.dumps(dict(page=PAGE, script=CLIENT_JS, url=link.url, origin=link.origin)), text=True,
                 capture_output=True, timeout=15)
             self.assertEqual(proc.returncode, 0, proc.stderr)
@@ -115,7 +124,7 @@ class NativeHTTPTests(unittest.TestCase):
         backend=BoundBackend()
         session=native_auth.prepare_native(scope(),backend=backend,capability="native-login-once")
         with NativeLink(session) as link:
-            proc=subprocess.run([shutil.which('node'),str(Path(__file__).parent/'helpers/native_consumer_browser.cjs')],
+            proc=subprocess.run([shutil.which('node'),str(Path(__file__).parent/'helpers/native_consumer_browser.cjs')],env=_node_env(self),
                 input=json.dumps(dict(page=PAGE,script=CLIENT_JS,url=link.url,origin=link.origin,failCancel=True)),
                 capture_output=True,text=True,timeout=15)
             self.assertEqual(proc.returncode,0,'cancel failure escaped generated page')

@@ -1,4 +1,4 @@
-"""Repair-2 offline generated-JS -> parser -> handler safety contract.
+"""Offline generated-JS -> parser -> handler safety contract.
 
 Only discovery, keychain values, link requests and cache cleanup are mocked.
 The checked-in React/linkedom fixture executes the actual generated JS. This
@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from secure_input import aside, native_auth, vault_unlock
+from secure_input import aside, native_auth, store_policy, vault_unlock
 import test_aside_native_auth as native_fixture
 
 
@@ -52,7 +52,7 @@ class UnknownAbortGeneratedTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory(prefix='repair2-unknown-handler-') as folder:
             prompt = Mock(side_effect=prompted)
-            svc = SimpleNamespace(hermes_root=lambda: folder, aside_unlock_prompt=prompt,
+            svc = SimpleNamespace(policy=lambda: store_policy.read_policy(None), hermes_root=lambda: folder, aside_unlock_prompt=prompt,
                                   session_profile=lambda: 'default', unlock_purpose=lambda p: p,
                                   requester=lambda _: {'type': 'agent'})
             with patch.object(aside, 'aside_bin', return_value='/not-executed'), \

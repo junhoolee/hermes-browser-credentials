@@ -12,7 +12,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from secure_input import aside, vault_unlock
+from secure_input import aside, store_policy, vault_unlock
 
 
 class NativeAuthTests(unittest.TestCase):
@@ -118,7 +118,9 @@ class NativeAuthTests(unittest.TestCase):
                         patch.object(aside, "check_state", side_effect=observations), \
                         patch.object(aside, "try_unlock") as inject:
                     result = json.loads(vault_unlock.unlock_aside(svc, purpose="Test mixed native mode"))
-                self.assertEqual(result["reason"], "native_input_unsupported")
+                # Every selected vault is resolved first: an unreadable one ends the call as unknown.
+                self.assertEqual(result["reason"], "aside_state_unknown" if "unknown" in states
+                                 else "native_input_unsupported")
                 svc.setting.assert_not_called()
                 svc.allow_list.assert_not_called()
                 svc.aside_unlock_prompt.assert_not_called()
@@ -142,7 +144,14 @@ class NativeAuthTests(unittest.TestCase):
         from secure_input import config
         from secure_input.spec import RequestSpec, SpecError
         from secure_input.plugin import REQUEST_SCHEMA
-        for kind in ("native_auth", "native_auth_required", "macos_login_password", "aside_native_unlock"):
+        # macos_login_password is a request kind only for the private Python entry (docs/native-delivery.md):
+        # the agent's request tool cannot name it, and a spec without the private captured capability is refused.
+        self.assertNotIn("macos_login_password", REQUEST_SCHEMA["parameters"]["properties"]["kind"]["enum"])
+        with self.assertRaises(SpecError) as exc:
+            RequestSpec(kind="macos_login_password", purpose="Test", label="Test", requester={},
+                        target_profile="default", profile_editable=False, hermes_root="/never-written")
+        self.assertIn(exc.exception.field, ("native_request", "requester"))
+        for kind in ("native_auth", "native_auth_required", "aside_native_unlock"):
             with self.subTest(kind=kind):
                 self.assertNotIn(kind, config.KINDS)
                 self.assertNotIn(kind, REQUEST_SCHEMA["parameters"]["properties"]["kind"]["enum"])
@@ -234,7 +243,8 @@ class NativeAuthTests(unittest.TestCase):
     def test_native_tool_audit_has_no_input_values_or_identity(self):
         from secure_input import audit
         vault = aside.Vault(id="1234abcd", profiles=(), account="sensitive@example.invalid")
-        svc = SimpleNamespace(hermes_root=lambda: "/never-written", session_profile=lambda: "default",
+        svc = SimpleNamespace(policy=lambda: store_policy.read_policy(None),
+                              hermes_root=lambda: "/never-written", session_profile=lambda: "default",
                               requester=lambda _: {"type": "agent"}, unlock_purpose=lambda p: p)
         with patch.object(aside, "aside_bin", return_value="/not-executed"), \
                 patch.object(aside, "app_running", return_value=True), \
