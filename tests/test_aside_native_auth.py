@@ -18,7 +18,7 @@ import unittest
 from unittest.mock import Mock, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from secure_input import aside
+from browser_credentials import aside
 
 AUTH = aside.POPUP_URL + '#/popup/authentication'
 SCREEN = Path(__file__).parent / 'helpers' / 'native_auth_screen.mjs'

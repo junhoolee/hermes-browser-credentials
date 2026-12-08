@@ -24,7 +24,7 @@ def _post_warnings(caplog, n_posts_svc, timeout=30.0):
 
 
 def test_refused_result_post_is_one_warning_without_the_text(world, caplog):
-    from secure_input import vault_unlock
+    from browser_credentials import vault_unlock
     caplog.set_level(logging.INFO)
     world.one_vault(locked=False)
     svc = world.svc(slack=False, post_ok=False)

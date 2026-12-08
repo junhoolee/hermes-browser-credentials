@@ -1,4 +1,4 @@
-"""A stand-in for ``secure_input.stores.keychain`` (plan appendix A.10, A.11), which card 1 builds.
+"""A stand-in for ``browser_credentials.stores.keychain`` (plan appendix A.10, A.11), which card 1 builds.
 
 The fake never touches the real keychain. It is configured by a JSON dict (in-process: :func:`make_module`;
 in a storage grandchild: the ``FAKE_KEYCHAIN_CONFIG`` environment variable read by the wrapper from
@@ -36,7 +36,7 @@ def _log(cfg: dict, fn: str, request: dict) -> None:
 
 
 def make_module(cfg: dict) -> types.ModuleType:
-    mod = types.ModuleType("secure_input.stores.keychain")
+    mod = types.ModuleType("browser_credentials.stores.keychain")
     mod.SECURITY_PATH = "/usr/bin/security"
     mod.calls = []
 
@@ -92,12 +92,12 @@ req = None
 if cfg.get("install", True):
     sys.path.insert(0, os.environ["FAKE_KEYCHAIN_HELPERS"])
     import fake_keychain
-    sys.modules["secure_input.stores.keychain"] = fake_keychain.make_module(cfg)
+    sys.modules["browser_credentials.stores.keychain"] = fake_keychain.make_module(cfg)
 else:  # "install": false stands for a missing keychain module (the real one must not run here: it calls security)
-    sys.modules["secure_input.stores.keychain"] = None
+    sys.modules["browser_credentials.stores.keychain"] = None
 sys.stdin = io.StringIO(data)
 data = None
-from secure_input import storage
+from browser_credentials import storage
 sys.exit(storage.main())
 """
 
@@ -138,14 +138,14 @@ def fake_security(folder: Path, db: Path) -> Path:
 
 
 def storage_python(folder: Path) -> Path:
-    """A ``python`` stand-in: the storage grandchild (``-m secure_input.storage``) runs with the fake keychain
+    """A ``python`` stand-in: the storage grandchild (``-m browser_credentials.storage``) runs with the fake keychain
     module installed and the sleeps of ``FAKE_KEYCHAIN_CONFIG``; anything else (the server) runs unchanged."""
     folder.mkdir(parents=True, exist_ok=True)
     wrapper = folder / "python-wrapper"
     wrapper.write_text("#!/bin/sh\n"
                        f"export FAKE_KEYCHAIN_HELPERS='{Path(__file__).resolve().parent}'\n"
                        "case \"$*\" in\n"
-                       f"  *secure_input.storage*) exec '{sys.executable}' -P -c '{BOOT}' ;;\n"
+                       f"  *browser_credentials.storage*) exec '{sys.executable}' -P -c '{BOOT}' ;;\n"
                        "esac\n"
                        f"exec '{sys.executable}' \"$@\"\n")
     wrapper.chmod(wrapper.stat().st_mode | stat.S_IXUSR)

@@ -5,7 +5,7 @@ starts another Python process (a driver, a stand-in parent) cannot be seen there
 the interpreter for its server: the stand-in reads the server's first stdin line (its config), writes the
 ``keychain_dir`` it was sent to a log, and starts the real server only when that folder is under ``allowed_root``.
 Otherwise it exits with code 3 before the server runs, so the real ``~/Library/Keychains`` is never opened even when
-the test fails. Anything other than ``-m secure_input.server`` runs unchanged.
+the test fails. Anything other than ``-m browser_credentials.server`` runs unchanged.
 """
 
 from __future__ import annotations
@@ -53,8 +53,8 @@ class _Stdin:
 
 
 sys.stdin = _Stdin(line, sys.stdin)
-sys.argv = ["secure_input.server"]
-runpy.run_module("secure_input.server", run_name="__main__", alter_sys=True)
+sys.argv = ["browser_credentials.server"]
+runpy.run_module("browser_credentials.server", run_name="__main__", alter_sys=True)
 '''
 
 
@@ -67,7 +67,7 @@ def guarded_python(folder: Path, allowed_root: Path) -> tuple[Path, Path]:
     wrapper = folder / "python-guarded"
     wrapper.write_text("#!/bin/sh\n"
                        "case \"$*\" in\n"
-                       f"  *secure_input.server*) exec '{sys.executable}' -P '{guard}' '{log}' '{allowed_root}' ;;\n"
+                       f"  *browser_credentials.server*) exec '{sys.executable}' -P '{guard}' '{log}' '{allowed_root}' ;;\n"
                        "esac\n"
                        f"exec '{sys.executable}' \"$@\"\n")
     wrapper.chmod(wrapper.stat().st_mode | stat.S_IXUSR)

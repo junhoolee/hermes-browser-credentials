@@ -16,7 +16,7 @@ export type RowVault = { value: string; onChange: (id: string) => void; error: b
 
 /** Initial on/off state of every row: what the server pre-selected; a fixed row is always on (A.6). */
 export function initialSelection(open: OpenResponse): StoreSelection {
-  const sel: StoreSelection = { env: false, hermes_vault: false, aside_vault: false, keychain: false }
+  const sel: StoreSelection = { env: false, hermes_vault: false, aside_vault: false, bitwarden: false, keychain: false }
   for (const r of open.target.stores) sel[r.store] = r.fixed || r.selected
   return sel
 }
@@ -82,7 +82,7 @@ export function StoreList({
   const anyOn = rows.some((r) => r.fixed || selection[r.store])
   // With the Aside row, every row puts its state under its name at phone width, so the two state words line up
   // (the vault row's long name wraps it there anyway). A list without that row keeps its layout.
-  const stackState = rows.some((r) => r.store === 'aside_vault')
+  const stackState = rows.some((r) => r.store === 'aside_vault' || r.store === 'bitwarden')
   return (
     <div
       role="group"
@@ -226,6 +226,11 @@ function StoreRowItem({
         </div>
 
         <div className="flex flex-col gap-0.5">
+          {STORES.description[row.store] && (
+            <span className="text-sm text-ink" data-testid="store-description">
+              {STORES.description[row.store]}
+            </span>
+          )}
           {keychainFile && (
             <>
               <span className="text-sm text-ink-muted">{STORES.keychainFileCaption}</span>

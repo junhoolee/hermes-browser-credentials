@@ -1,0 +1,7 @@
+<!doctype html><html lang=de><head><meta charset=utf-8><title>Beispiel-Anmeldung</title><script src="/common.js"></script></head><body>
+<form id=f><label>E-Mail-Adresse <input id=u type=email name=username autocomplete=username></label>
+<label>Passwort <input id=p type=password name=password autocomplete=current-password></label>
+<div id=err role=alert hidden></div><button type=submit>Anmelden</button></form>
+<div id=spin hidden role=progressbar aria-busy=true style="width:100px;height:10px;background:#ccc">Wird verarbeitet</div>
+<script>$('#f').onsubmit = (e) => { e.preventDefault(); hide('#f'); show('#spin'); };</script>
+</body></html>

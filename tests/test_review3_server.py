@@ -15,11 +15,11 @@ import time
 import pytest
 
 from helpers import fake_keychain
-from secure_input.launcher import PLUGIN_ROOT, Outcome, hermes_agent_dir
-from secure_input.lifecycle import Lifecycle
-from secure_input.notify import result_text
-from secure_input.plugin import SecureInput
-from secure_input.spec import RequestSpec
+from browser_credentials.launcher import PLUGIN_ROOT, Outcome, hermes_agent_dir
+from browser_credentials.lifecycle import Lifecycle
+from browser_credentials.notify import result_text
+from browser_credentials.plugin import BrowserCredentials
+from browser_credentials.spec import RequestSpec
 from test_lifecycle import FakeClock
 from test_notify import card
 from test_plugin import FakeCtx
@@ -31,7 +31,7 @@ SID = os.urandom(32)
 
 
 def _start_server(spec_dict, static_dir, fake_tailscale, tmp_path, monkeypatch, ttls):
-    """``python -m secure_input.server`` started the way the launcher does, with its stdout read end closed right
+    """``python -m browser_credentials.server`` started the way the launcher does, with its stdout read end closed right
     after the config line: the parent (gateway) died before it could read ``ready``."""
     python = fake_keychain.storage_python(tmp_path / "py")
     monkeypatch.setenv("FAKE_KEYCHAIN_CONFIG", json.dumps({"log": str(tmp_path / "keychain-calls.jsonl")}))
@@ -40,8 +40,8 @@ def _start_server(spec_dict, static_dir, fake_tailscale, tmp_path, monkeypatch, 
     env["PYTHONPATH"] = os.pathsep.join([str(PLUGIN_ROOT)] + ([str(agent_dir)] if agent_dir else []))
     env["PYTHONUNBUFFERED"] = "1"
     # as the launcher: the test keychain folder (never ~/Library/Keychains, conftest) is taken before the start
-    folder = __import__("secure_input.storage", fromlist=["x"]).child_keychain_dir()
-    proc = subprocess.Popen([sys.executable, "-P", "-m", "secure_input.server"], stdin=subprocess.PIPE,
+    folder = __import__("browser_credentials.storage", fromlist=["x"]).child_keychain_dir()
+    proc = subprocess.Popen([sys.executable, "-P", "-m", "browser_credentials.server"], stdin=subprocess.PIPE,
                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd=str(PLUGIN_ROOT))
     token = "r36OrphanToken0123456789abcdefghijklmnopq"
     cfg = {"spec": RequestSpec.from_dict(spec_dict()).to_dict(), "token": token, "request_id": os.urandom(16).hex(),
@@ -168,7 +168,7 @@ def test_r3_1_slack_text_for_submit_window_passed_is_unchanged():
 
 
 def _tool_note(status, meta, kind="api_key"):
-    out = SecureInput(FakeCtx(), interrupted=lambda: False).result(
+    out = BrowserCredentials(FakeCtx(), interrupted=lambda: False).result(
         kind=kind, label="Exa API key", target_profile="default", env_var="EXA_API_KEY",
         outcome=Outcome(status=status, meta=meta))
     return json.loads(out)["note"]
@@ -236,7 +236,7 @@ def test_n_1_failed_write_of_an_existing_item_is_main_touched(fake):
 
 # --- R3-3: a temporary keychain item may still hold the new value -----------------------------------------------
 
-from secure_input.server import _audit_row  # noqa: E402
+from browser_credentials.server import _audit_row  # noqa: E402
 
 TMP_SLACK = ("임시 키체인 항목에 이번에 넣은 값이 남아 있을 수 있습니다. "
              "Hermes가 도는 컴퓨터에서 README의 '남은 임시 키체인 항목' 절의 명령으로 확인해 지우세요.")

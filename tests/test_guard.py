@@ -7,7 +7,7 @@ from conftest import REAL_HERMES, RealHermesWrite
 
 def test_guard_blocks_writes_under_real_hermes():
     # The parent folder does not exist, so even an unguarded open could not create anything.
-    probe = REAL_HERMES / "secure-input-guard-probe-does-not-exist" / "x.txt"
+    probe = REAL_HERMES / "browser-credentials-guard-probe-does-not-exist" / "x.txt"
     assert not probe.parent.exists()
     with pytest.raises(RealHermesWrite):
         open(probe, "w")

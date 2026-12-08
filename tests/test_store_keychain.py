@@ -20,7 +20,7 @@ from pathlib import Path
 
 import pytest
 
-from secure_input.stores import keychain
+from browser_credentials.stores import keychain
 
 CANARY_PREFIX = "SECRET-" + "CANARY-"
 DEFAULT_KC = "/Users/fake/Library/Keychains/login.keychain-db"
@@ -367,7 +367,7 @@ _CURRENT: dict = {}
 def with_profile_file(f: Fake, home: Path, profile: str = "default") -> Fake:
     """``profile``'s keychain file there and open with its first password (state ``initial`` in ``home``), the
     place the plugin's own items go from now on (docs/protocol.md 8.4)."""
-    from secure_input.stores import keychain_file
+    from browser_credentials.stores import keychain_file
 
     f.unlisted_kc = f.make_keychain(profile)
     keychain_file.write_state(home, profile, "initial")
@@ -378,7 +378,7 @@ def make_fake(root: Path) -> Fake:
     """A fake whose profile ``PROFILE`` already has an open keychain file with its first password (state
     ``initial``), the place the plugin's own items go (docs/protocol.md 8.4). :func:`req` names that profile and
     folder; :func:`kc_kw` gives the module the fake's executable, keychain folder and lock probe."""
-    from secure_input.stores import keychain_file
+    from browser_credentials.stores import keychain_file
 
     f = Fake(root)
     f.unlisted_kc = f.make_keychain()
@@ -1005,7 +1005,7 @@ def test_request_extra_keys_are_ignored(fake):
 
 def test_default_executable_is_usr_bin_security_and_not_changed_by_environment(fake, monkeypatch):
     monkeypatch.setenv("SECURITY_PATH", str(fake.path))
-    monkeypatch.setenv("HERMES_SECURE_INPUT_SECURITY_PATH", str(fake.path))
+    monkeypatch.setenv("HERMES_BROWSER_CREDENTIALS_SECURITY_PATH", str(fake.path))
     monkeypatch.setenv("PATH", str(fake.root) + os.pathsep + os.environ.get("PATH", ""))
     mod = importlib.reload(keychain)
     try:

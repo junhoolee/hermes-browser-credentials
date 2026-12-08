@@ -39,8 +39,8 @@ function loginOpen(choices = [WORK], selected: string | null = null): OpenRespon
 }
 
 describe('types and the open reply', () => {
-  it('the Aside vault row sits between Hermes vault and the keychain', () => {
-    expect(STORE_NAMES).toEqual(['env', 'hermes_vault', 'aside_vault', 'keychain'])
+  it('the Aside vault and Bitwarden rows sit between Hermes vault and the keychain', () => {
+    expect(STORE_NAMES).toEqual(['env', 'hermes_vault', 'aside_vault', 'bitwarden', 'keychain'])
   })
 
   it('a login with an Aside row starts as the server pre-selected it, and sends only the rows turned on', () => {

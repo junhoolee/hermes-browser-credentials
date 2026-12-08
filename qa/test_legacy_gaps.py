@@ -15,10 +15,10 @@ from unittest.mock import patch
 
 ROOT = Path(os.environ.get('QA_REPO', Path(__file__).resolve().parents[1])).resolve()
 sys.path[:0] = [str(ROOT), str(ROOT / 'tests')]
-from secure_input import native_auth
-from secure_input.native_ax import MacAXBackend
-from secure_input.native_consumer import Scope
-from secure_input.native_http import CLIENT_JS, NativeLink, PAGE
+from browser_credentials import native_auth
+from browser_credentials.native_ax import MacAXBackend
+from browser_credentials.native_consumer import Scope
+from browser_credentials.native_http import CLIENT_JS, NativeLink, PAGE
 from test_native_consumer import PUBLIC, scope
 from test_native_consumer_ax import Origin, Probe
 import importlib.util

@@ -13,7 +13,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from secure_input.launcher import Outcome
+from browser_credentials.launcher import Outcome
 
 from test_review3_disclosure import CANARY_ACCOUNT, END_STATES, LISTED, kc_row, listed_spec
 from test_plugin_stores import svc_factory  # noqa: F401 - fixture

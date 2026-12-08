@@ -16,8 +16,8 @@ from pathlib import Path
 
 import pytest
 
-from secure_input.stores import keychain
-from secure_input.stores import keychain_file as kf
+from browser_credentials.stores import keychain
+from browser_credentials.stores import keychain_file as kf
 
 SECURITY = "/usr/bin/security"
 pytestmark = pytest.mark.skipif(sys.platform != "darwin" or not os.path.exists(SECURITY),

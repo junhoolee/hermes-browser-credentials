@@ -9,7 +9,7 @@ import threading
 
 import pytest
 
-from secure_input.spec import RequestSpec
+from browser_credentials.spec import RequestSpec
 from test_lifecycle import FakeClock
 from test_server_app import Harness
 from test_server_stores import audit

@@ -1,18 +1,18 @@
-"""Shared input checks (secure_input/validation.py): one-line values and writable env names."""
+"""Shared input checks (browser_credentials/validation.py): one-line values and writable env names."""
 
 from __future__ import annotations
 
 import pytest
 
-from secure_input.validation import check_env_var_name, is_clean_single_line
+from browser_credentials.validation import check_env_var_name, is_clean_single_line
 
 # security-review S-2: str.splitlines() breaks on these, and a later .env read would split the value.
 LINE_BREAKERS = ["\u2028", "\u2029", "\u0085", "\u000b", "\u000c", "\u001c", "\u001d", "\u001e"]
 
 # security-review S-1: names the core writer refuses, plus names the plugin itself reads.
 REFUSED_NAMES = ["HERMES_YOLO_MODE", "HERMES_REDACT_SECRETS", "DYLD_INSERT_LIBRARIES", "PATH", "PYTHONPATH",
-                 "NODE_OPTIONS", "GIT_SSH_COMMAND", "BASH_ENV", "HERMES_HOME", "SECURE_INPUT_TAILSCALE_BIN",
-                 "SECURE_INPUT_HERMES_AGENT_DIR"]
+                 "NODE_OPTIONS", "GIT_SSH_COMMAND", "BASH_ENV", "HERMES_HOME", "BROWSER_CREDENTIALS_TAILSCALE_BIN",
+                 "BROWSER_CREDENTIALS_HERMES_AGENT_DIR"]
 
 
 @pytest.mark.parametrize("ch", LINE_BREAKERS + ["\n", "\r", "\x00", "\t", "\x7f"])

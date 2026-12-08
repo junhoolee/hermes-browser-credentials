@@ -1,0 +1,17 @@
+<!doctype html><html lang=ja><head><meta charset=utf-8><title>ログインの例</title><script src="/common.js"></script></head><body>
+<form id=f><label>メールアドレス <input id=u type=email name=username autocomplete=username></label>
+<label>パスワード <input id=p type=password name=password autocomplete=current-password></label>
+<div id=err role=alert hidden></div><button type=submit>ログイン</button></form>
+<div id=expired hidden role=dialog aria-modal=true><h2>パスワードの変更</h2><p>パスワードを長い間変更していません。パスワードを変更してください。</p>
+<label>現在のパスワード <input id=old type=password name=old_password autocomplete=current-password></label>
+<label>新しいパスワード <input id=new1 type=password name=new_password autocomplete=new-password></label>
+<label>新しいパスワード(確認) <input id=new2 type=password name=new_password_confirm autocomplete=new-password></label>
+<button id=save type=button>保存</button> <button id=later type=button>後で変更</button> <button id=cancel type=button>キャンセル</button></div>
+<script>$('#f').onsubmit = async (e) => { e.preventDefault();
+  if (await post('login', {identifier: $('#u').value, password: $('#p').value})) show('#expired'); else fail(); };
+// "Change later" sends the sign-in again with what is left in the login form's password field.
+$('#later').onclick = async () => { if (!$('#p').value) { fail('パスワードを入力してください。'); return; }
+  if (await post('later', {identifier: $('#u').value, password: $('#p').value})) home(); else fail(); };
+$('#cancel').onclick = () => { hide('#expired'); };
+$('#save').onclick = () => { fail('新しいパスワードを入力してください。'); };</script>
+</body></html>

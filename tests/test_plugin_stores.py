@@ -16,10 +16,10 @@ import pytest
 
 from helpers import fake_keychain
 from helpers.browser_client import BrowserClient
-from secure_input import plugin as plugin_mod
-from secure_input.notify import SlackNotifier, SlackTarget, TextNotifier
-from secure_input.plugin import SecureInput
-from secure_input.serve import ServeManager
+from browser_credentials import plugin as plugin_mod
+from browser_credentials.notify import SlackNotifier, SlackTarget, TextNotifier
+from browser_credentials.plugin import BrowserCredentials
+from browser_credentials.serve import ServeManager
 
 from test_plugin import FakeCtx, FakeSlack, everything_sent, live_handle, run_bg
 
@@ -45,7 +45,7 @@ def svc_factory(hermes_root, static_dir, fake_tailscale, tmp_path, monkeypatch):
         monkeypatch.setenv("FAKE_KEYCHAIN_CONFIG", json.dumps(keychain or {}))
         ctx = FakeCtx(profile)
         fake = FakeSlack()
-        svc = SecureInput(ctx, notifier_factory=lambda c: SlackNotifier(SlackTarget("C1", "1795.1", fake),
+        svc = BrowserCredentials(ctx, notifier_factory=lambda c: SlackNotifier(SlackTarget("C1", "1795.1", fake),
                                                                         TextNotifier(c.post_message)),
                           hermes_root=lambda: str(hermes_root), settings=settings_with(items),
                           start_kwargs={"static_dir": static_dir, "python": str(python),
@@ -140,7 +140,7 @@ def test_bad_stores_argument_creates_no_request(svc_factory, stores):
 # --- plan 2.2, 3.2 rule 2: the tool description carries the allow list -----------------------------------------
 
 def schema_of(items):
-    return SecureInput(FakeCtx(), settings=settings_with(items)).request_schema()
+    return BrowserCredentials(FakeCtx(), settings=settings_with(items)).request_schema()
 
 
 def test_description_lists_id_label_used_by_and_never_service_or_account():
@@ -179,7 +179,7 @@ def test_schema_has_kind_secret_stores_and_keychain_item_but_no_service_account_
     props = schema["parameters"]["properties"]
     assert props["kind"]["enum"] == ["api_key", "login", "secret", "keychain_password"]
     item = props["stores"]["items"]
-    assert item["properties"]["store"]["enum"] == ["env", "hermes_vault", "aside_vault", "keychain"]
+    assert item["properties"]["store"]["enum"] == ["env", "hermes_vault", "aside_vault", "bitwarden", "keychain"]
     assert set(item["properties"]) == {"store", "reason", "needed"}
     assert not {"service", "account", "locked", "lock", "required_stores"} & set(props)
     d = schema["description"]
@@ -215,9 +215,9 @@ def test_register_uses_the_description_built_from_settings(monkeypatch, hermes_r
 
     ctx = Ctx()
     plugin_mod.register(ctx)
-    prop = ctx.tools["secure_input_request"]["parameters"]["properties"]["keychain_item"]["description"]
+    prop = ctx.tools["browser_credentials_request"]["parameters"]["properties"]["keychain_item"]["description"]
     assert "`example-cred`" in prop
-    assert "secret <keychain_item>" in ctx.commands["secure-input"]["args_hint"]
+    assert "secret <keychain_item>" in ctx.commands["browser-credentials"]["args_hint"]
 
 
 # --- results and notes (plan 5.3, appendix A.12, A.13) against a real server + fake keychain ------------------
@@ -353,7 +353,7 @@ def test_server_dying_without_done_says_result_unknown_in_tool_and_slack(svc_fac
     assert "저장 여부를 확인하지 못했습니다." in svc.fake_slack.calls[-1][1]["text"]
 
 
-# --- /secure-input secret and key (plan 7.1, 7.3) ---------------------------------------------------------------
+# --- /browser-credentials secret and key (plan 7.1, 7.3) ---------------------------------------------------------------
 
 def command_refused(svc, raw):
     out = svc.command(raw, session_key="sk", platform="slack")
@@ -416,7 +416,7 @@ def test_command_key_opens_with_env_only_preselected(svc_factory):
 
 from types import SimpleNamespace  # noqa: E402
 
-from secure_input.launcher import Outcome, cancel_grace_s  # noqa: E402
+from browser_credentials.launcher import Outcome, cancel_grace_s  # noqa: E402
 
 PARENT_WAIT = {"api_key": 400.0, "login": 400.0, "secret": 390.0, "otp_code": 370.0}
 CANCEL_WAIT = {"api_key": 35.0, "login": 35.0, "secret": 25.0, "otp_code": 5.0}
@@ -452,7 +452,7 @@ def test_parent_wait_and_cancel_wait_per_kind(kind):
 def test_tool_wait_gives_up_after_the_kind_budget_and_cancels_without_grace(kind, monkeypatch):
     clock = {"now": 1000.0}
     monkeypatch.setattr(plugin_mod.time, "monotonic", lambda: clock["now"])
-    svc = SecureInput(FakeCtx(), interrupted=lambda: False)
+    svc = BrowserCredentials(FakeCtx(), interrupted=lambda: False)
     h = ClockHandle(kind, clock)
     out = svc.wait(h)
     assert out.status == "cancelled"
@@ -462,7 +462,7 @@ def test_tool_wait_gives_up_after_the_kind_budget_and_cancels_without_grace(kind
 
 
 def test_interrupt_cancel_and_unload_cancel_pass_no_grace(monkeypatch):
-    svc = SecureInput(FakeCtx(), interrupted=lambda: True)
+    svc = BrowserCredentials(FakeCtx(), interrupted=lambda: True)
     h = ClockHandle("secret", {"now": 0.0})
     svc.wait(h)
     assert h.cancel_args[0][:2] == ((), {})
@@ -496,7 +496,7 @@ def test_command_waits_the_kind_budget_then_cancels_without_grace(raw, kind, her
             self.updates.append(text)
 
     note = Notifier()
-    svc = SecureInput(FakeCtx(), start=start, notifier_factory=lambda c: note, hermes_root=lambda: str(hermes_root),
+    svc = BrowserCredentials(FakeCtx(), start=start, notifier_factory=lambda c: note, hermes_root=lambda: str(hermes_root),
                       start_kwargs={"serve": ServeManager(bin=str(fake_tailscale.bin))}, settings=settings_with([]))
     assert "입력 링크를 보냈습니다" in svc.command(raw)
     end = time.monotonic() + 10

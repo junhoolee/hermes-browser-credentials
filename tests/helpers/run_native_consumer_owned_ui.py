@@ -16,11 +16,11 @@ import time
 import urllib.request
 
 sys.path[:0] = [str(Path(__file__).resolve().parents[2]), str(Path(__file__).resolve().parents[1])]
-from secure_input.native_auth import prepare_native
-from secure_input.native_ax import MacAXBackend
-from secure_input.native_ax_bridge import AXProbe
-from secure_input.native_consumer import Scope
-from secure_input.native_http import NativeLink, CLIENT_JS
+from browser_credentials.native_auth import prepare_native
+from browser_credentials.native_ax import MacAXBackend
+from browser_credentials.native_ax_bridge import AXProbe
+from browser_credentials.native_consumer import Scope
+from browser_credentials.native_http import NativeLink, CLIENT_JS
 from test_native_consumer import envelope, PUBLIC
 
 

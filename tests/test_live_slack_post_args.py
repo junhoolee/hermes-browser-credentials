@@ -20,21 +20,21 @@ def load():
 
 
 def test_without_channel_and_thread_prints_usage_and_fails():
-    env = {k: v for k, v in os.environ.items() if not k.startswith("SECURE_INPUT_TEST_SLACK_")}
+    env = {k: v for k, v in os.environ.items() if not k.startswith("BROWSER_CREDENTIALS_TEST_SLACK_")}
     proc = subprocess.run([sys.executable, str(SCRIPT)], capture_output=True, text=True, env=env, timeout=60)
     assert proc.returncode != 0
     msg = proc.stdout + proc.stderr
-    assert "SECURE_INPUT_TEST_SLACK_CHANNEL" in msg and "SECURE_INPUT_TEST_SLACK_THREAD_TS" in msg
+    assert "BROWSER_CREDENTIALS_TEST_SLACK_CHANNEL" in msg and "BROWSER_CREDENTIALS_TEST_SLACK_THREAD_TS" in msg
 
 
 def test_channel_and_thread_come_from_env():
     mod = load()
-    args = mod.parse_args([], {"SECURE_INPUT_TEST_SLACK_CHANNEL": "CTEST", "SECURE_INPUT_TEST_SLACK_THREAD_TS": "1.2"})
+    args = mod.parse_args([], {"BROWSER_CREDENTIALS_TEST_SLACK_CHANNEL": "CTEST", "BROWSER_CREDENTIALS_TEST_SLACK_THREAD_TS": "1.2"})
     assert (args.channel, args.thread) == ("CTEST", "1.2")
 
 
 def test_args_win_over_env():
     mod = load()
     args = mod.parse_args(["--channel", "CARG", "--thread", "3.4"],
-                          {"SECURE_INPUT_TEST_SLACK_CHANNEL": "CTEST", "SECURE_INPUT_TEST_SLACK_THREAD_TS": "1.2"})
+                          {"BROWSER_CREDENTIALS_TEST_SLACK_CHANNEL": "CTEST", "BROWSER_CREDENTIALS_TEST_SLACK_THREAD_TS": "1.2"})
     assert (args.channel, args.thread) == ("CARG", "3.4")

@@ -16,11 +16,11 @@ import pytest
 
 from conftest import FAKE_DNS
 from helpers.browser_client import BrowserClient
-from secure_input import plugin as plugin_mod
-from secure_input.notify import SlackNotifier, SlackTarget, TextNotifier
-from secure_input.plugin import (BLOCK_CODE_MESSAGE, BLOCK_SAVE_LOGIN_MESSAGE, ENTER_CODE_SCHEMA, REQUEST_SCHEMA,
-                                 SecureInput)
-from secure_input.serve import ServeManager
+from browser_credentials import plugin as plugin_mod
+from browser_credentials.notify import SlackNotifier, SlackTarget, TextNotifier
+from browser_credentials.plugin import (BLOCK_CODE_MESSAGE, BLOCK_SAVE_LOGIN_MESSAGE, ENTER_CODE_SCHEMA, REQUEST_SCHEMA,
+                                 BrowserCredentials)
+from browser_credentials.serve import ServeManager
 
 
 class FakeHandle:
@@ -33,7 +33,7 @@ class FakeHandle:
 
 
 class FakeCtx:
-    plugin_id = "secure-input"
+    plugin_id = "browser-credentials"
 
     def __init__(self, profile="default", post_ok=True):
         self.profile_name = profile
@@ -78,7 +78,7 @@ def env(hermes_root, static_dir, fake_tailscale, monkeypatch):
         fake = FakeSlack()
         factory = ((lambda c: SlackNotifier(SlackTarget("C1", "1795.1", fake), TextNotifier(c.post_message)))
                    if slack else (lambda c: TextNotifier(c.post_message)))
-        svc = SecureInput(ctx, notifier_factory=factory, hermes_root=lambda: str(hermes_root),
+        svc = BrowserCredentials(ctx, notifier_factory=factory, hermes_root=lambda: str(hermes_root),
                           start_kwargs={"static_dir": static_dir, "serve": ServeManager(bin=str(fake_tailscale.bin))},
                           **kw)
         svc.fake_slack = fake
@@ -112,7 +112,7 @@ def make_plugin(hermes_root, static_dir, ts, settings=None, start=None):
     """A plugin with fixed ``settings`` (key -> value), a fake Slack thread and the fake ``tailscale`` ``ts``."""
     values = dict(settings or {})
     kw = {"start": start} if start else {}
-    return SecureInput(
+    return BrowserCredentials(
         FakeCtx(), notifier_factory=lambda c: SlackNotifier(SlackTarget("C1", "1795.1", FakeSlack()),
                                                             TextNotifier(c.post_message)),
         hermes_root=lambda: str(hermes_root), settings=lambda key, default: values.get(key, default),
@@ -144,7 +144,7 @@ def everything_sent(svc, results):
 
 def test_request_description_names_three_blocked_cases_and_no_chat():
     d = REQUEST_SCHEMA["description"]
-    for needle in ("no saved login", "one-time code", "API key", "secure_input_enter_code",
+    for needle in ("no saved login", "one-time code", "API key", "browser_credentials_enter_code",
                    "사용자에게 채팅으로 비밀번호, API 키, 인증 코드를 물어보지 말고 이 도구를 쓴다",
                    "SSH 안내", "결과에는 값이 없다"):
         assert needle in d
@@ -193,7 +193,7 @@ def test_missing_profile_creates_no_request(env, hermes_root, fake_tailscale):
 
 
 @pytest.mark.parametrize("args,needle", [
-    ({"kind": "otp_code", "purpose": "p", "label": "l"}, "secure_input_enter_code"),
+    ({"kind": "otp_code", "purpose": "p", "label": "l"}, "browser_credentials_enter_code"),
     ({"kind": "api_key", "purpose": "p", "label": "l", "env_var": "lower"}, "env_var"),
     ({"kind": "login", "purpose": "p", "label": "l", "origin": "http://x.example.com"}, "origin"),
     ({"kind": "api_key", "purpose": "", "label": "l", "env_var": "A"}, "purpose"),
@@ -224,7 +224,7 @@ def test_login_saved_with_user_profile_switch(env, hermes_root, canary):
     assert any((hermes_root / "profiles" / "worker" / "vault").rglob("*"))
     # Slack: one post with the button, then one update without it
     (m1, post), (m2, upd) = svc.fake_slack.calls
-    assert m1 == "chat_postMessage" and post["blocks"][-1]["elements"][0]["action_id"] == "secure_input_open"
+    assert m1 == "chat_postMessage" and post["blocks"][-1]["elements"][0]["action_id"] == "browser_credentials_open"
     assert m2 == "chat_update" and "actions" not in json.dumps(upd["blocks"]) and "저장 완료" in upd["text"]
     assert post["thread_ts"] == "1795.1" and FAKE_DNS in post["text"]
     # Saved in another profile than this session's: the session cannot read that vault, so no fill instruction.
@@ -244,7 +244,7 @@ def test_login_saved_in_session_profile_keeps_fill_note(env, hermes_root, canary
     res = json.loads(box["r"])
     assert res["status"] == "saved" and res["target_profile"] == "default"
     assert res["note"] == plugin_mod.VAULT_NOTE.format(profile="default")
-    assert "secure_input_login handle=" in res["note"] and "로그인을 시도하지 말고" not in res["note"]
+    assert "browser_credentials_login handle=" in res["note"] and "로그인을 시도하지 말고" not in res["note"]
     sent = everything_sent(svc, [box["r"]])
     assert canary not in sent and ident not in sent
 
@@ -406,7 +406,7 @@ def test_hook_blocks_every_core_enter_code_save_login_and_fill(env):
     assert svc.pre_tool_call(tool_name="browser_vault", args={"action": "enter_code", "handle": "  "})["action"] == "block"
     with_handle = svc.pre_tool_call(tool_name="browser_vault", args={"action": "enter_code", "handle": "v1"})
     assert with_handle == {"action": "block", "message": BLOCK_CODE_MESSAGE}
-    assert "secure_input_enter_code" in BLOCK_CODE_MESSAGE and "handle" in BLOCK_CODE_MESSAGE
+    assert "browser_credentials_enter_code" in BLOCK_CODE_MESSAGE and "handle" in BLOCK_CODE_MESSAGE
     assert "enter_code without a handle" not in BLOCK_CODE_MESSAGE
     assert "with or without a handle" in BLOCK_CODE_MESSAGE
     assert svc.pre_tool_call(tool_name="browser_vault", args={"action": "fill", "handle": "v1"})["action"] == "block"
@@ -414,7 +414,7 @@ def test_hook_blocks_every_core_enter_code_save_login_and_fill(env):
     assert svc.pre_tool_call(tool_name="terminal", args={"command": "enter_code"}) is None
     blocked = svc.pre_tool_call(tool_name="browser_vault", args={"action": "save_login"})
     assert blocked == {"action": "block", "message": BLOCK_SAVE_LOGIN_MESSAGE}
-    assert "secure_input_request" in blocked["message"] and "kind='login'" in blocked["message"]
+    assert "browser_credentials_request" in blocked["message"] and "kind='login'" in blocked["message"]
     assert "follow the note" in blocked["message"]
 
 

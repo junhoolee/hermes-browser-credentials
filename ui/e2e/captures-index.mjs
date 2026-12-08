@@ -57,13 +57,13 @@ for (const f of files) {
 const order = Object.keys(SCREENS)
 rows.sort((a, b) => order.indexOf(a.screen) - order.indexOf(b.screen) || a.view.localeCompare(b.view) || a.mode.localeCompare(b.mode))
 
-// The commit whose build (secure_input/static) was captured: HEAD when this runs right after the captures.
+// The commit whose build (browser_credentials/static) was captured: HEAD when this runs right after the captures.
 const commit = process.env.CAPTURE_COMMIT ?? execFileSync('git', ['rev-parse', 'HEAD'], { encoding: 'utf8' }).trim()
 const md = [
   '# 캡처 목록',
   '',
   '`cd ui && npm run screenshots` 뒤 `node e2e/captures-index.mjs`가 이 파일을 만든다.',
-  `찍은 커밋은 \`${commit}\`이다. 그 커밋의 빌드 결과(\`secure_input/static\`)를 찍었다.`,
+  `찍은 커밋은 \`${commit}\`이다. 그 커밋의 빌드 결과(\`browser_credentials/static\`)를 찍었다.`,
   '뷰포트는 휴대폰 세로 390x844(`chromium-mobile`)와 PC 1280x800(`chromium-desktop`)이다.',
   '캡처는 가짜 서버(`e2e/harness.ts`, 시나리오 `e2e/fixtures.json`)로 찍었다. 저장 중, 일부만 저장, 결과 확인 못 함 같은 상태를 정해진 대로 만들기 위해서다.',
   '넣은 값은 모두 가짜(`SECRET-CANARY-...`)다. 모든 캡처는 첫 제목부터 마지막 버튼까지 담은 전체 페이지 캡처다.',

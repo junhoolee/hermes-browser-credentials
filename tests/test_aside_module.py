@@ -1,7 +1,7 @@
-"""``secure_input.aside``: the shared Aside part (docs/protocol.md 11.9).
+"""``browser_credentials.aside``: the shared Aside part (docs/protocol.md 11.9).
 
 Everything runs against the fake ``aside`` of ``helpers.fake_aside`` and fake Aside folders under the test's
-temporary folder (``SECURE_INPUT_ASIDE_*``). No test starts the real Aside.
+temporary folder (``BROWSER_CREDENTIALS_ASIDE_*``). No test starts the real Aside.
 """
 
 from __future__ import annotations
@@ -15,7 +15,7 @@ import time
 import pytest
 
 from helpers.fake_aside import make_fake_aside
-from secure_input import aside
+from browser_credentials import aside
 
 PWM_A = "example-pwm-account-a-0001"
 PWM_B = "example-pwm-account-b-0002"
@@ -103,9 +103,9 @@ def test_outward_shapes_carry_no_real_id(fake):
 
 def test_binary_comes_from_the_setting_variable_then_path(fake, monkeypatch, tmp_path):
     assert aside.aside_bin() == str(fake.bin)
-    monkeypatch.setenv("SECURE_INPUT_ASIDE_BIN", str(tmp_path / "nothing-here"))
+    monkeypatch.setenv("BROWSER_CREDENTIALS_ASIDE_BIN", str(tmp_path / "nothing-here"))
     assert aside.aside_bin() is None
-    monkeypatch.delenv("SECURE_INPUT_ASIDE_BIN")
+    monkeypatch.delenv("BROWSER_CREDENTIALS_ASIDE_BIN")
     monkeypatch.setenv("PATH", f"{fake.folder}:/usr/bin:/bin")
     assert aside.aside_bin() == str(fake.bin)
     monkeypatch.setenv("PATH", "/usr/bin:/bin")

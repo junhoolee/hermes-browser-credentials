@@ -14,7 +14,7 @@ const ASIDE_WORDS = [
 ]
 
 /** Command lines, option flags, tool and argument names of the plugin and of Hermes: none may reach the screen. */
-const TOOLISH = /secure_input_|\/secure-input|secure-input |--[a-z]|browser_vault|overwrite=|target=|\bbw\b|\baside (repl|host)|aside_vault|`aside`/
+const TOOLISH = /browser_credentials_|\/browser-credentials|browser-credentials |--[a-z]|browser_vault|overwrite=|target=|\bbw\b|\baside (repl|host)|aside_vault|`aside`/
 
 function allNewCopy(): string {
   return JSON.stringify([UNLOCK, ASIDE, ASIDE_WORDS.map((w) => REASON_TEXT[w]), STORE_NAME.aside_vault, KIND_NAME])

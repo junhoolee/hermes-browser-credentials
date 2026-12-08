@@ -10,8 +10,8 @@ import json
 
 import pytest
 
-from secure_input.stores import keychain
-from secure_input.stores import keychain_file as kf
+from browser_credentials.stores import keychain
+from browser_credentials.stores import keychain_file as kf
 
 from test_store_keychain import ACCT, DEFAULT_KC, PROFILE, REQ_ID, SVC, TMP_SVC, Fake, canary
 

@@ -1,12 +1,12 @@
-"""``/secure-input log <사이트>`` (criterion 3-4): the last 20 uses of one site, newest first, straight from the command
+"""``/browser-credentials log <사이트>`` (criterion 3-4): the last 20 uses of one site, newest first, straight from the command
 handler (no model)."""
 
 from __future__ import annotations
 
 import pytest
 
-from secure_input import command, usage
-from secure_input.command import CommandError, parse_command
+from browser_credentials import command, usage
+from browser_credentials.command import CommandError, parse_command
 from test_inventory import _slack_format
 from test_usage import NOW, SITE, use_line, write_log
 
@@ -29,8 +29,8 @@ def test_the_command_wants_exactly_one_site(raw):
 
 
 def test_usage_and_hint_name_the_log_command():
-    assert "/secure-input log [<사이트>]" in command.USAGE
-    from secure_input import plugin as plugin_mod
+    assert "/browser-credentials log [<사이트>]" in command.USAGE
+    from browser_credentials import plugin as plugin_mod
     assert "log [<사이트>]" in plugin_mod.COMMAND_ARGS_HINT
 
 
@@ -121,12 +121,19 @@ def test_the_log_text_survives_the_slack_adapter(hermes_root):
 
 
 def test_the_command_answers_from_the_handler(hermes_root, monkeypatch):
-    from secure_input.plugin import SecureInput
+    from browser_credentials.plugin import BrowserCredentials
     from test_plugin import FakeCtx
 
     write_log(hermes_root, [use_line(1)])
     monkeypatch.setattr(usage, "_now", lambda: NOW)
-    svc = SecureInput(FakeCtx("default"), hermes_root=lambda: str(hermes_root))
+    svc = BrowserCredentials(FakeCtx("default"), hermes_root=lambda: str(hermes_root))
     out = svc.command("log login.example.invalid", platform="slack")
     assert out.startswith(f"`{HOST}` 로그인 사용 기록(프로필 default)") and "성공" in out
     assert svc.ctx.dispatched == []  # nothing else was called
+
+
+def test_a_0_8_line_with_device_approval_still_reads():
+    """0.9.0's login tool never writes device_approval, but a log kept from 0.8.x holds such lines."""
+    from browser_credentials import login_flow
+    assert "device_approval" not in login_flow.HUMAN_CHECKS
+    assert usage.result_text({"outcome": "needs_human", "human_check": "device_approval"}) == "사람 확인 필요(휴대폰 승인)"

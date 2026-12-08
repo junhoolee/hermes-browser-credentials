@@ -6,7 +6,7 @@
 
 import { b64urlDecode, b64urlEncode } from './b64'
 
-export const HKDF_INFO = 'hermes-secure-input/v1/submit'
+export const HKDF_INFO = 'hermes-browser-credentials/v1/submit'
 
 /** Protocol version 2 (plan appendix A). HKDF_INFO keeps its v1 text on purpose (A.1). */
 export const PROTOCOL_VERSION = 2

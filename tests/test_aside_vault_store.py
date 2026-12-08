@@ -17,9 +17,9 @@ from pathlib import Path
 import pytest
 
 from helpers.fake_aside import make_fake_aside
-from secure_input import aside
-from secure_input.stores import aside_vault
-from secure_input.stores.base import ROW_FIELDS, make_row
+from browser_credentials import aside
+from browser_credentials.stores import aside_vault
+from browser_credentials.stores.base import ROW_FIELDS, make_row
 
 PWM_A = "example-pwm-account-a-0001"
 PWM_B = "example-pwm-account-b-0002"
@@ -90,7 +90,7 @@ def test_preflight_is_available_without_opening_the_vault_screen(fake, tmp_path)
 
 @pytest.mark.parametrize("setup, word", [
     (lambda f, mp: f.set_running(False), "aside_not_running"),
-    (lambda f, mp: mp.setenv("SECURE_INPUT_ASIDE_BIN", str(f.folder / "missing")), "aside_not_found"),
+    (lambda f, mp: mp.setenv("BROWSER_CREDENTIALS_ASIDE_BIN", str(f.folder / "missing")), "aside_not_found"),
     (lambda f, mp: f.remove_files(), "no_vault_account"),
 ])
 def test_preflight_unavailable_words(fake, monkeypatch, setup, word):
@@ -120,18 +120,25 @@ def test_add_when_the_host_has_no_item(fake, tmp_path, otp):
     assert (item["title"], item["user"], item["pw"], item["url"]) == (LABEL, v["identifier"], v["password"], ORIGIN)
     assert item["otp"] == (v["otp"] if otp else "")
     (call,) = saves(fake)
-    assert call["search"] is None and call["action"] == "add"  # no item for the host: the list is not searched
+    assert call["candidates"] == 0 and call["opened"] == 0 and call["action"] == "add"  # no item for the host
     assert fake.items(PWM_B) == []
 
 
-def test_add_after_a_search_with_only_other_ids(fake, tmp_path):
+def test_add_after_reading_the_host_items_with_only_other_ids(fake, tmp_path):
     v = values()
     fake.add_item(PWM_A, title="example-old", user="someone-else@example.invalid", password="old-" + "x" * 8,
                   host=HOST)
     row = row_of(aside_vault.save(req(tmp_path, v)))
     assert row["saved"] is True and row["replaced"] is False
     (call,) = saves(fake)
-    assert call["search"] == HOST and call["action"] == "add"
+    assert call["candidates"] == 1 and call["opened"] == 1 and call["action"] == "add"
+
+
+def test_a_vault_screen_of_another_structure_stops_before_writing(fake, tmp_path):
+    fake.set_save_mode(0, "screen_changed")
+    row = row_of(aside_vault.save(req(tmp_path, values())))
+    assert (row["saved"], row["error"]) == (False, "screen_changed")
+    assert writes(fake) == [] and fake.items(PWM_A) == []
 
 
 # --- 5. edit -----------------------------------------------------------------------------------------------
@@ -178,9 +185,9 @@ def test_a_longer_id_is_not_the_same_id(fake, tmp_path):
     assert [x["type"] for x in writes(fake)] == ["item_created"]
 
 
-# --- 6b. F2: the search lists other sites' items too; only rows whose item has a website of THIS host count ---
+# --- 6b. F2: only the host's items (ids from the index) are opened; another site's item with the id never counts --
 
-OTHER_H = "example-other-user"  # the id of the host's other item: it makes the page count 1, so the list is searched
+OTHER_H = "example-other-user"  # the user of the host's other item: it is opened as a candidate and does not count
 
 
 def _with_host_item(fake):
@@ -253,7 +260,7 @@ def test_host_items_with_the_id_still_refuse_with_another_site_listed(fake, tmp_
 def test_a_candidate_whose_address_cannot_be_read_stops_without_writing(fake, tmp_path):
     v = dict(values(), identifier=f"me@{HOST}")
     _with_host_item(fake)
-    _other_site(fake, v["identifier"], url_readable=False)
+    fake.add_item(PWM_A, title="example-mine", user=v["identifier"], password="old-unreadable", host=HOST, url_readable=False)
     row = row_of(aside_vault.save(req(tmp_path, v, overwrite=True)))
     assert (row["saved"], row["error"]) == (False, "internal_error")
     assert writes(fake) == []
@@ -262,37 +269,37 @@ def test_a_candidate_whose_address_cannot_be_read_stops_without_writing(fake, tm
 def test_more_candidates_than_the_limit_stop_without_writing(fake, tmp_path):
     v = dict(values(), identifier=f"me@{HOST}")
     _with_host_item(fake)
-    for i in range(aside.MAX_SAME_ID_CANDIDATES + 1):
-        _other_site(fake, v["identifier"], host=f"site{i}.other.example.invalid", title=f"example-site-{i}")
+    for i in range(aside.MAX_SAME_ID_CANDIDATES):
+        fake.add_item(PWM_A, title=f"example-site-{i}", user=f"example-user-{i}", password=f"old-site-{i}", host=HOST)
     row = row_of(aside_vault.save(req(tmp_path, v, overwrite=True)))
     assert (row["saved"], row["error"]) == (False, "internal_error")
     assert writes(fake) == [] and saves(fake)[0]["opened"] == 0
 
 
-def test_no_host_item_adds_without_a_search_even_with_another_site_listed(fake, tmp_path):
+def test_no_host_item_adds_without_opening_any_even_with_another_site_holding_the_id(fake, tmp_path):
     v = dict(values(), identifier=f"me@{HOST}")
     x, x_pw = _other_site(fake, v["identifier"])
     row = row_of(aside_vault.save(req(tmp_path, v, overwrite=True)))
     assert (row["saved"], row["replaced"]) == (True, False)
     (call,) = saves(fake)
-    assert call["search"] is None and _pw(fake, x) == x_pw
+    assert call["candidates"] == 0 and call["opened"] == 0 and _pw(fake, x) == x_pw
 
 
-def test_the_other_site_item_screen_cache_file_is_removed(fake, tmp_path):
-    """Opening another site's item screen caches its password; the clean-up removes that file too."""
+def test_the_opened_host_item_cache_file_is_removed(fake, tmp_path):
+    """Opening a host item's edit form caches its password; the clean-up removes that file too."""
     v = dict(values(), identifier=f"me@{HOST}")
-    _with_host_item(fake)
-    _x, x_pw = _other_site(fake, v["identifier"])
+    h = _with_host_item(fake)
     aside_vault.save(req(tmp_path, v, overwrite=True))
-    assert _plain_in_cache(fake, x_pw, v["password"]) == []
+    assert saves(fake)[0]["opened"] == 1
+    assert _plain_in_cache(fake, _pw(fake, h), v["password"]) == []
 
 
-def test_the_statement_compares_whole_ids():
+def test_the_statement_compares_whole_ids_inside_the_page():
     line = aside.build_statement("save", args={"label": LABEL, "origin": ORIGIN, "host": HOST,
                                                "identifier": "a@example.invalid", "password": "p", "otp": ""},
-                                 search=True, overwrite=False, deadline_ms=40000)
-    assert ".endsWith(' ' + __a.identifier)" in line and "includes(__a.identifier)" not in line
-    assert "fill(__a.host)" in line  # the search box only ever gets the host
+                                 candidates=["item-1"], overwrite=False, deadline_ms=40000)
+    assert ".value === ident && hs.includes(host)" in line and "endsWith" not in line
+    assert "fill(__a.host)" not in line and "fill(__a.identifier)" in line  # no search box; the id only in the form
 
 
 # --- 7. locked ---------------------------------------------------------------------------------------------
@@ -366,7 +373,7 @@ def test_recover_reads_the_audit_log_and_cleans_the_cache(fake, tmp_path):
     fake.set_save_mode(0, "ok")
     aside.run_statement("u0", aside.build_statement(
         "save", args={"label": LABEL, "origin": ORIGIN, "host": HOST, "identifier": v["identifier"],
-                      "password": v["password"], "otp": ""}, search=False, overwrite=False, deadline_ms=40000))
+                      "password": v["password"], "otp": ""}, candidates=[], overwrite=False, deadline_ms=40000))
     assert any(v["password"].encode() in p.read_bytes() for p in fake.cache_files())
     row = row_of(aside_vault.recover(req(tmp_path, v), since))
     assert row["saved"] is True and row["cache_cleaned"] is True
@@ -378,7 +385,7 @@ def _save_later(v, delay_s):
         time.sleep(delay_s)
         aside.run_statement("u0", aside.build_statement(
             "save", args={"label": LABEL, "origin": ORIGIN, "host": HOST, "identifier": v["identifier"],
-                          "password": v["password"], "otp": ""}, search=False, overwrite=False, deadline_ms=40000))
+                          "password": v["password"], "otp": ""}, candidates=[], overwrite=False, deadline_ms=40000))
     t = threading.Thread(target=run, daemon=True)
     t.start()
     return t
@@ -494,7 +501,7 @@ def test_clean_up_failure_is_reported(fake, tmp_path):
             raise PermissionError(path)
         return real_remove(path, *a, **k)
 
-    import secure_input.aside as mod
+    import browser_credentials.aside as mod
     orig = mod.os.remove
     mod.os.remove = refuse
     try:
@@ -523,7 +530,7 @@ def test_no_value_id_or_email_leaves_the_module(fake, tmp_path, capfd, caplog):
     for needle in (v["password"], v["otp"], v["identifier"], "old-pw-9", PWM_A, PWM_B, EMAIL_A):
         assert needle not in text
     for c in fake.calls():
-        assert c["search"] in (None, HOST) if "search" in c else True
+        assert c.get("candidates") is None or type(c["candidates"]) is int  # a count, never an id or a value
         assert not any(x in json.dumps(c["argv"]) for x in (v["password"], v["identifier"]))
 
 

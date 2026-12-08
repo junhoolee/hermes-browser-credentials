@@ -14,7 +14,7 @@ export default defineConfig({
     alias: { '@': path.resolve(here, './src') },
   },
   build: {
-    outDir: path.resolve(here, '../secure_input/static'),
+    outDir: path.resolve(here, '../browser_credentials/static'),
     emptyOutDir: true,
     // CSP is script-src 'self': no inline polyfill script, no data: URL assets.
     modulePreload: { polyfill: false },

@@ -91,7 +91,7 @@ def _scanner():
 
 def _export(dest: Path) -> Path:
     """A clean copy of what an install would fetch: ``git archive HEAD`` in a checkout."""
-    target = dest / "hermes-secure-input"
+    target = dest / "hermes-browser-credentials"
     target.mkdir()
     if (REPO_ROOT / ".git").exists():
         archive = dest / "export.tar"

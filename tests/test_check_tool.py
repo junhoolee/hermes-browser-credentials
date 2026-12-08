@@ -1,5 +1,5 @@
-"""Card "overwrite check" 6.1, 6.2: the tool ``secure_input_check``, the refusal before a link is made, ``overwrite``
-and ``/secure-input ... --overwrite``.
+"""Card "overwrite check" 6.1, 6.2: the tool ``browser_credentials_check``, the refusal before a link is made, ``overwrite``
+and ``/browser-credentials ... --overwrite``.
 
 The check runs the real storage process: ``.env`` and the vault in a temp profile home, the real keychain module
 bound to a fake ``security`` (``tests/test_integration_keychain.py``; never the real keychain). Requests that do
@@ -15,11 +15,11 @@ from pathlib import Path
 
 import pytest
 
-from secure_input import plugin as plugin_mod
-from secure_input.command import USAGE, parse_command
-from secure_input.notify import SlackNotifier, SlackTarget, TextNotifier
-from secure_input.plugin import SecureInput
-from secure_input.serve import ServeManager
+from browser_credentials import plugin as plugin_mod
+from browser_credentials.command import USAGE, parse_command
+from browser_credentials.notify import SlackNotifier, SlackTarget, TextNotifier
+from browser_credentials.plugin import BrowserCredentials
+from browser_credentials.serve import ServeManager
 from test_integration_keychain import real_module_python
 from test_plugin import FakeCtx, FakeSlack, live_handle
 from test_store_keychain import Fake, with_profile_file
@@ -58,18 +58,18 @@ def make_svc(hermes_root, static_dir, fake_tailscale, tmp_path, sec, monkeypatch
     monkeypatch.setenv("HERMES_SESSION_KEY", "agent:main:slack:thread:C1:1795.1")
     monkeypatch.setenv("HERMES_SESSION_USER_ID", "U123")
     python = real_module_python(tmp_path / "py", sec.path, sec)
-    from secure_input import plugin as plugin_mod
+    from browser_credentials import plugin as plugin_mod
     monkeypatch.setattr(plugin_mod, "KEYCHAIN_DIR", str(sec.kc_dir))
     monkeypatch.setattr(plugin_mod, "LOCK_PROBE", sec.lock_probe)
     monkeypatch.setattr(plugin_mod, "KEYCHAIN_SECURITY", str(sec.path))
     made = []
 
     def make(profile="default"):
-        from secure_input.launcher import start_request
+        from browser_credentials.launcher import start_request
 
         fake = FakeSlack()
         start = Recorder(start_request)
-        svc = SecureInput(FakeCtx(profile),
+        svc = BrowserCredentials(FakeCtx(profile),
                           notifier_factory=lambda c: SlackNotifier(SlackTarget("C1", "1795.1", fake),
                                                                    TextNotifier(c.post_message)),
                           hermes_root=lambda: str(hermes_root),
@@ -97,7 +97,7 @@ def nothing_started(svc, hermes_root, fake_tailscale):
     assert not [c for c in fake_tailscale.calls() if c and c[0] in ("serve", "funnel")]
 
 
-# --- 6.1 secure_input_check -----------------------------------------------------------------------------------
+# --- 6.1 browser_credentials_check -----------------------------------------------------------------------------------
 
 def test_check_api_key_with_env_value(make_svc, hermes_root, fake_tailscale):
     (hermes_root / ".env").write_text("EXA_API_KEY=old-value\n")
@@ -110,7 +110,7 @@ def test_check_api_key_with_env_value(make_svc, hermes_root, fake_tailscale):
                                "available": True, "unavailable_reason": None, "exists": False}],
                    "would_overwrite": ["env"],
                    "note": "이미 값이 있는 저장 위치가 있습니다: .env. 사용자에게 덮어써도 되는지 묻고, 된다고 하면 "
-                           "secure_input_request에 overwrite=true를 넘기세요. 넘기지 않으면 요청이 만들어지지 않습니다.",
+                           "browser_credentials_request에 overwrite=true를 넘기세요. 넘기지 않으면 요청이 만들어지지 않습니다.",
                    "keychain_file": {"name": "hermes-default", "exists": True, "password_state": "initial",
                                      "locked": False}}
     nothing_started(svc, hermes_root, fake_tailscale)
@@ -145,7 +145,7 @@ def test_check_secret_allow_list_item_names_its_id_never_its_account(make_svc, s
 
 
 def add_logins(home: Path, *ids, origin="https://admin.example.com", otp=""):
-    from secure_input.storage import hermes_agent_dir
+    from browser_credentials.storage import hermes_agent_dir
 
     if str(hermes_agent_dir()) not in sys.path:
         sys.path.append(str(hermes_agent_dir()))
@@ -225,21 +225,21 @@ def test_check_bad_arguments_get_the_request_tool_sentence(make_svc, hermes_root
 def test_check_schema_and_registration(monkeypatch, hermes_root):
     schema = plugin_mod.build_check_schema(ALLOW)
     props = schema["parameters"]["properties"]
-    assert schema["name"] == "secure_input_check" and schema["parameters"]["required"] == ["kind"]
+    assert schema["name"] == "browser_credentials_check" and schema["parameters"]["required"] == ["kind"]
     assert set(props) == {"kind", "env_var", "origin", "keychain_item", "target_profile"}
     assert props["kind"]["enum"] == ["api_key", "login", "secret"]
     assert "`example-cred`" in props["keychain_item"]["description"]
     d = schema["description"]
-    assert "before secure_input_request" in d and "overwrite=true" in d and "never carries a value" in d
+    assert "before browser_credentials_request" in d and "overwrite=true" in d and "never carries a value" in d
     assert "링크를 만들기 전에" in d
     req = plugin_mod.build_request_schema(ALLOW)
-    assert "secure_input_check" in req["description"] and "overwrite=true" in req["description"]
+    assert "browser_credentials_check" in req["description"] and "overwrite=true" in req["description"]
     assert req["parameters"]["properties"]["overwrite"] == {
         "type": "boolean", "default": False,
         "description": "true only after the user agreed to overwrite an existing value. false (default): the request "
                        "is not created when a selected store already holds a value."}
     text = (Path(plugin_mod.__file__).resolve().parent.parent / "plugin.yaml").read_text()
-    assert "  - secure_input_check\n" in text and "version: 0.8.0" in text  # 0.4.0 card t_b2b7eeb8 6.6, 0.5.0 t_ccbe832c
+    assert "  - browser_credentials_check\n" in text and "version: 0.9.0" in text  # 0.4.0 card t_b2b7eeb8 6.6, 0.5.0 t_ccbe832c
 
 
 # --- 6.2 the refusal before a link is made ------------------------------------------------------------------------
@@ -330,7 +330,7 @@ def test_tool_result_always_has_error_code_would_overwrite_and_reason(make_svc):
     assert res["error_code"] is None and res["would_overwrite"] == [] and res["reason"] is None
 
 
-# --- 6.2 /secure-input --overwrite ------------------------------------------------------------------------------
+# --- 6.2 /browser-credentials --overwrite ------------------------------------------------------------------------------
 
 def test_command_overwrite_flag_parses():
     assert parse_command("key EXA_API_KEY").overwrite is False

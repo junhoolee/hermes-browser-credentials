@@ -10,12 +10,12 @@ import pytest
 
 from conftest import FAKE_DNS
 from helpers.fake_tailscale import FakeTailscale
-from secure_input import plugin as plugin_mod
-from secure_input import timeouts as timeouts_mod
-from secure_input.launcher import Outcome, StartError
-from secure_input.notify import FUNNEL_TEXT
-from secure_input.plugin import SecureInput, parent_wait_s
-from secure_input.serve import ServeManager
+from browser_credentials import plugin as plugin_mod
+from browser_credentials import timeouts as timeouts_mod
+from browser_credentials.launcher import Outcome, StartError
+from browser_credentials.notify import FUNNEL_TEXT
+from browser_credentials.plugin import BrowserCredentials, parent_wait_s
+from browser_credentials.serve import ServeManager
 
 ARGS = {"kind": "api_key", "purpose": "검색 도구 키 등록", "label": "Exa 키", "env_var": "EXA_API_KEY"}
 
@@ -28,7 +28,7 @@ def _fresh_warnings():
 
 
 class FakeCtx:
-    plugin_id = "secure-input"
+    plugin_id = "browser-credentials"
     profile_name = "default"
 
 
@@ -81,7 +81,7 @@ def plugin(hermes_root, monkeypatch):
             return h
 
         note = Notifier()
-        svc = SecureInput(FakeCtx(), start=start or scripted, notifier_factory=lambda c: note,
+        svc = BrowserCredentials(FakeCtx(), start=start or scripted, notifier_factory=lambda c: note,
                           hermes_root=lambda: str(hermes_root), interrupted=lambda: False,
                           settings=lambda key, default: settings.get(key, default), tool_deadline=deadline,
                           human_wait=lambda: None)  # the deadline-only comparison; the sum is tested below
@@ -164,7 +164,7 @@ def test_bad_setting_warns_once_across_requests(plugin, caplog):
             t.join(10)
     assert made[0].kw["timeouts"].open_s == 60
     lines = [r.getMessage() for r in caplog.records if "open_timeout_seconds" in r.getMessage()]
-    assert lines == ["secure-input: setting open_timeout_seconds is not an integer from 15 to 600 (got str); using 60"]
+    assert lines == ["browser-credentials: setting open_timeout_seconds is not an integer from 15 to 600 (got str); using 60"]
 
 
 # -- Hermes' tool deadline -------------------------------------------------------------------------
@@ -180,7 +180,7 @@ def test_wait_longer_than_the_tool_deadline_logs_one_line(plugin, caplog):
         made[0].release.set()
         t.join(10)
     assert _deadline_lines(caplog) == [
-        "secure-input: the wait for this request (730 s) is longer than Hermes's tool call deadline (420 s); "
+        "browser-credentials: the wait for this request (730 s) is longer than Hermes's tool call deadline (420 s); "
         "raise timeouts.tools.sequential_call or lower the plugin's timeouts"]
 
 
@@ -223,13 +223,13 @@ def test_default_tool_deadline_reads_hermes():
 # -- the time Hermes really cuts the call off: deadline + approvals.timeout + 60 (README "Hermes의 도구 호출 시한") ---
 
 def _warn_lines(caplog, wait_s, deadline, human_wait):
-    svc = SecureInput(FakeCtx(), wait_budget_s=wait_s, tool_deadline=deadline, human_wait=human_wait,
+    svc = BrowserCredentials(FakeCtx(), wait_budget_s=wait_s, tool_deadline=deadline, human_wait=human_wait,
                       settings=lambda key, default: default)
     handle = SimpleNamespace(spec=SimpleNamespace(kind="login", stores=None))
     caplog.clear()
     with caplog.at_level(logging.WARNING):
         svc.warn_tool_deadline(handle)
-    return [r.getMessage() for r in caplog.records if "secure-input: the wait for this request" in r.getMessage()]
+    return [r.getMessage() for r in caplog.records if "browser-credentials: the wait for this request" in r.getMessage()]
 
 
 def test_aside_login_wait_fits_the_real_cut_off_with_default_settings(caplog):
@@ -240,7 +240,7 @@ def test_aside_login_wait_fits_the_real_cut_off_with_default_settings(caplog):
 
 def test_wait_longer_than_the_real_cut_off_logs_one_line(caplog):
     assert _warn_lines(caplog, 781.0, lambda: 420.0, lambda: 360.0) == [
-        "secure-input: the wait for this request (781 s) is longer than the time Hermes cuts a tool call off "
+        "browser-credentials: the wait for this request (781 s) is longer than the time Hermes cuts a tool call off "
         "(780 s: tool call deadline 420 s + approvals.timeout + 60 s); raise timeouts.tools.sequential_call or "
         "lower the plugin's timeouts"]
 
@@ -248,7 +248,7 @@ def test_wait_longer_than_the_real_cut_off_logs_one_line(caplog):
 @pytest.mark.parametrize("human_wait", [lambda: None, lambda: (_ for _ in ()).throw(ImportError("no agent"))])
 def test_unreadable_approval_timeout_keeps_the_deadline_alone(caplog, human_wait):
     assert _warn_lines(caplog, 520.0, lambda: 420.0, human_wait) == [
-        "secure-input: the wait for this request (520 s) is longer than Hermes's tool call deadline (420 s); "
+        "browser-credentials: the wait for this request (520 s) is longer than Hermes's tool call deadline (420 s); "
         "raise timeouts.tools.sequential_call or lower the plugin's timeouts"]
     assert _warn_lines(caplog, 400.0, lambda: 420.0, human_wait) == []
 
@@ -287,7 +287,7 @@ def test_use_funnel_other_value_is_off_with_a_warning(plugin, caplog):
         made[0].release.set()
         t.join(10)
     assert made[0].kw["funnel"] is False
-    assert "secure-input: setting use_funnel is not true or false (got str); using false" in caplog.text
+    assert "browser-credentials: setting use_funnel is not true or false (got str); using false" in caplog.text
 
 
 @pytest.mark.parametrize("code,needle", [("funnel_not_allowed", "funnel 권한"),
@@ -309,7 +309,7 @@ def test_funnel_without_permission_end_to_end(hermes_root, static_dir, tmp_path,
     monkeypatch.setenv("HERMES_SESSION_PLATFORM", "slack")
     ts = FakeTailscale(tmp_path / "ts-nocaps", dns_name=FAKE_DNS, funnel_mode="no_caps")
     note = Notifier()
-    svc = SecureInput(FakeCtx(), notifier_factory=lambda c: note, hermes_root=lambda: str(hermes_root),
+    svc = BrowserCredentials(FakeCtx(), notifier_factory=lambda c: note, hermes_root=lambda: str(hermes_root),
                       settings=lambda key, default: True if key == "use_funnel" else default,
                       start_kwargs={"static_dir": static_dir, "serve": ServeManager(bin=str(ts.bin))})
     res = json.loads(svc.tool_request(dict(ARGS)))
@@ -322,13 +322,13 @@ def test_link_message_says_internet_only_with_funnel(plugin):
     t, box = run_tool(svc, made)
     made[0].release.set()
     t.join(10)
-    from secure_input.notify import fallback_text
+    from browser_credentials.notify import fallback_text
     assert FUNNEL_TEXT in fallback_text(note.cards[0])
 
 
 def test_handles_without_limits_fall_back_to_the_defaults():
     h = SimpleNamespace(spec=SimpleNamespace(kind="secret"))
-    svc = SecureInput(FakeCtx())
+    svc = BrowserCredentials(FakeCtx())
     assert svc.budget("secret", h) == parent_wait_s("secret")
 
 
@@ -379,7 +379,7 @@ def test_funnel_port_in_use_end_to_end(hermes_root, static_dir, tmp_path, monkey
     ts = FakeTailscale(tmp_path / "ts-10000", dns_name=FAKE_DNS)
     ts.seed({"Web": {"10000": {"/app": "http://127.0.0.1:3000"}}, "AllowFunnel": {}})
     note = Notifier()
-    svc = SecureInput(FakeCtx(), notifier_factory=lambda c: note, hermes_root=lambda: str(hermes_root),
+    svc = BrowserCredentials(FakeCtx(), notifier_factory=lambda c: note, hermes_root=lambda: str(hermes_root),
                       settings=lambda key, default: True if key == "use_funnel" else default,
                       start_kwargs={"static_dir": static_dir, "serve": ServeManager(bin=str(ts.bin))})
     res = json.loads(svc.tool_request(dict(ARGS)))

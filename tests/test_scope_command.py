@@ -1,4 +1,4 @@
-"""Criteria 4-1 and 4-4: ``/secure-input scope`` and ``/secure-input approval`` (Slack: ``!``). Only these commands
+"""Criteria 4-1 and 4-4: ``/browser-credentials scope`` and ``/browser-credentials approval`` (Slack: ``!``). Only these commands
 change where a login may be used and whether it needs an approval; only ``owners`` may run the changing ones; every
 change writes one ``scope_change`` line. No agent tool can change either (the last tests)."""
 
@@ -9,9 +9,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from secure_input import audit, scope
-from secure_input.command import CommandError, parse_command
-from secure_input.plugin import SecureInput
+from browser_credentials import audit, scope
+from browser_credentials.command import CommandError, parse_command
+from browser_credentials.plugin import BrowserCredentials
 from test_login_flow_plugin import SITE
 from test_plugin import FakeCtx
 
@@ -32,7 +32,7 @@ def item_of(meta):
 def make(settings=None):
     settings = dict(settings or {})
     import tools.browser_vault_tool  # noqa: F401
-    return SecureInput(FakeCtx("default"), settings=lambda k, d: settings.get(k, d))
+    return BrowserCredentials(FakeCtx("default"), settings=lambda k, d: settings.get(k, d))
 
 
 def run(svc, text, source=ME):
@@ -44,7 +44,7 @@ def entries(svc):
 
 
 def changes(svc):
-    from secure_input.usage import log_path
+    from browser_credentials.usage import log_path
     path = log_path(svc.hermes_root(), "default")
     assert "scope_change" in audit.EVENTS
     try:
@@ -55,7 +55,7 @@ def changes(svc):
 
 
 def use_line(svc, meta, cron_name, cron_id):
-    from secure_input import usage
+    from browser_credentials import usage
     usage.record(svc, item={"handle": meta.id, "backend": "local", "origin": meta.origin,
                             "identifier": meta.identifier}, outcome="ok", via="login_tool",
                  requester={"type": "agent", "profile": "default", "platform": "", "session_key": "",
@@ -92,8 +92,8 @@ def test_parse_refuses(text):
 
 
 def test_usage_and_hint_name_the_new_commands():
-    from secure_input.command import USAGE
-    from secure_input.plugin import COMMAND_ARGS_HINT
+    from browser_credentials.command import USAGE
+    from browser_credentials.plugin import COMMAND_ARGS_HINT
     for text in (USAGE, COMMAND_ARGS_HINT):
         assert "scope" in text and "approval" in text
 
@@ -107,7 +107,7 @@ def test_show_suggests_the_commanding_user_and_the_jobs_the_log_saw(hermes_root)
     assert "`login.example.invalid`" in text and "`ex***@example.invalid`" in text
     assert "쓸 수 있는 곳 없음(제한 없음)" in text
     assert "Slack 사용자 `UEXAMPLE1`" in text and "예약 작업 `example-job`" in text
-    assert "!secure-input scope apply" in text
+    assert "!browser-credentials scope apply" in text
     assert "example-user" not in text
     assert entries(svc) == {}  # showing changes nothing
 
@@ -257,7 +257,7 @@ def test_overwriting_the_same_login_keeps_its_places():
 
 # -- no agent tool can change a scope (4-4) ---------------------------------------------------------------------------
 def test_no_registered_tool_takes_a_scope_or_approval_argument():
-    from secure_input import plugin as plugin_mod
+    from browser_credentials import plugin as plugin_mod
 
     class Ctx(FakeCtx):
         def __init__(self):

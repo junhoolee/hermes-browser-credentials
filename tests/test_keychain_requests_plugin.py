@@ -8,12 +8,12 @@ import json
 
 import pytest
 
-from secure_input import notify
-from secure_input import plugin as plugin_mod
-from secure_input.command import USAGE, CommandError, parse_command
-from secure_input.launcher import Outcome
-from secure_input.notify import LinkCard, result_text
-from secure_input.plugin import SecureInput
+from browser_credentials import notify
+from browser_credentials import plugin as plugin_mod
+from browser_credentials.command import USAGE, CommandError, parse_command
+from browser_credentials.launcher import Outcome
+from browser_credentials.notify import LinkCard, result_text
+from browser_credentials.plugin import BrowserCredentials
 
 NEW = "plug-New-password1"
 READ_CMD = ("`security find-generic-password -s <service> -a hermes-secure-input -w "
@@ -21,7 +21,7 @@ READ_CMD = ("`security find-generic-password -s <service> -a hermes-secure-input
 
 
 class Ctx:
-    plugin_id = "secure-input"
+    plugin_id = "browser-credentials"
 
     def __init__(self, profile="default"):
         self.profile_name = profile
@@ -102,7 +102,7 @@ def make(hermes_root, monkeypatch):
             return {"preflight": {}, "stores": {}, "done": {"event": "done", "ok": True}, "timed_out": False,
                     "keychain_file": dict(line)}
 
-        svc = SecureInput(Ctx(profile), start=start, notifier_factory=lambda c: notes,
+        svc = BrowserCredentials(Ctx(profile), start=start, notifier_factory=lambda c: notes,
                           hermes_root=lambda: str(hermes_root), interrupted=lambda: False,
                           settings=lambda k, d: (settings or {}).get(k, d), tool_deadline=lambda: None,
                           check_store=check_store)
@@ -112,7 +112,7 @@ def make(hermes_root, monkeypatch):
     return _make
 
 
-# ---- secure_input_request(kind="keychain_password") ----------------------------------------------------------
+# ---- browser_credentials_request(kind="keychain_password") ----------------------------------------------------------
 
 def password_req(**extra):
     return dict({"kind": "keychain_password", "purpose": "여러 사람이 쓰는 장비라 키체인 비밀번호를 바꿉니다",
@@ -130,7 +130,7 @@ def test_keychain_password_makes_a_link_for_the_session_profile(make):
     assert res["storage"] == {"type": "keychain_file", "keychain_file": "hermes-default", "action": "password_changed",
                               "profile": "default"}
     assert res["note"] == ("키체인 `hermes-default`의 비밀번호를 바꿨습니다. 새 비밀번호는 어디에도 저장되지 않았습니다. "
-                           "이 키체인이 잠기면 secure_input_keychain_unlock으로 사용자에게 비밀번호를 받아 엽니다.")
+                           "이 키체인이 잠기면 browser_credentials_unlock(target `keychain`)으로 사용자에게 비밀번호를 받아 엽니다.")
 
 
 def test_back_to_the_first_password_has_its_own_note(make):
@@ -201,7 +201,7 @@ def test_the_check_tool_still_takes_three_kinds(make):
     assert res["success"] is False and svc.inspected == []
 
 
-# ---- secure_input_keychain_unlock (test 6) --------------------------------------------------------------------
+# ---- browser_credentials_unlock, target keychain (test 6) ----------------------------------------------------------
 
 def unlock(svc, **args):
     return json.loads(svc.tool_keychain_unlock(args))
@@ -296,9 +296,11 @@ def test_unlock_link_endings(make, outcome, status, note):
 
 
 def test_unlock_takes_no_profile_argument_and_ignores_one(make, hermes_root):
-    schema = plugin_mod.KEYCHAIN_UNLOCK_SCHEMA
-    assert schema["name"] == "secure_input_keychain_unlock"
-    assert set(schema["parameters"]["properties"]) == {"purpose"} and schema["parameters"]["required"] == []
+    from browser_credentials import vault_tools
+    schema = vault_tools.UNLOCK_SCHEMA
+    assert schema["name"] == "browser_credentials_unlock"
+    assert set(schema["parameters"]["properties"]) == {"target", "purpose", "aside_vault"}
+    assert schema["parameters"]["required"] == ["target"]
     svc = make(inspect={"exists": True, "password_state": "initial", "locked": False, "opened": True,
                         "error": None, "lock_after_seconds": 300})
     res = unlock(svc, target_profile="worker")
@@ -316,9 +318,10 @@ def test_unlock_in_another_session_profile_opens_that_profile(make, hermes_root)
 
 
 def test_unlock_description():
-    d = plugin_mod.KEYCHAIN_UNLOCK_SCHEMA["description"]
-    for part in ("before running a command that reads", "only this session's profile",
-                 "without asking anyone", "never carries a value or a password"):
+    from browser_credentials import vault_tools
+    d = vault_tools.UNLOCK_SCHEMA["description"]
+    for part in ("this session's profile keychain hermes-<profile>", "before a command reads a value from it",
+                 "never asked in chat", "never carries a password, a value or a session token"):
         assert part in d
 
 
@@ -336,25 +339,25 @@ def test_unlock_tool_is_registered_and_listed(hermes_root, monkeypatch):
     monkeypatch.setattr(plugin_mod, "_default_hermes_root", lambda: str(hermes_root))
     ctx = Ctx()
     plugin_mod.register(ctx)
-    assert set(ctx.tools) == {"secure_input_check", "secure_input_request", "secure_input_enter_code",
-                              "secure_input_keychain_unlock", "secure_input_vault_unlock", "secure_input_inventory",
-                              "secure_input_login"}
-    hint = ctx.commands["secure-input"]["args_hint"]
+    assert set(ctx.tools) == {"browser_credentials_check", "browser_credentials_request", "browser_credentials_enter_code",
+                              "browser_credentials_unlock", "browser_credentials_lock", "browser_credentials_inventory",
+                              "browser_credentials_login", "browser_credentials_human_check"}
+    hint = ctx.commands["browser-credentials"]["args_hint"]
     assert "keychain-password" in hint and "keychain-unlock" in hint
     assert "list [--store <이름>] [--site <호스트>]" in hint  # card t_ccbe832c 4.1
 
 
 # ---- 6.4: the keychain_locked sentences ----------------------------------------------------------------------
 
-LOCKED_OWN = ("키체인 `hermes-default`이 잠겨 있고 비밀번호가 바뀌어 스스로 열 수 없습니다. secure_input_keychain_unlock을 "
-              "먼저 불러 사용자에게 비밀번호를 받아 연 뒤 다시 요청하세요.")
+LOCKED_OWN = ("키체인 `hermes-default`이 잠겨 있고 비밀번호가 바뀌어 스스로 열 수 없습니다. browser_credentials_unlock을 "
+              "target `keychain`으로 먼저 불러 사용자에게 비밀번호를 받아 연 뒤 다시 요청하세요.")
 LOCKED_OTHER = ("키체인 `hermes-worker`이 잠겨 있고 비밀번호가 바뀌어 스스로 열 수 없습니다. 그 프로필의 세션에서 "
-                "secure_input_keychain_unlock을 부른 뒤 다시 요청해야 합니다.")
+                "browser_credentials_unlock을 target `keychain`으로 부른 뒤 다시 요청해야 합니다.")
 
 
 @pytest.mark.parametrize("profile,text", [("default", LOCKED_OWN), ("worker", LOCKED_OTHER)])
 def test_the_locked_note_names_the_unlock_tool(hermes_root, profile, text):
-    svc = SecureInput(Ctx(), hermes_root=lambda: str(hermes_root))
+    svc = BrowserCredentials(Ctx(), hermes_root=lambda: str(hermes_root))
     out = Outcome(status="expired", meta={"reason": "open_window_passed", "unavailable_reasons": ["keychain_locked"],
                                           "target_profile": profile})
     res = json.loads(svc.result(kind="secret", label="l", target_profile=profile, outcome=out))
@@ -362,7 +365,7 @@ def test_the_locked_note_names_the_unlock_tool(hermes_root, profile, text):
 
 
 def test_the_check_note_says_to_unlock_first(hermes_root, tmp_path, monkeypatch):
-    from secure_input.stores import keychain_file as kf
+    from browser_credentials.stores import keychain_file as kf
     from test_store_keychain import Fake
 
     (tmp_path / "f").mkdir()
@@ -372,12 +375,12 @@ def test_the_check_note_says_to_unlock_first(hermes_root, tmp_path, monkeypatch)
     monkeypatch.setattr(plugin_mod, "KEYCHAIN_DIR", str(fake.kc_dir))
     monkeypatch.setattr(plugin_mod, "LOCK_PROBE", fake.lock_probe)
     monkeypatch.setattr(plugin_mod, "KEYCHAIN_SECURITY", str(fake.path))
-    svc = SecureInput(Ctx(), hermes_root=lambda: str(hermes_root), check_store=lambda home, req: {"preflight": {}})
+    svc = BrowserCredentials(Ctx(), hermes_root=lambda: str(hermes_root), check_store=lambda home, req: {"preflight": {}})
     res = json.loads(svc.tool_check({"kind": "secret", "keychain_item": "exa-key"}))
-    assert res["note"].endswith(" 키체인이 잠겨 있습니다. 키체인에 저장하려면 secure_input_keychain_unlock을 먼저 부르세요.")
+    assert res["note"].endswith(" 키체인이 잠겨 있습니다. 키체인에 저장하려면 browser_credentials_unlock을 target `keychain`으로 먼저 부르세요.")
     fake.set_file(fake.kc_path("default"), locked=False)
     res = json.loads(svc.tool_check({"kind": "secret", "keychain_item": "exa-key"}))
-    assert "secure_input_keychain_unlock" not in res["note"]
+    assert "browser_credentials_unlock" not in res["note"]
 
 
 # ---- Slack texts (test 9) ------------------------------------------------------------------------------------
@@ -429,8 +432,8 @@ def test_commands_refuse_other_options(raw):
 
 
 def test_usage_lists_the_two_commands():
-    assert '/secure-input keychain-password [--purpose "<문구>"]' in USAGE
-    assert '/secure-input keychain-unlock [--purpose "<문구>"]' in USAGE
+    assert '/browser-credentials keychain-password [--purpose "<문구>"]' in USAGE
+    assert '/browser-credentials keychain-unlock [--purpose "<문구>"]' in USAGE
 
 
 def test_command_keychain_password_sends_a_link(make):

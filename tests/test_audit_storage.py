@@ -9,12 +9,12 @@ from pathlib import Path
 
 import pytest
 
-from secure_input.audit import AUDIT_FIELDS, AuditLog
-from secure_input.spec import RequestSpec
+from browser_credentials.audit import AUDIT_FIELDS, AuditLog
+from browser_credentials.spec import RequestSpec
 from helpers.storage_calls import save_one
-from secure_input.storage import hermes_agent_dir
-from secure_input.stores.base import StoreError
-from secure_input.stores.env import write_env
+from browser_credentials.storage import hermes_agent_dir
+from browser_credentials.stores.base import StoreError
+from browser_credentials.stores.env import write_env
 
 TOKEN = "tok_" + "A" * 40
 
@@ -85,7 +85,7 @@ def test_write_env_replaces_and_keeps_other_lines(tmp_path, canary, monkeypatch)
     # Two lines defined the variable: Hermes' remove_env_value drops both, save_env_value appends one.
     assert p.read_text() == f"# comment\nA=1\nB=two words\nC=3\nEXA_API_KEY={canary}\n"
     assert mode(p) == 0o600
-    assert not [x.name for x in tmp_path.iterdir() if x.name.startswith((".env_", ".env.secure-input"))]
+    assert not [x.name for x in tmp_path.iterdir() if x.name.startswith((".env_", ".env.browser-credentials"))]
 
 
 @pytest.mark.parametrize("bad", ["a\nb", "a\rb", "a\x00b", ""])
@@ -149,7 +149,7 @@ def test_storage_value_never_in_argv_or_env(hermes_root, canary, monkeypatch):
         seen["args"], seen["env"] = args, kw.get("env")
         return real(args, **kw)
 
-    monkeypatch.setattr("secure_input.storage.subprocess.Popen", spy)
+    monkeypatch.setattr("browser_credentials.storage.subprocess.Popen", spy)
     save_one(sys.executable, hermes_root, {"kind": "api_key", "env_var": "K", "value": canary})
     assert canary not in json.dumps(seen["args"]) and canary not in json.dumps(seen["env"])
     assert seen["env"]["HERMES_HOME"] == str(hermes_root)

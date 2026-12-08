@@ -11,7 +11,7 @@ What it does, on the login (default) keychain of this Mac:
 5. deletes the fake item (and any temp item of this run) and counts both prefixes again.
 
 Safety rules kept:
-- only ``/usr/bin/security`` touches the keychain (through ``secure_input.stores.keychain``);
+- only ``/usr/bin/security`` touches the keychain (through ``browser_credentials.stores.keychain``);
 - the only items made have a service starting with ``hermes-secure-input-test-`` (fake item) or
   ``hermes-secure-input.tmp.`` (the module's own temp item);
 - values are fake, random, generated here, never printed and never written to the result file;
@@ -35,7 +35,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
-from secure_input.stores import keychain  # noqa: E402
+from browser_credentials.stores import keychain  # noqa: E402
 
 SEC = keychain.SECURITY_PATH
 CANARY_PREFIX = "SECRET-" + "CANARY-"

@@ -40,7 +40,7 @@ function open(rows: StoreRow[], over: Partial<OpenResponse['target']> = {}, kind
   } as unknown as OpenResponse
 }
 
-const ON = { env: true, hermes_vault: false, aside_vault: false, keychain: true }
+const ON = { env: true, hermes_vault: false, aside_vault: false, bitwarden: false, keychain: true }
 
 describe('overwriteWarnings', () => {
   const both = [
@@ -81,7 +81,7 @@ describe('overwriteWarnings', () => {
     const listed = open([row({ store: 'keychain', scope: 'mac', exists: true, overwrite_allowed: true, fixed: true })], {
       keychain: { id: 'v', service: 'example-unlock-item', account: 'example-unlock-item', listed: true, new_item: false, label: 'x', used_by: 'y', keychain_file: null },
     })
-    expect(overwriteWarnings(listed, { env: false, hermes_vault: false, aside_vault: false, keychain: false }, 'worker')).toEqual([{ store: 'keychain', text: A12.overwrite }])
+    expect(overwriteWarnings(listed, { env: false, hermes_vault: false, aside_vault: false, bitwarden: false, keychain: false }, 'worker')).toEqual([{ store: 'keychain', text: A12.overwrite }])
   })
 })
 

@@ -1,4 +1,6 @@
-"""Fake login pages on 127.0.0.1 for ``secure_input_login`` (the 15 screen shapes of docs/protocol.md 11.11.4).
+"""Fake login pages on 127.0.0.1 for ``browser_credentials_login`` (the 15 screen shapes of docs/protocol.md 11.11.4).
+Every page also has a copy whose text is Japanese (``ja/``) and one whose text is German (``de/``); they are served
+under ``/ja/c/<NN>/`` and ``/de/c/<NN>/``.
 
 Two ports serve the same pages: ``main`` and ``alt`` (case 3 moves from the id screen on ``main`` to the password screen
 on ``alt``). Each case lives under ``/c/<NN>/``; ``/c/<NN>/home`` is the signed-in page. The pages post what was typed
@@ -55,13 +57,16 @@ class LoginPageServer:
                 parts = [p for p in self.path.split("?")[0].split("/") if p]
                 if parts == ["common.js"]:
                     return self._send(200, (HERE / "common.js").read_text(), "text/javascript; charset=utf-8")
+                lang = parts[0] if parts[:1] in (["ja"], ["de"]) else None
+                if lang:  # the same page with its text in Japanese or German: /<lang>/c/<NN>/...
+                    parts = parts[1:]
                 if len(parts) >= 2 and parts[0] == "c" and parts[1].isdigit():
                     case = int(parts[1])
                     rest = parts[2:]
                     if rest == ["home"]:
                         return self._send(200, HOME_HTML)
                     name = f"case{case:02d}" + ("-" + "-".join(rest) if rest else "") + ".html"
-                    path = HERE / name
+                    path = (HERE / lang / name) if lang else (HERE / name)
                     if path.is_file():
                         html = path.read_text().replace("__ALT__", outer.origin("alt")).replace(
                             "__MAIN__", outer.origin("main"))
@@ -98,8 +103,9 @@ class LoginPageServer:
     def origin(self, name: str = "main") -> str:
         return f"http://127.0.0.1:{self.servers[name].server_address[1]}"
 
-    def url(self, case: int) -> str:
-        return f"{self.origin('main')}/c/{case:02d}/"
+    def url(self, case: int, lang: str | None = None) -> str:
+        """The page of ``case``; ``lang`` ``ja`` or ``de`` gives its copy whose text is in that language."""
+        return f"{self.origin('main')}/{lang + '/' if lang else ''}c/{case:02d}/"
 
     def saved_origin(self, case: int) -> str:
         """Where the login of ``case`` is saved: the password screen's origin."""

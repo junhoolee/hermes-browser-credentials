@@ -15,9 +15,9 @@ import pytest
 
 from helpers.browser_client import BrowserClient
 from helpers.fake_aside import make_fake_aside
-from secure_input.notify import SlackNotifier, SlackTarget, TextNotifier
-from secure_input.plugin import SecureInput
-from secure_input.serve import ServeManager
+from browser_credentials.notify import SlackNotifier, SlackTarget, TextNotifier
+from browser_credentials.plugin import BrowserCredentials
+from browser_credentials.serve import ServeManager
 from test_plugin import FakeCtx, FakeSlack, live_handle, run_bg
 
 
@@ -25,7 +25,7 @@ def make_plugin(hermes_root, static_dir, ts, settings=None):
     """A plugin with fixed ``settings``, a fake Slack thread (``svc.fake_slack_calls()``) and the fake tailscale."""
     values = dict(settings or {})
     slack = FakeSlack()
-    svc = SecureInput(
+    svc = BrowserCredentials(
         FakeCtx(), notifier_factory=lambda c: SlackNotifier(SlackTarget("C1", "1795.1", slack),
                                                             TextNotifier(c.post_message)),
         hermes_root=lambda: str(hermes_root), settings=lambda key, default: values.get(key, default),
@@ -77,7 +77,7 @@ def test_aside_only_request_ends_at_once_when_the_vault_locked_before_the_save(h
     assert not t.is_alive(), "the tool call did not come back within 5 s of the failed save"
     res = json.loads(box["r"])
     assert res["status"] == "failed" and res["reason"] == "vault_locked"
-    assert "`secure_input_vault_unlock`" in res["note"]  # what to do next (7-8)
+    assert "`browser_credentials_unlock`" in res["note"]  # what to do next (7-8)
     assert returned_s < NOTICE_LIMIT_S
     assert slack_updates(svc), "the link message was not changed"  # finish() edits it before the tool returns
     print(f"MEASURE failed_save_to_tool_return_s={returned_s:.3f} (link message edited before the return)")

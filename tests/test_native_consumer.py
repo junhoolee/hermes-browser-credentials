@@ -10,9 +10,9 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-from secure_input import native_auth
-from secure_input.crypto import b64u_decode, b64u_encode
-from secure_input.config import HKDF_INFO
+from browser_credentials import native_auth
+from browser_credentials.crypto import b64u_decode, b64u_encode
+from browser_credentials.config import HKDF_INFO
 
 PUBLIC = "PUBLIC-NATIVE-CONSUMER-SENTINEL"
 
@@ -25,7 +25,7 @@ class BoundBackend:
         self.target = None
 
     def acquire(self, operation_id, scope):
-        from secure_input.native_consumer import Target
+        from browser_credentials.native_consumer import Target
         self.target = Target(operation_id=operation_id, context_id=scope.context_id,
                              pid=4242, process_birth="birth", executable="/fixture/native",
                              code_identity="fixture-code", uid=os.getuid(), session_id="console-1",
@@ -46,7 +46,7 @@ class BoundBackend:
 
 
 def scope():
-    from secure_input.native_consumer import Scope
+    from browser_credentials.native_consumer import Scope
     return Scope(profile="test-profile", context_id="test-origin-context", vault_id="1234abcd")
 
 
@@ -66,7 +66,7 @@ def envelope(session, opened, *, kind="macos_login_password", value=PUBLIC, **ov
 
 class NativeConsumerTests(unittest.TestCase):
     def test_preflight_rejects_scope_and_identity_mismatch_before_open(self):
-        from secure_input.native_consumer import NativeDenied
+        from browser_credentials.native_consumer import NativeDenied
         changes = ({"operation_id": "stale"}, {"context_id": "other-context"},
                    {"uid": os.getuid() + 1}, {"pid": 0}, {"code_identity": ""},
                    {"session_id": ""}, {"process_birth": ""}, {"window_id": ""},
@@ -108,7 +108,7 @@ class NativeConsumerTests(unittest.TestCase):
         self.assertEqual(backend.writes, [])
 
     def test_open_recheck_exception_never_escapes_with_backend_details(self):
-        from secure_input.native_consumer import NativeDenied
+        from browser_credentials.native_consumer import NativeDenied
         backend = BoundBackend()
         session = native_auth.prepare_native(scope(), backend=backend, capability="native-login-once")
         def broken(_target):
@@ -121,7 +121,7 @@ class NativeConsumerTests(unittest.TestCase):
         self.assertTrue(backend.closed)
 
     def test_invalid_scope_or_lifetime_is_rejected_before_target_acquisition(self):
-        from secure_input.native_consumer import NativeDenied, Scope
+        from browser_credentials.native_consumer import NativeDenied, Scope
         class Counted(BoundBackend):
             calls = 0
             def acquire(self, operation_id, scope):

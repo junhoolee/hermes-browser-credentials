@@ -92,7 +92,7 @@ export async function mockServer(page: Page, scenario: Scenario, opts: MockOptio
     const shared = await subtle.deriveBits({ name: 'ECDH', public: clientPub }, pair.privateKey, 256)
     const ikm = await subtle.importKey('raw', shared, 'HKDF', false, ['deriveKey'])
     const key = await subtle.deriveKey(
-      { name: 'HKDF', hash: 'SHA-256', salt: unb64u(body.sid), info: new TextEncoder().encode('hermes-secure-input/v1/submit') },
+      { name: 'HKDF', hash: 'SHA-256', salt: unb64u(body.sid), info: new TextEncoder().encode('hermes-browser-credentials/v1/submit') },
       ikm,
       { name: 'AES-GCM', length: 256 },
       false,

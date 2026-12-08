@@ -15,8 +15,8 @@ import pytest
 from starlette.testclient import TestClient
 
 from helpers.browser_client import BrowserClient
-from secure_input.server import ServerContext, create_app
-from secure_input.spec import RequestSpec, resolve_keychain
+from browser_credentials.server import ServerContext, create_app
+from browser_credentials.spec import RequestSpec, resolve_keychain
 from test_server_stores import ALLOW, FakeStorage, harness, plain
 
 PERMIT_NONE = {"env": False, "keychain": False, "login_identifiers": []}
@@ -238,7 +238,7 @@ def test_login_that_appeared_after_the_link_is_kept(spec_dict, static_dir, herme
     from test_login_replace import pw
     from test_overwrite_stores import add_login
 
-    sys.path.insert(0, str(__import__("secure_input.storage", fromlist=["x"]).hermes_agent_dir()))
+    sys.path.insert(0, str(__import__("browser_credentials.storage", fromlist=["x"]).hermes_agent_dir()))
     from agent.vault_store import VaultStore
 
     home = hermes_root / "profiles" / "worker"

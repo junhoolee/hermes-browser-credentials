@@ -1,8 +1,8 @@
 """Real bridge error-code classification; no target/window enumeration."""
 import unittest
 
-from secure_input.native_ax_bridge import AXProbe
-from secure_input.native_consumer import NativeDenied
+from browser_credentials.native_ax_bridge import AXProbe
+from browser_credentials.native_consumer import NativeDenied
 
 
 class LeafTests(unittest.TestCase):

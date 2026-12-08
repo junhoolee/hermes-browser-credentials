@@ -3,14 +3,14 @@
 ## Implemented, not installed
 
 `native_auth_required` is a structural extension mode, not a verified OS prompt.
-The ordinary `secure_input_vault_unlock target="aside"` still returns the
+The ordinary `browser_credentials_unlock target="aside"` still returns the
 compatible `native_input_unsupported` outcome. No OS credential is accepted by an
 agent-facing tool, generic `RequestSpec`, ordinary vault page or store. The
 existing ordinary Aside/Bitwarden behavior is unchanged.
 
 A separate **working private service** now exists:
 
-- `SecureInput.native_auth_session(...)` derives a context fingerprint from the
+- `BrowserCredentials.native_auth_session(...)` derives a context fingerprint from the
   current profile/platform/session/requester, then creates a private native
   session, only with the explicit `native-login-once` capability.
 - `native_auth.prepare_native` / `NativeSession` preflight an authenticated origin

@@ -2,7 +2,7 @@ import os
 
 import pytest
 
-from secure_input.lifecycle import Lifecycle, LifecycleError
+from browser_credentials.lifecycle import Lifecycle, LifecycleError
 
 
 class FakeClock:

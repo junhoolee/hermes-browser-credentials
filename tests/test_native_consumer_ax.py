@@ -2,7 +2,7 @@
 import os
 import unittest
 from dataclasses import replace
-from secure_input import native_auth
+from browser_credentials import native_auth
 from test_native_consumer import scope
 
 
@@ -45,7 +45,7 @@ class NativeBackendTests(unittest.TestCase):
         import sys
         if sys.platform != "darwin":
             self.skipTest("macOS bridge")
-        from secure_input.native_ax_bridge import AXProbe
+        from browser_credentials.native_ax_bridge import AXProbe
         bridge = AXProbe()
         try:
             ref = bridge.string("PUBLIC-CF-SENTINEL")
@@ -56,7 +56,7 @@ class NativeBackendTests(unittest.TestCase):
         self.assertEqual(bridge.refs, [])
 
     def test_real_inspector_uses_unique_secure_descendant_without_value_reads(self):
-        from secure_input.native_ax_bridge import AXProbe
+        from browser_credentials.native_ax_bridge import AXProbe
         class Inspector(AXProbe):
             def __init__(self):
                 self.refs = []
@@ -91,7 +91,7 @@ class NativeBackendTests(unittest.TestCase):
         self.assertNotIn("AXValue", probe.keys)
 
     def test_ax_write_and_press_use_exact_handle_with_immediate_cf_release(self):
-        from secure_input.native_ax_bridge import AXProbe
+        from browser_credentials.native_ax_bridge import AXProbe
         probe = AXProbe()
         calls = []
         class Transport:
@@ -112,8 +112,8 @@ class NativeBackendTests(unittest.TestCase):
             probe.close()
 
     def test_unknown_ax_children_is_not_treated_as_confirmed_absence(self):
-        from secure_input.native_ax_bridge import AXProbe
-        from secure_input.native_consumer import NativeDenied
+        from browser_credentials.native_ax_bridge import AXProbe
+        from browser_credentials.native_consumer import NativeDenied
         class Unknown(AXProbe):
             def __init__(self):
                 pass
@@ -123,8 +123,8 @@ class NativeBackendTests(unittest.TestCase):
             Unknown().array_attr(12345, "AXChildren")
 
     def test_same_native_target_cannot_be_leased_by_two_one_shot_requests(self):
-        from secure_input.native_ax import MacAXBackend
-        from secure_input.native_consumer import NativeDenied
+        from browser_credentials.native_ax import MacAXBackend
+        from browser_credentials.native_consumer import NativeDenied
         first = native_auth.prepare_native(scope(), backend=MacAXBackend(Origin(), probe=Probe()), capability="native-login-once")
         try:
             with self.assertRaises(NativeDenied):
@@ -137,7 +137,7 @@ class NativeBackendTests(unittest.TestCase):
 
     def test_owned_signed_process_identity_uses_real_libproc_and_codesign(self):
         import subprocess
-        from secure_input.native_ax_bridge import AXProbe
+        from browser_credentials.native_ax_bridge import AXProbe
         child = subprocess.Popen(["/bin/sleep", "10"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
             row = AXProbe.process_identity(child.pid)
@@ -152,10 +152,10 @@ class NativeBackendTests(unittest.TestCase):
     def test_process_identity_checks_running_code_not_only_on_disk_codesign(self):
         import subprocess
         from unittest.mock import patch
-        from secure_input.native_ax_bridge import AXProbe
+        from browser_credentials.native_ax_bridge import AXProbe
         child = subprocess.Popen(["/bin/sleep", "10"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         try:
-            with patch('secure_input.native_ax_bridge.subprocess.run', side_effect=AssertionError('disk-only-signature-not-allowed')):
+            with patch('browser_credentials.native_ax_bridge.subprocess.run', side_effect=AssertionError('disk-only-signature-not-allowed')):
                 row=AXProbe.process_identity(child.pid)
             self.assertEqual(row["pid"],child.pid)
             self.assertEqual(len(row["code_identity"]),64)
@@ -163,7 +163,7 @@ class NativeBackendTests(unittest.TestCase):
             child.terminate();child.wait(timeout=3)
 
     def test_self_process_ax_names_inventory_never_reads_attribute_values(self):
-        from secure_input.native_ax_bridge import AXProbe
+        from browser_credentials.native_ax_bridge import AXProbe
         probe=AXProbe()
         try:
             root=probe.app(os.getpid())
@@ -179,8 +179,8 @@ class NativeBackendTests(unittest.TestCase):
             probe.close()
 
     def test_backend_rejects_unlocked_identity_or_target_conflicts(self):
-        from secure_input.native_ax import MacAXBackend
-        from secure_input.native_consumer import NativeDenied
+        from browser_credentials.native_ax import MacAXBackend
+        from browser_credentials.native_consumer import NativeDenied
         changes = ({"trusted": False}, {"console_unlocked": False}, {"uid": os.getuid()+1},
                    {"executable": "/wrong"}, {"code_identity": "wrong"}, {"windows": 2},
                    {"secure_fields": 2}, {"buttons": 2}, {"field_secure": False},

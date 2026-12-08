@@ -2,6 +2,8 @@
 import json
 import os
 from pathlib import Path
+import plistlib
+import tempfile
 import time
 import uuid
 from unittest.mock import patch
@@ -11,11 +13,20 @@ import pytest
 
 from native_adapter_tests.test_native_delivery import PublicProbe, REQUESTER, PUBLIC, png
 from integration_tests.test_joined_contract import child_wrapper, encrypt, plaintext, FakeTailscale
-from secure_input.launcher import start_request
-from secure_input.serve import ServeManager
-from secure_input.spec import RequestSpec, SpecError
+from browser_credentials.launcher import start_request
+from browser_credentials.serve import ServeManager
+from browser_credentials.spec import RequestSpec, SpecError
 
 ROOT = Path(os.environ['QA_REPO'])
+
+# A daemon app bundle on disk (path folder AsideDaemon, Info.plist with the daemon's bundle identifier), removed when
+# the test process ends: the capture reads that Info.plist as it would the installed one.
+_DAEMON_HOME = tempfile.TemporaryDirectory(prefix='bc-native-daemon-')
+_DAEMON_BUNDLE = Path(_DAEMON_HOME.name) / 'AsideDaemon' / 'Aside Daemon.app'
+(_DAEMON_BUNDLE / 'Contents' / 'MacOS').mkdir(parents=True)
+with open(_DAEMON_BUNDLE / 'Contents' / 'Info.plist', 'wb') as _f:
+    plistlib.dump({'CFBundleIdentifier': 'at.studio.AsideBrowser.daemon', 'CFBundleExecutable': 'x'}, _f)
+DAEMON_EXE = str(_DAEMON_BUNDLE / 'Contents' / 'MacOS' / 'x')
 
 
 class CaptureProbe(PublicProbe):
@@ -24,9 +35,15 @@ class CaptureProbe(PublicProbe):
             return [101]
         return super().array_attr(ref, key)
 
+    def user_process_paths(self):  # the one Aside daemon process of this user (path folder AsideDaemon)
+        return {777: DAEMON_EXE}
+
+    def running_name(self, pid):  # what the system calls it now: the window's title in this fixture
+        return 'Aside Daemon' if pid == 777 else None
+
 
 def test_trusted_producer_launcher_default_child_delivers_once(tmp_path):
-    from secure_input import native_capture
+    from browser_credentials import native_capture
     probe = CaptureProbe()
     request_id = uuid.uuid4().hex
     root = tmp_path/'home'
@@ -70,8 +87,8 @@ def test_trusted_producer_launcher_default_child_delivers_once(tmp_path):
 
 def test_capture_expiry_bounds_open_countdown_tick_and_close(tmp_path):
     from native_adapter_tests.test_native_delivery import descriptor
-    from secure_input import native_delivery
-    from secure_input.server import ServerContext, create_app
+    from browser_credentials import native_delivery
+    from browser_credentials.server import ServerContext, create_app
     from starlette.testclient import TestClient
     from contextlib import closing
     now = [time.monotonic()]
@@ -83,7 +100,7 @@ def test_capture_expiry_bounds_open_countdown_tick_and_close(tmp_path):
     parsed = RequestSpec.from_server_config(cfg, request_id=d['request_id'])
     probe = PublicProbe()
     with patch.object(native_delivery, 'AXProbe', return_value=probe):
-        ctx = ServerContext(parsed, token='expiry-token', request_id=d['request_id'], static_dir=ROOT/'secure_input/static',
+        ctx = ServerContext(parsed, token='expiry-token', request_id=d['request_id'], static_dir=ROOT/'browser_credentials/static',
                             public_host='integration.invalid', port=45678, clock=lambda: now[0], profiles=[])
         ctx.run_create_preflight()
     try:

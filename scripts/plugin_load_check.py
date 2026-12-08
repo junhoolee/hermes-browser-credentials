@@ -3,8 +3,8 @@
 
     ~/.hermes/hermes-agent/.venv/bin/python scripts/plugin_load_check.py
 
-Creates ``<tmp>/hermes`` with ``config.yaml`` (``plugins.enabled: [secure-input]``) and a symlink
-``plugins/secure-input -> <repo>``, then runs Hermes' own plugin loader in a child process with
+Creates ``<tmp>/hermes`` with ``config.yaml`` (``plugins.enabled: [browser-credentials]``) and a symlink
+``plugins/browser-credentials -> <repo>``, then runs Hermes' own plugin loader in a child process with
 ``HOME`` and ``HERMES_HOME`` pointed at the temp folder (the real ``~/.hermes`` is never read for
 config and never written). Prints one JSON line and exits non-zero if anything is missing.
 """
@@ -21,7 +21,7 @@ from pathlib import Path
 
 REPO = Path(__file__).resolve().parent.parent
 _REAL_HOME = Path(pwd.getpwuid(os.getuid()).pw_dir)  # not $HOME: tests point HOME at a temp folder
-HERMES_AGENT = Path(os.environ.get("SECURE_INPUT_HERMES_AGENT_DIR") or _REAL_HOME / ".hermes" / "hermes-agent")
+HERMES_AGENT = Path(os.environ.get("BROWSER_CREDENTIALS_HERMES_AGENT_DIR") or _REAL_HOME / ".hermes" / "hermes-agent")
 
 CHILD = r"""
 import json, sys
@@ -30,14 +30,15 @@ discover_plugins(force=True)
 mgr = get_plugin_manager()
 from tools.registry import registry
 tools = {}
-for name in ("secure_input_check", "secure_input_request", "secure_input_enter_code", "secure_input_vault_unlock",
-             "secure_input_inventory", "secure_input_keychain_unlock", "secure_input_login"):
+for name in ("browser_credentials_check", "browser_credentials_request", "browser_credentials_enter_code", "browser_credentials_unlock",
+             "browser_credentials_inventory", "browser_credentials_lock", "browser_credentials_login",
+             "browser_credentials_human_check"):
     entry = registry.get_entry(name, scope=mgr.scope_key)
     tools[name] = None if entry is None else entry.toolset
-loaded = {k: bool(v.enabled) for k, v in mgr._plugins.items() if k == "secure-input"}
+loaded = {k: bool(v.enabled) for k, v in mgr._plugins.items() if k == "browser-credentials"}
 errors = {k: str(getattr(v, "error", "") or "") for k, v in mgr._plugins.items()
-          if k == "secure-input" and getattr(v, "error", None)}
-hooks = sorted(h for h, cbs in getattr(mgr, "_hooks", {}).items() if any("secure_input" in getattr(cb, "__module__", "") or "secure_input" in getattr(getattr(cb, "__self__", None), "__module__", "") for cb in cbs))
+          if k == "browser-credentials" and getattr(v, "error", None)}
+hooks = sorted(h for h, cbs in getattr(mgr, "_hooks", {}).items() if any("browser_credentials" in getattr(cb, "__module__", "") or "browser_credentials" in getattr(getattr(cb, "__self__", None), "__module__", "") for cb in cbs))
 # Hermes' own pre_tool_call directive path (what the tool executor consults before dispatch).
 from hermes_cli.plugins import _get_pre_tool_call_directive_details as directive
 def d(args):
@@ -69,9 +70,9 @@ directives = {"enter_code": d({"action": "enter_code"}), "enter_code_handle": d(
               "unlock_onepassword": d({"action": "unlock", "backend": "onepassword"})}
 # The plugin's own ctx.dispatch_tool: Hermes' handler answers (no browser here: an unknown handle), not the hook.
 from hermes_cli.plugins_context import PluginContext
-raw = PluginContext(mgr._plugins["secure-input"].manifest, mgr).dispatch_tool(
+raw = PluginContext(mgr._plugins["browser-credentials"].manifest, mgr).dispatch_tool(
     "browser_vault", {"action": "fill", "handle": "hermes-secure-input-test-none"})
-plugin_fill = {"blocked": "secure-input:" in raw, "reached_handler": "No vault item" in raw}
+plugin_fill = {"blocked": "browser-credentials:" in raw, "reached_handler": "No vault item" in raw}
 # The usage log (docs/protocol.md 11.12) through Hermes' real tool path: the agent's direct fill leaves one login_use
 # line (blocked, or let through when the block is off), the plugin's own ctx.dispatch_tool leaves none. An unknown
 # handle keeps Hermes' fill from opening a browser.
@@ -86,23 +87,25 @@ _none = {"action": "fill", "handle": "hermes-secure-input-test-none"}
 _n0 = len(_vias())
 model_tools.handle_function_call("browser_vault", dict(_none), task_id="si-load")
 _n1 = len(_vias())
-PluginContext(mgr._plugins["secure-input"].manifest, mgr).dispatch_tool("browser_vault", dict(_none))
+PluginContext(mgr._plugins["browser-credentials"].manifest, mgr).dispatch_tool("browser_vault", dict(_none))
 usage_lines = {"agent_fill": _vias()[_n0:_n1], "plugin_fill": _vias()[_n1:]}
 print(json.dumps({"plugins": loaded, "errors": errors, "tools": tools,
-                  "command_secure_input": get_plugin_command_handler("secure-input") is not None,
+                  "command_browser_credentials": get_plugin_command_handler("browser-credentials") is not None,
                   "hooks": hooks,
-                  "slack_actions": [repr(a) for a, _cb, plugin in getattr(mgr, "_slack_action_handlers", []) if plugin == "secure-input"],
+                  "slack_actions": [repr(a) for a, _cb, plugin in getattr(mgr, "_slack_action_handlers", []) if plugin == "browser-credentials"],
                   "directives": directives, "plugin_fill": plugin_fill, "fill_check_seconds": fill_check_seconds,
                   "usage_lines": usage_lines,
                   "skills": {q: str(e["path"]) for q, e in sorted(getattr(mgr, "_plugin_skills", {}).items())
-                             if e.get("plugin_key") == "secure-input"}}, ensure_ascii=False))
+                             if e.get("plugin_key") == "browser-credentials"}}, ensure_ascii=False))
 """
 
-# Every skill in secure_input.plugin.BUNDLED_SKILLS, qualified and sorted (tests/test_bundled_skills.py keeps them equal).
-SKILLS = ["secure-input:human-check", "secure-input:saved-credentials"]
+# Every skill in browser_credentials.plugin.BUNDLED_SKILLS, qualified and sorted (tests/test_bundled_skills.py keeps them equal).
+SKILLS = ["browser-credentials:credential-save", "browser-credentials:human-check",
+          "browser-credentials:saved-credentials", "browser-credentials:secrets-in-commands",
+          "browser-credentials:vault-open-lock"]
 
-CONFIG_ON = "plugins:\n  enabled:\n    - secure-input\n"
-CONFIG_OFF = CONFIG_ON + ("  entries:\n    secure-input:\n      settings:\n        intercept_core_code_prompt: false\n"
+CONFIG_ON = "plugins:\n  enabled:\n    - browser-credentials\n"
+CONFIG_OFF = CONFIG_ON + ("  entries:\n    browser-credentials:\n      settings:\n        intercept_core_code_prompt: false\n"
                           "        intercept_core_save_login: false\n        intercept_core_unlock: false\n"
                           "        intercept_core_fill: false\n")
 
@@ -112,11 +115,11 @@ def run(config_text: str) -> dict | None:
         home = Path(tmp)
         hermes = home / ".hermes"
         (hermes / "plugins").mkdir(parents=True)
-        (hermes / "plugins" / "secure-input").symlink_to(REPO, target_is_directory=True)
+        (hermes / "plugins" / "browser-credentials").symlink_to(REPO, target_is_directory=True)
         (hermes / "config.yaml").write_text(config_text)
-        env = {k: v for k, v in os.environ.items() if not k.startswith(("HERMES_", "SECURE_INPUT_"))}
+        env = {k: v for k, v in os.environ.items() if not k.startswith(("HERMES_", "BROWSER_CREDENTIALS_", "SECURE_INPUT_"))}
         env.update(HOME=str(home), HERMES_HOME=str(hermes), PYTHONDONTWRITEBYTECODE="1",
-                   PYTHONPATH=str(HERMES_AGENT), SECURE_INPUT_TAILSCALE_BIN="/usr/bin/false")
+                   PYTHONPATH=str(HERMES_AGENT), BROWSER_CREDENTIALS_TAILSCALE_BIN="/usr/bin/false")
         proc = subprocess.run([sys.executable, "-c", CHILD], cwd=str(HERMES_AGENT), env=env, capture_output=True,
                               text=True, timeout=180)
         line = (proc.stdout.strip().splitlines() or [""])[-1]
@@ -134,12 +137,15 @@ def main() -> int:
         print("RESULT: FAIL")
         return 1
     dir_on, dir_off = on["directives"], off["directives"]
-    ok = (on["plugins"].get("secure-input") is True
-          and on["tools"] == {"secure_input_check": "secure_input", "secure_input_request": "secure_input",
-                              "secure_input_enter_code": "secure_input", "secure_input_vault_unlock": "secure_input",
-                              "secure_input_inventory": "secure_input", "secure_input_keychain_unlock": "secure_input",
-                              "secure_input_login": "secure_input"}
-          and on["command_secure_input"] and "pre_tool_call" in on["hooks"] and "post_tool_call" in on["hooks"]
+    ok = (on["plugins"].get("browser-credentials") is True
+          and on["tools"] == {"browser_credentials_check": "browser_credentials", "browser_credentials_request": "browser_credentials",
+                              "browser_credentials_enter_code": "browser_credentials", "browser_credentials_unlock": "browser_credentials",
+                              "browser_credentials_inventory": "browser_credentials", "browser_credentials_lock": "browser_credentials",
+                              "browser_credentials_login": "browser_credentials",
+                              "browser_credentials_human_check": "browser_credentials"}
+          and on["command_browser_credentials"]
+          and sorted(on["hooks"]) == ["post_tool_call", "pre_tool_call", "transform_terminal_output",
+                                      "transform_tool_result"]
           and dir_on["unlock_bitwarden"] and dir_on["unlock_bitwarden"][0] == "block"
           and dir_on["unlock_onepassword"] is None
           and dir_on["enter_code"] and dir_on["enter_code"][0] == "block"

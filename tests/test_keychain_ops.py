@@ -1,5 +1,5 @@
 """The storage-process side of keychain_password and keychain_unlock (card t_b2b7eeb8 6.2, 6.3; section 9 tests 1-4,
-7, 8): ``secure_input.stores.keychain_ops`` on the fake ``security`` (tests/test_store_keychain.Fake).
+7, 8): ``browser_credentials.stores.keychain_ops`` on the fake ``security`` (tests/test_store_keychain.Fake).
 
 The module calls the profile keychain file functions of card 2 (``keychain_file.ensure``, ``unlock``,
 ``set_password``); passwords reach ``security`` on the standard input of ``security -i`` only.
@@ -12,8 +12,8 @@ from pathlib import Path
 
 import pytest
 
-from secure_input.stores import keychain_file as kf
-from secure_input.stores import keychain_ops as ops
+from browser_credentials.stores import keychain_file as kf
+from browser_credentials.stores import keychain_ops as ops
 from test_store_keychain import PROFILE, Fake, kc_kw
 
 NEW = "new-Pass word!1"  # fake passwords only

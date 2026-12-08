@@ -11,10 +11,10 @@ import pytest
 from conftest import FAKE_DNS
 from helpers.browser_client import BrowserClient
 from helpers.fake_tailscale import FakeTailscale
-from secure_input.launcher import StartError, new_token, start_request, sweep_stale
-from secure_input.serve import ServeManager
-from secure_input.spec import RequestSpec
-from secure_input.timeouts import Timeouts
+from browser_credentials.launcher import StartError, new_token, start_request, sweep_stale
+from browser_credentials.serve import ServeManager
+from browser_credentials.spec import RequestSpec
+from browser_credentials.timeouts import Timeouts
 
 
 def active_records(root: Path) -> list[dict]:
@@ -139,7 +139,7 @@ def test_concurrent_funnel_requests_clean_up_in_order(launcher, fake_tailscale):
 
 # -- Funnel and Serve paths this plugin did not make (review round 1) ------------------------------
 
-FUNNEL_LEFT_LOG = ("secure-input: port 10000 still has Tailscale Funnel on after the last request (another Serve path "
+FUNNEL_LEFT_LOG = ("browser-credentials: port 10000 still has Tailscale Funnel on after the last request (another Serve path "
                    "was added to it); that path is open to the internet")
 
 
@@ -156,7 +156,7 @@ def test_funnel_refuses_a_port_443_with_a_foreign_serve_path(launcher, fake_tail
 
 def test_funnel_passes_when_port_443_has_only_other_funnel_requests(launcher, fake_tailscale):
     a = launcher(fake_tailscale, funnel=True)
-    b = launcher(fake_tailscale, funnel=True)  # a's path on 443 belongs to a live secure-input request
+    b = launcher(fake_tailscale, funnel=True)  # a's path on 443 belongs to a live browser-credentials request
     assert set(fake_tailscale.serve_config()["Web"]["10000"]) == {f"/{token_of(a)}", f"/{token_of(b)}"}
 
 
@@ -194,7 +194,7 @@ def test_funnel_left_on_by_a_path_added_during_the_request_is_reported(launcher,
     cfg = fake_tailscale.serve_config()
     cfg["Web"]["10000"]["/app"] = "http://127.0.0.1:3000"  # someone adds a Serve path while the request runs
     fake_tailscale.seed(cfg)
-    with caplog.at_level(logging.WARNING, logger="secure_input.launcher"):
+    with caplog.at_level(logging.WARNING, logger="browser_credentials.launcher"):
         h.cancel()
     assert h.funnel_left_on is True
     assert [r.getMessage() for r in caplog.records].count(FUNNEL_LEFT_LOG) == 1
@@ -204,7 +204,7 @@ def test_funnel_left_on_by_a_path_added_during_the_request_is_reported(launcher,
 
 def test_funnel_gone_after_the_last_request_reports_nothing(launcher, fake_tailscale, caplog):
     h = launcher(fake_tailscale, funnel=True)
-    with caplog.at_level(logging.WARNING, logger="secure_input.launcher"):
+    with caplog.at_level(logging.WARNING, logger="browser_credentials.launcher"):
         h.cancel()
     assert h.funnel_left_on is False
     assert FUNNEL_LEFT_LOG not in caplog.text
@@ -213,7 +213,7 @@ def test_funnel_gone_after_the_last_request_reports_nothing(launcher, fake_tails
 def test_funnel_left_on_is_checked_only_after_the_last_funnel_request(launcher, fake_tailscale, caplog):
     a = launcher(fake_tailscale, funnel=True)
     b = launcher(fake_tailscale, funnel=True)
-    with caplog.at_level(logging.WARNING, logger="secure_input.launcher"):
+    with caplog.at_level(logging.WARNING, logger="browser_credentials.launcher"):
         a.cancel()  # b still holds port 443 open: Funnel staying on is expected
     assert a.funnel_left_on is False and FUNNEL_LEFT_LOG not in caplog.text
     b.cancel()

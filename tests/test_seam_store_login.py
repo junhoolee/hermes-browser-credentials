@@ -1,5 +1,5 @@
-"""Seam 1 (docs/protocol.md 11.11, 11.14): the setting ``enabled_stores`` before ``secure_input_login`` and the
-saved-login path of ``secure_input_enter_code``.
+"""Seam 1 (docs/protocol.md 11.11, 11.14): the setting ``enabled_stores`` before ``browser_credentials_login`` and the
+saved-login path of ``browser_credentials_enter_code``.
 
 A login saved in a store the profile does not use is refused (``store_disabled``) before Hermes is asked to fill
 anything; a wrong setting refuses every login (``config_error``). Either way one ``login_use`` line is written.
@@ -13,8 +13,8 @@ import json
 
 import pytest
 
-from secure_input import otp_flow, usage
-from secure_input.plugin import SecureInput
+from browser_credentials import otp_flow, usage
+from browser_credentials.plugin import BrowserCredentials
 from test_login_flow_plugin import SITE, hermes_page, saved_login  # noqa: F401 - fixture
 from test_plugin import FakeCtx
 
@@ -28,7 +28,7 @@ PATHS = ("login_tool", "enter_code_tool")
 
 def svc_for(page, clock, settings):
     ctx = FakeCtx("default")
-    svc = SecureInput(ctx, settings=lambda k, d: settings.get(k, d), login_page=lambda _ctx, _task_id: page)
+    svc = BrowserCredentials(ctx, settings=lambda k, d: settings.get(k, d), login_page=lambda _ctx, _task_id: page)
     svc.login_clock = (clock, clock.sleep)
     return svc, ctx
 

@@ -12,8 +12,8 @@ import json
 
 import pytest
 
-from secure_input import inventory, store_policy, vault_unlock
-from secure_input.launcher import StartError
+from browser_credentials import inventory, store_policy, vault_unlock
+from browser_credentials.launcher import StartError
 from test_inventory import FakeBackend, default_probe, meta, sec  # noqa: F401  (sec is a fixture)
 from test_plugin import FakeCtx
 
@@ -25,7 +25,7 @@ INTERCEPT_OFF = {"intercept_core_code_prompt": False, "intercept_core_save_login
 
 @pytest.fixture
 def make(sec, hermes_root, monkeypatch):  # noqa: F811
-    from secure_input import plugin as plugin_mod
+    from browser_credentials import plugin as plugin_mod
     monkeypatch.setattr(plugin_mod, "KEYCHAIN_DIR", str(sec.kc_dir))
     monkeypatch.setattr(plugin_mod, "KEYCHAIN_SECURITY", str(sec.path))
     monkeypatch.setattr(plugin_mod, "LOCK_PROBE", default_probe("unlocked", sec))
@@ -42,7 +42,7 @@ def make(sec, hermes_root, monkeypatch):  # noqa: F811
 
     def build(settings=None, profile="default"):
         s = dict(settings or {})
-        svc = plugin_mod.SecureInput(FakeCtx(profile), hermes_root=lambda: str(hermes_root), start=start,
+        svc = plugin_mod.BrowserCredentials(FakeCtx(profile), hermes_root=lambda: str(hermes_root), start=start,
                                      settings=lambda k, d: s.get(k, d),
                                      check_store=lambda home, req: {"count": {"hermes_vault": {
                                          "available": True, "reason": None, "count": 1}}})
@@ -113,7 +113,7 @@ def test_keychain_kinds_are_off_without_keychain(make):
 
 
 def test_code_tool_is_off_without_a_core_login_store(make):
-    from secure_input import otp_flow
+    from browser_credentials import otp_flow
     svc = make(ASIDE_ONLY, "worker")
     out = json.loads(otp_flow.enter_code(svc, {"handle": "example-handle"}))
     assert out["success"] is False and "이 프로필에서 꺼져 있" in out["note"]
@@ -191,9 +191,9 @@ def test_a_wrong_setting_does_nothing_and_says_config_error(make, entry, wrong):
 def test_a_wrong_setting_also_blocks_the_core_login_tool(make):
     svc = make({"enabled_stores": []}, "worker")
     got = svc.pre_tool_call("browser_vault", {"action": "fill", "handle": "example-handle"})
-    # Merge t_c0294890: the block messages start with "secure-input: " so the usage log's post_tool_call does not
+    # Merge t_c0294890: the block messages start with "browser-credentials: " so the usage log's post_tool_call does not
     # write a second line for this plugin's own block (seam 2).
-    assert got["action"] == "block" and got["message"].startswith("secure-input: 설정 오류")
+    assert got["action"] == "block" and got["message"].startswith("browser-credentials: 설정 오류")
 
 
 # --- Slack: the refusals survive the core's Slack formatting --------------------------------------------------------

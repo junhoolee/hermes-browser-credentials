@@ -7,7 +7,7 @@ import os
 import sys
 import time
 
-from secure_input import server
+from browser_credentials import server
 
 PNG = b"\x89PNG\r\n\x1a\nowned-pre-input-fixture"
 instances = []

@@ -13,8 +13,8 @@ import time
 import pytest
 
 from helpers.storage_calls import save_one as run_storage
-from secure_input.storage import hermes_agent_dir
-from secure_input.stores.base import StoreError as StorageError
+from browser_credentials.storage import hermes_agent_dir
+from browser_credentials.stores.base import StoreError as StorageError
 
 ORIGIN = "https://example.com"
 
@@ -109,7 +109,7 @@ def test_failed_new_save_keeps_old_item(vault_home, vault):
 @pytest.mark.parametrize("broken", ["remove_item", "list_items"])
 def test_failure_while_removing_keeps_both_and_reports_replace_error(vault_home, vault, monkeypatch, broken):
     from agent import vault_store
-    from secure_input.stores import hermes_vault as storage
+    from browser_credentials.stores import hermes_vault as storage
 
     a = run_storage(sys.executable, vault_home, login())
     real = vault_store.VaultStore
@@ -141,8 +141,8 @@ def _save_through_server(spec_dict, static_dir, plain):
     from starlette.testclient import TestClient
 
     from helpers.browser_client import BrowserClient
-    from secure_input.server import ServerContext, create_app
-    from secure_input.spec import RequestSpec
+    from browser_credentials.server import ServerContext, create_app
+    from browser_credentials.spec import RequestSpec
 
     ctx = ServerContext(RequestSpec.from_dict(spec_dict(kind="login", target_profile="worker", overwrite=True)),
                         token="T" + os.urandom(24).hex(), request_id=os.urandom(16).hex(), static_dir=static_dir,

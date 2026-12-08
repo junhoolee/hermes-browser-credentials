@@ -1,5 +1,5 @@
 """Criterion 4-3: a login marked "approval needed" asks a person before any value is released, through a fake approval
-surface (``SecureInput(approver=...)``) or Hermes' own one. One approval covers one login; a listed scheduled job
+surface (``BrowserCredentials(approver=...)``) or Hermes' own one. One approval covers one login; a listed scheduled job
 passes without asking; three minutes without an answer refuse."""
 
 from __future__ import annotations
@@ -11,11 +11,11 @@ from types import SimpleNamespace
 import pytest
 
 from helpers.fake_login_page import FakeClock
-from secure_input import otp_flow, scope, usage
+from browser_credentials import otp_flow, scope, usage
 from test_login_flow_plugin import SITE, hermes_page, saved_login  # noqa: F401 - fixture
 from test_plugin import FakeCtx
 from test_scope_login import chat, write_scope  # noqa: F401 - fixture
-from secure_input.plugin import SecureInput
+from browser_credentials.plugin import BrowserCredentials
 
 U1 = {"type": "user", "platform": "slack", "user_id": "UEXAMPLE1"}
 JOB = {"type": "cron", "name": "example-job", "id": "job-1"}
@@ -36,7 +36,7 @@ class Surface:
 def svc_for(page, clock, surface, settings=None):
     ctx = FakeCtx("default")
     settings = dict(settings or {})
-    svc = SecureInput(ctx, settings=lambda k, d: settings.get(k, d), login_page=lambda _c, _t: page,
+    svc = BrowserCredentials(ctx, settings=lambda k, d: settings.get(k, d), login_page=lambda _c, _t: page,
                       approver=surface)
     svc.login_clock = (clock, clock.sleep)
     return svc, ctx

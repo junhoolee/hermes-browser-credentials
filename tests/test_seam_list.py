@@ -1,4 +1,4 @@
-"""Seam 3: one list. ``/secure-input list`` shows, together and filtered by ``enabled_stores``: (가) each login's last
+"""Seam 3: one list. ``/browser-credentials list`` shows, together and filtered by ``enabled_stores``: (가) each login's last
 use and uses of the last 30 days, (나) where it may be used and "approval needed", (다) the remaining sessions, and
 (라) the refused attempts on top. A login in a store outside the setting appears in none of them; a wrong setting
 makes the whole list the setting-error answer.
@@ -11,8 +11,8 @@ from __future__ import annotations
 
 import pytest
 
-from secure_input import inventory, scope, usage
-from secure_input.plugin import SecureInput
+from browser_credentials import inventory, scope, usage
+from browser_credentials.plugin import BrowserCredentials
 from test_inventory import FakeBackend, default_probe, meta, sec  # noqa: F401  (sec is a fixture)
 from test_plugin import FakeCtx
 from test_sessions import CANARY_VALUE, NOW, chrome_us
@@ -24,7 +24,7 @@ SHOWN_SITE = "https://bw.example.invalid"  # a Bitwarden login: inside
 @pytest.fixture
 def world(sec, hermes_root, tmp_path, monkeypatch):  # noqa: F811
     from helpers.fake_aside import make_fake_aside
-    from secure_input import plugin as plugin_mod
+    from browser_credentials import plugin as plugin_mod
     f = make_fake_aside(tmp_path / "aside")
     f.add_profile(0, profile_id="example-profile-0", profile_path="Default", label="example_main", vault="example-v0")
     f.add_item("example-v0", title="example item", user="example-user", password="***", host="app.example.invalid")
@@ -43,7 +43,7 @@ def world(sec, hermes_root, tmp_path, monkeypatch):  # noqa: F811
                                                              FakeBackend("bitwarden", [shown])])
 
     def build(settings):
-        svc = SecureInput(FakeCtx("default"), hermes_root=lambda: str(hermes_root),
+        svc = BrowserCredentials(FakeCtx("default"), hermes_root=lambda: str(hermes_root),
                           settings=lambda k, d: settings.get(k, d))
         items = {"hidden": {"handle": hidden.id, "backend": "local", "origin": HIDDEN_SITE, "kind": "login",
                             "identifier": hidden.identifier},

@@ -1,7 +1,7 @@
 """docs/protocol.md (2판) stays in step with the code (integration card 4.6).
 
 1. Every constant in the doc's tables 1.1 and 1.2 has the value the code has, and every constant of
-   ``secure_input/config.py`` and of ``secure_input/stores/keychain.py`` is in those tables.
+   ``browser_credentials/config.py`` and of ``browser_credentials/stores/keychain.py`` is in those tables.
 2. The store failure reason words of section 10 are exactly the words the code can put in a store's
    ``error`` / ``reason`` (``store_unavailable`` is the HTTP word of section 3.4, not a store reason).
 3. Every HTTP error word the server answers with is in section 3.4 with its status and message.
@@ -13,9 +13,11 @@ import ast
 import re
 from pathlib import Path
 
-from secure_input import config, server
-from secure_input.lifecycle import HTTP_STATUS
-from secure_input.stores import keychain
+import pytest
+
+from browser_credentials import config, server
+from browser_credentials.lifecycle import HTTP_STATUS
+from browser_credentials.stores import keychain
 
 REPO = Path(__file__).resolve().parent.parent
 DOC = (REPO / "docs" / "protocol.md").read_text()
@@ -95,8 +97,8 @@ REASON_PATTERNS = [r'StoreError\("([a-z_]+)"', r'_Stop\("([a-z_]+)"', r'prefligh
 
 
 def code_reason_words() -> set:
-    files = [REPO / "secure_input" / "storage.py", REPO / "secure_input" / "server.py",
-             *sorted((REPO / "secure_input" / "stores").glob("*.py"))]
+    files = [REPO / "browser_credentials" / "storage.py", REPO / "browser_credentials" / "server.py",
+             *sorted((REPO / "browser_credentials" / "stores").glob("*.py"))]
     words = set()
     for f in files:
         text = f.read_text()
@@ -104,7 +106,7 @@ def code_reason_words() -> set:
             text = text[text.index("def run_create_preflight"):text.index("def open_stores")]
         for pat in REASON_PATTERNS:
             words.update(re.findall(pat, text))
-    from secure_input.stores import aside_vault  # the statement's stop marks map to these row words (9.4)
+    from browser_credentials.stores import aside_vault  # the statement's stop marks map to these row words (9.4)
     words.update(aside_vault.STOP_WORDS.values())
     return words - {"store_unavailable"}
 
@@ -114,7 +116,7 @@ def doc_reason_words() -> set:
 
 
 def test_aside_vault_sentences_of_section_13_are_the_code_constants():
-    from secure_input import notify, plugin
+    from browser_credentials import notify, plugin
     rows = {row[0]: row[1] for row in table_rows(section("## 13."))}
     names = [(notify, n) for n in vars(notify) if n.startswith("ASIDE_") and n.endswith("_NOTE")]
     names += [(plugin, n) for n in ("ASIDE_VAULT_UNAVAILABLE_NOTE", "ASIDE_VAULT_UNKNOWN_NOTE")]

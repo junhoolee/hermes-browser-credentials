@@ -6,8 +6,8 @@ import pytest
 from starlette.testclient import TestClient
 from native_adapter_tests.test_native_delivery import PublicProbe
 from integration_tests.test_joined_contract import context, encrypt, plaintext, assert_private
-from secure_input import native_delivery
-from secure_input.server import create_app
+from browser_credentials import native_delivery
+from browser_credentials.server import create_app
 
 
 class EndingProbe(PublicProbe):

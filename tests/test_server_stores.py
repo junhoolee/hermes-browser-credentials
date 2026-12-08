@@ -1,7 +1,7 @@
 """The server with several stores and the ``saving`` state (plan 2.6, 5, appendix A.2-A.9, A.13).
 
 In-process tests drive the ASGI app with a fake clock and a fake storage function (the dict
-:func:`secure_input.storage.run_storage` returns). The real-process tests at the end start the real server
+:func:`browser_credentials.storage.run_storage` returns). The real-process tests at the end start the real server
 (``start_request``) with a fake ``tailscale`` binary and a python wrapper that slows the storage grandchild or puts
 the fake keychain module (tests/helpers/fake_keychain.py) in it.
 """
@@ -19,9 +19,9 @@ import pytest
 
 from helpers import fake_keychain
 from helpers.browser_client import BrowserClient
-from secure_input import storage
-from secure_input.audit import AUDIT_FIELDS, EVENTS
-from secure_input.spec import RequestSpec, resolve_keychain
+from browser_credentials import storage
+from browser_credentials.audit import AUDIT_FIELDS, EVENTS
+from browser_credentials.spec import RequestSpec, resolve_keychain
 from test_lifecycle import FakeClock
 from starlette.testclient import TestClient
 from test_server_app import Harness
@@ -397,7 +397,7 @@ def test_pre_write_check_failure_writes_nowhere_through_the_real_storage_process
         {"preflight": {"available": False, "reason": "keychain_acl_denied", "exists": True},
          "log": str(tmp_path / "kc.jsonl")}))
     python = fake_keychain.storage_python(tmp_path / "py")
-    from secure_input.server import ServerContext, create_app  # noqa: F401
+    from browser_credentials.server import ServerContext, create_app  # noqa: F401
     h = harness(spec_dict, static_dir)
     h.ctx.store = lambda home, req: storage.run_storage(str(python), home, req)
     h.client.open()
@@ -437,8 +437,8 @@ def test_result_unknown_ends_the_request_failed(spec_dict, static_dir, hermes_ro
 
 
 def test_profile_error_answer_has_result_unknown_and_empty_stores(spec_dict, static_dir, canary, monkeypatch):
-    import secure_input.server as srv
-    from secure_input.profiles import ProfileError
+    import browser_credentials.server as srv
+    from browser_credentials.profiles import ProfileError
 
     def broken(*a, **k):
         raise ProfileError("x")
@@ -609,7 +609,7 @@ def test_secret_round_trip_with_the_fake_keychain(spec_dict, static_dir, hermes_
 # --- launcher: the wait after a cancel is the kind's (A.1) ----------------------------------------------------
 
 def test_cancel_grace_per_kind():
-    from secure_input.launcher import cancel_grace_s
+    from browser_credentials.launcher import cancel_grace_s
 
     assert {k: cancel_grace_s(k) for k in ("api_key", "login", "secret", "otp_code")} == {
         "api_key": 35.0, "login": 35.0, "secret": 25.0, "otp_code": 5.0}
@@ -618,9 +618,9 @@ def test_cancel_grace_per_kind():
 def test_cancel_without_grace_waits_the_kinds_time_before_sigterm(spec_dict, hermes_root, tmp_path, monkeypatch):
     import subprocess
 
-    from secure_input import launcher
-    from secure_input.launcher import RequestHandle
-    from secure_input.serve import ServeManager
+    from browser_credentials import launcher
+    from browser_credentials.launcher import RequestHandle
+    from browser_credentials.serve import ServeManager
 
     asked = []
     monkeypatch.setattr(launcher, "cancel_grace_s", lambda kind, stores=None: asked.append(kind) or 0.5)
@@ -641,8 +641,8 @@ def test_cancel_without_grace_waits_the_kinds_time_before_sigterm(spec_dict, her
 
 # === real server process (criteria: SIGTERM in created/opened/saving, parent cancel, 409, server killed) ============
 
-from secure_input.launcher import start_request  # noqa: E402
-from secure_input.serve import ServeManager  # noqa: E402
+from browser_credentials.launcher import start_request  # noqa: E402
+from browser_credentials.serve import ServeManager  # noqa: E402
 
 
 @pytest.fixture

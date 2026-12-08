@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="de"><head><meta charset="utf-8"><title>Anmeldung bestätigen</title></head>
+<body><main>
+<h1>Bitte auf dem Smartphone bestätigen</h1>
+<p>Wählen Sie in der App diese Zahl aus.</p>
+<div data-number>42</div>
+<p id="done" hidden>Angemeldet</p>
+</main>
+<script>window.__approve = () => { document.getElementById('done').hidden = false; };</script>
+</body></html>

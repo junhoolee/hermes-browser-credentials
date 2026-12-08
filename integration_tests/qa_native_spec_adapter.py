@@ -3,7 +3,7 @@
 All descriptor data are public synthetic; no capture or authentication occurs.
 No validation, capability, requester or permission checks are patched/relaxed.
 """
-from secure_input.spec import RequestSpec, SpecError
+from browser_credentials.spec import RequestSpec, SpecError
 from native_adapter_tests.test_native_delivery import descriptor
 
 

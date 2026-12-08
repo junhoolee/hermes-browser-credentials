@@ -6,12 +6,12 @@ import subprocess
 import sys
 import pytest
 from native_adapter_tests.test_native_delivery import png
-from secure_input.native_consumer import NativeDenied
+from browser_credentials.native_consumer import NativeDenied
 
 
 def test_worker_uses_only_public_exact_capture_api():
-    assert importlib.util.find_spec('secure_input.native_capture_worker') is not None, 'public tool worker missing'
-    from secure_input.native_capture_worker import produce
+    assert importlib.util.find_spec('browser_credentials.native_capture_worker') is not None, 'public tool worker missing'
+    from browser_credentials.native_capture_worker import produce
     calls = []
     def tool(args, **kw):
         calls.append((args, kw))
@@ -26,7 +26,7 @@ def test_worker_uses_only_public_exact_capture_api():
 
 @pytest.mark.parametrize('body', ['denied','path','jpeg','empty','duplicate'])
 def test_worker_refuses_non_inline_png(body):
-    from secure_input.native_capture_worker import produce
+    from browser_credentials.native_capture_worker import produce
     payload = dict(error='PUBLIC denied')
     image = {'type':'image_url','image_url':{'url':'data:image/png;base64,'+base64.b64encode(png()).decode()}}
     if body == 'path': payload = dict(screenshot_path='/private/unsafe.png')
@@ -39,7 +39,7 @@ def test_worker_refuses_non_inline_png(body):
 
 @pytest.mark.parametrize('mode', ['ok','partial','no_newline','overlong','no_eof','bad_json','exit_error'])
 def test_bounded_transport_complete_frame_and_owned_cleanup(tmp_path, monkeypatch, mode):
-    from secure_input import native_capture_adapter as adapter
+    from browser_credentials import native_capture_adapter as adapter
     assert hasattr(adapter, '_spawn'), 'bounded owned transport missing'
     code = tmp_path/'public_child.py'
     actions = {

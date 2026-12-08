@@ -7,9 +7,9 @@ import pytest
 from starlette.testclient import TestClient
 
 from helpers.browser_client import BrowserClient, encrypt_submission
-from secure_input import config
-from secure_input.spec import RequestSpec
-from secure_input.server import ServerContext, create_app
+from browser_credentials import config
+from browser_credentials.spec import RequestSpec
+from browser_credentials.server import ServerContext, create_app
 from test_lifecycle import FakeClock
 
 PORT = 45678

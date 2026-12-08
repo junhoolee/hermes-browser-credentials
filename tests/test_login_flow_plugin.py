@@ -1,4 +1,4 @@
-"""``secure_input_login`` wired into the plugin: registration, the fill block (criterion 2-4), and Hermes' own
+"""``browser_credentials_login`` wired into the plugin: registration, the fill block (criterion 2-4), and Hermes' own
 ``browser_vault`` doing the password and code writes (criteria 2-1, 2-2).
 
 Hermes' real ``browser_vault`` handler and a real vault in the temp ``HERMES_HOME`` are used; only Hermes' two page
@@ -13,9 +13,9 @@ import json
 import pytest
 
 from helpers.fake_login_page import FakeClock, FakePage, Screen
-from secure_input import login_flow
-from secure_input import plugin as plugin_mod
-from secure_input.plugin import SecureInput
+from browser_credentials import login_flow
+from browser_credentials import plugin as plugin_mod
+from browser_credentials.plugin import BrowserCredentials
 from test_plugin import FakeCtx
 
 SITE = "https://login.example.invalid"
@@ -23,14 +23,14 @@ SITE = "https://login.example.invalid"
 
 # -- the fill block --------------------------------------------------------------------------------------------------
 def svc_with(settings):
-    return SecureInput(FakeCtx("default"), settings=lambda k, d: settings.get(k, d))
+    return BrowserCredentials(FakeCtx("default"), settings=lambda k, d: settings.get(k, d))
 
 
 def test_agent_fill_is_blocked_by_default_and_points_to_the_login_tool():
     out = svc_with({}).pre_tool_call("browser_vault", {"action": "fill", "handle": "v1"})
     assert out == {"action": "block", "message": plugin_mod.BLOCK_FILL_MESSAGE}
-    assert plugin_mod.BLOCK_FILL_MESSAGE.startswith("secure-input: browser_vault fill is")
-    assert "secure_input_login" in plugin_mod.BLOCK_FILL_MESSAGE
+    assert plugin_mod.BLOCK_FILL_MESSAGE.startswith("browser-credentials: browser_vault fill is")
+    assert "browser_credentials_login" in plugin_mod.BLOCK_FILL_MESSAGE
 
 
 def test_agent_fill_passes_when_the_setting_is_false():
@@ -48,7 +48,7 @@ def test_list_is_not_blocked():
 
 
 # Only a saved login is blocked: Hermes' fill also fills payment cards (with its own human confirmation) and
-# addresses, and secure_input_login picks logins only. The kind comes from Hermes' own browser_vault list.
+# addresses, and browser_credentials_login picks logins only. The kind comes from Hermes' own browser_vault list.
 def vault_item(kind):
     import tools.browser_vault_tool  # noqa: F401 - registers Hermes' browser_vault with the tool registry
     from agent.vault_store import get_vault_store
@@ -94,20 +94,20 @@ def test_agent_fill_is_blocked_when_the_list_cannot_be_read(answer):
 
 def test_the_fill_block_message_says_it_is_for_saved_logins():
     text = plugin_mod.BLOCK_FILL_MESSAGE
-    assert "saved login" in text and "secure_input_login" in text
+    assert "saved login" in text and "browser_credentials_login" in text
     assert "payment" in text and "address" in text  # it tells why a card or address fill was stopped too
 
 
 def test_request_description_no_longer_sends_the_agent_to_browser_vault_fill():
     assert "browser_vault fill" not in plugin_mod.REQUEST_DESCRIPTION
-    assert "secure_input_login" in plugin_mod.REQUEST_DESCRIPTION
+    assert "browser_credentials_login" in plugin_mod.REQUEST_DESCRIPTION
     for text in (plugin_mod.VAULT_NOTE, plugin_mod.BLOCK_SAVE_LOGIN_MESSAGE, plugin_mod.VAULT_OTHER_PROFILE_NOTE):
         assert "browser_vault fill" not in text
 
 
 def test_login_schema():
     schema = plugin_mod.LOGIN_SCHEMA
-    assert schema["name"] == "secure_input_login"
+    assert schema["name"] == "browser_credentials_login"
     assert set(schema["parameters"]["properties"]) == {"site", "handle"}
     assert schema["parameters"]["additionalProperties"] is False
     assert "anyOf" not in schema["parameters"]  # some model providers refuse a top-level anyOf
@@ -120,10 +120,19 @@ def test_the_description_says_submitted_is_not_signed_in():
     assert "rejected" not in text and "'ok'" not in text and "ok (" not in text
 
 
+def test_the_description_names_only_the_human_checks_the_tool_returns():
+    from browser_credentials import login_flow
+    text = plugin_mod.LOGIN_SCHEMA["description"]
+    assert "device_approval" not in text and "device approval" not in text and "stay signed in" not in text
+    for word in login_flow.HUMAN_CHECKS:
+        assert word in text, word
+    assert "browser_credentials_human_check" in text and "browser_credentials_enter_code" in text
+
+
 def test_plugin_yaml_lists_the_tool():
     from pathlib import Path
     text = (Path(plugin_mod.__file__).resolve().parent.parent / "plugin.yaml").read_text()
-    assert "  - secure_input_login\n" in text
+    assert "  - browser_credentials_login\n" in text
 
 
 # -- through Hermes' real browser_vault --------------------------------------------------------------------------------
@@ -180,7 +189,7 @@ def saved_login(password, otp_seed=None):
 
 def login_svc(page, clock):
     ctx = FakeCtx("default")
-    svc = SecureInput(ctx, settings=lambda k, d: d, login_page=lambda _ctx, _task_id: page)
+    svc = BrowserCredentials(ctx, settings=lambda k, d: d, login_page=lambda _ctx, _task_id: page)
     svc.login_clock = (clock, clock.sleep)
     return svc, ctx
 

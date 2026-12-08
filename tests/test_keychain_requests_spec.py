@@ -8,10 +8,10 @@ from __future__ import annotations
 
 import pytest
 
-from secure_input import config, launcher
-from secure_input.lifecycle import HTTP_STATUS
-from secure_input.plugin import parent_wait_s
-from secure_input.spec import RequestSpec, SpecError
+from browser_credentials import config, launcher
+from browser_credentials.lifecycle import HTTP_STATUS
+from browser_credentials.plugin import parent_wait_s
+from browser_credentials.spec import RequestSpec, SpecError
 
 NEW_KINDS = ("keychain_password", "keychain_unlock")
 

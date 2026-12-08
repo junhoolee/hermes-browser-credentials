@@ -10,9 +10,9 @@ import pytest
 from starlette.testclient import TestClient
 from native_adapter_tests.test_native_delivery import PublicProbe, descriptor, REQUESTER
 from integration_tests.test_joined_contract import encrypt, plaintext, assert_private, ROOT
-from secure_input import native_delivery
-from secure_input.server import ServerContext, create_app
-from secure_input.spec import RequestSpec
+from browser_credentials import native_delivery
+from browser_credentials.server import ServerContext, create_app
+from browser_credentials.spec import RequestSpec
 
 
 def exercise(root, monkeypatch, *, wrapper_s: float = 60, capture_s: float = 60,
@@ -32,7 +32,7 @@ def exercise(root, monkeypatch, *, wrapper_s: float = 60, capture_s: float = 60,
         raise AssertionError('native_storage_forbidden')
     with patch.object(native_delivery, 'AXProbe', return_value=probe):
         ctx = ServerContext(parsed, token='boundary-public', request_id=request_id,
-                            static_dir=ROOT/'secure_input/static', public_host='boundary.invalid', port=45678,
+                            static_dir=ROOT/'browser_credentials/static', public_host='boundary.invalid', port=45678,
                             store=forbid_store, profiles=[], ttls=ttls,
                             on_terminal=lambda *a: terminal.append(a))
         ctx.run_create_preflight()

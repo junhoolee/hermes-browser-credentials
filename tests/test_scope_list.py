@@ -1,7 +1,7 @@
 """What the list and the log show of where logins may be used (docs/protocol.md 11.12, 11.13):
-- each login line of ``/secure-input list`` says where it may be used, or that no place is written;
+- each login line of ``/browser-credentials list`` says where it may be used, or that no place is written;
 - the refused attempts on top are split by reason (only the reasons that happened);
-- ``/secure-input log`` without a site shows every site's last 20 lines, a line without a site as "사이트 모름".
+- ``/browser-credentials log`` without a site shows every site's last 20 lines, a line without a site as "사이트 모름".
 Every text goes through Hermes' Slack adapter unchanged."""
 
 from __future__ import annotations
@@ -11,8 +11,8 @@ import json
 
 import pytest
 
-from secure_input import inventory, scope, usage
-from secure_input.command import ParsedCommand, parse_command
+from browser_credentials import inventory, scope, usage
+from browser_credentials.command import ParsedCommand, parse_command
 from test_inventory import _slack_format
 from test_usage import NOW, SITE, use_line, write_log
 from test_usage_list import ITEMS, OTHER, listed
@@ -24,11 +24,11 @@ def entry_for(site, identifier, allow, approval=False):
 
 
 def list_text(hermes_root, monkeypatch, settings=None, records=()):
-    from secure_input.plugin import SecureInput
+    from browser_credentials.plugin import BrowserCredentials
     from test_plugin import FakeCtx
     settings = dict(settings or {})
     write_log(hermes_root, list(records))
-    svc = SecureInput(FakeCtx("default"), hermes_root=lambda: str(hermes_root),
+    svc = BrowserCredentials(FakeCtx("default"), hermes_root=lambda: str(hermes_root),
                       settings=lambda k, d: settings.get(k, d))
     monkeypatch.setattr(inventory, "build", lambda deps, stores=None, site=None: listed(ITEMS))
     monkeypatch.setattr(usage, "_now", lambda: NOW)
@@ -82,7 +82,7 @@ def test_the_list_head_splits_the_refusals_by_reason(hermes_root, monkeypatch):
     _svc, text = list_text(hermes_root, monkeypatch, records=REFUSALS)
     head = text.splitlines()[1]
     assert head == ("거절된 시도 5건(최근 30일): 쓸 수 없는 곳에서 2건, 직접 채우려 해서 막음 3건. "
-                    "사이트별로는 !secure-input log <사이트>, 모든 사이트는 !secure-input log 로 봅니다.")
+                    "사이트별로는 !browser-credentials log <사이트>, 모든 사이트는 !browser-credentials log 로 봅니다.")
     assert html.unescape(_slack_format(text).splitlines()[1]) == head
 
 
@@ -117,7 +117,7 @@ def test_the_log_head_splits_too(hermes_root):
     assert text.splitlines()[1] == "거절된 시도 5건(최근 30일): 쓸 수 없는 곳에서 2건, 직접 채우려 해서 막음 3건."
 
 
-# -- /secure-input log without a site ---------------------------------------------------------------------------------
+# -- /browser-credentials log without a site ---------------------------------------------------------------------------------
 def test_log_without_a_site_parses():
     assert parse_command("log") == ParsedCommand(action="log", site=None)
 
@@ -162,22 +162,22 @@ def test_a_line_with_agent_text_as_site_shows_no_text(hermes_root):
 
 
 def test_usage_and_hint_say_log_without_a_site():
-    from secure_input.command import USAGE
-    from secure_input.plugin import COMMAND_ARGS_HINT
-    assert "/secure-input log [<사이트>]" in USAGE and "log [<사이트>]" in COMMAND_ARGS_HINT
+    from browser_credentials.command import USAGE
+    from browser_credentials.plugin import COMMAND_ARGS_HINT
+    assert "/browser-credentials log [<사이트>]" in USAGE and "log [<사이트>]" in COMMAND_ARGS_HINT
 
 
 def test_the_plugin_command_log_without_a_site(hermes_root):
-    from secure_input.plugin import SecureInput
+    from browser_credentials.plugin import BrowserCredentials
     from test_plugin import FakeCtx
     write_log(hermes_root, [use_line(1)])
-    svc = SecureInput(FakeCtx("default"), hermes_root=lambda: str(hermes_root))
+    svc = BrowserCredentials(FakeCtx("default"), hermes_root=lambda: str(hermes_root))
     assert svc.command("log", platform="slack").startswith("모든 사이트의 로그인 사용 기록")
 
 
 @pytest.mark.parametrize("raw", ["log a.example.invalid b.example.invalid", "log --site a.example.invalid"])
 def test_log_still_takes_at_most_one_site(raw):
-    from secure_input.command import CommandError
+    from browser_credentials.command import CommandError
     with pytest.raises(CommandError):
         parse_command(raw)
 

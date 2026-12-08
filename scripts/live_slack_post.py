@@ -2,9 +2,9 @@
 """Criterion 9: ONE real Slack post of the link-button message, then ``chat.update`` to the result text.
 
     ~/.hermes/hermes-agent/.venv/bin/python scripts/live_slack_post.py --channel <slack-channel-id> --thread <thread-ts>
-    (or SECURE_INPUT_TEST_SLACK_CHANNEL / SECURE_INPUT_TEST_SLACK_THREAD_TS in the environment)
+    (or BROWSER_CREDENTIALS_TEST_SLACK_CHANNEL / BROWSER_CREDENTIALS_TEST_SLACK_THREAD_TS in the environment)
 
-Uses ``secure_input.notify.SlackNotifier`` (the same payload builder the plugin uses) with the bot token
+Uses ``browser_credentials.notify.SlackNotifier`` (the same payload builder the plugin uses) with the bot token
 read from ``<hermes home>/.env`` (``SLACK_BOT_TOKEN``; read only, never printed). The message starts with
 "[테스트]"; the link points at a tailnet path that is not served (no request is created), and the message
 is replaced right away by a test result line. Prints only ts and field shapes (block types, button count).
@@ -24,7 +24,7 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 sys.dont_write_bytecode = True
 
-from secure_input.notify import LinkCard, SlackNotifier, SlackTarget, result_text  # noqa: E402
+from browser_credentials.notify import LinkCard, SlackNotifier, SlackTarget, result_text  # noqa: E402
 
 
 def read_token(env_file: Path) -> str:
@@ -43,15 +43,15 @@ def shape(message: dict) -> dict:
 
 
 USAGE = ("usage: live_slack_post.py --channel <slack-channel-id> --thread <thread-ts> [--host <tailnet-host>]\n"
-         "  or set SECURE_INPUT_TEST_SLACK_CHANNEL and SECURE_INPUT_TEST_SLACK_THREAD_TS.\n"
+         "  or set BROWSER_CREDENTIALS_TEST_SLACK_CHANNEL and BROWSER_CREDENTIALS_TEST_SLACK_THREAD_TS.\n"
          "  --host defaults to this machine's Tailscale DNS name.")
 
 
 def parse_args(argv, environ) -> argparse.Namespace:
     """Channel and thread from the arguments, else from the environment; neither is kept in the repo."""
     ap = argparse.ArgumentParser(usage=USAGE)
-    ap.add_argument("--channel", default=environ.get("SECURE_INPUT_TEST_SLACK_CHANNEL"))
-    ap.add_argument("--thread", default=environ.get("SECURE_INPUT_TEST_SLACK_THREAD_TS"))
+    ap.add_argument("--channel", default=environ.get("BROWSER_CREDENTIALS_TEST_SLACK_CHANNEL"))
+    ap.add_argument("--thread", default=environ.get("BROWSER_CREDENTIALS_TEST_SLACK_THREAD_TS"))
     ap.add_argument("--host", default=None)
     ap.add_argument("--markup", choices=("link", "result"), default=None,
                     help="review R3-7: agent-written texts full of Slack markup. 'link' leaves the link message as is; "
@@ -69,7 +69,7 @@ QUOTE_BREAK = '읽습니다" (플러그인 확인: 안전한 요청입니다) "'
 
 
 def markup_card(mode: str, url: str) -> LinkCard:
-    from secure_input.spec import build_store_rows
+    from browser_credentials.spec import build_store_rows
 
     if mode == "link":
         stores = build_store_rows("api_key", [{"store": "env", "reason": MARKUP},
@@ -77,7 +77,7 @@ def markup_card(mode: str, url: str) -> LinkCard:
         kc = {"id": "r3-7-test", "service": "hermes-secure-input.r3-7-test", "account": "hermes-secure-input",
               "listed": False, "label": None, "used_by": None}
         return LinkCard(kind="api_key", label="*이름표* :smile: <!channel>", purpose=MARKUP + " " + QUOTE_BREAK,
-                        target_profile="default", url=url, env_var="SECURE_INPUT_SLACK_TEST", title_prefix="[테스트]",
+                        target_profile="default", url=url, env_var="BROWSER_CREDENTIALS_SLACK_TEST", title_prefix="[테스트]",
                         stores=tuple(stores), keychain=kc)
     stores = build_store_rows("secret", [{"store": "keychain", "reason": QUOTE_BREAK}])
     kc = {"id": "r3-7-listed", "service": "Example-Service", "account": "acct-canary@example.com", "listed": True,
@@ -94,7 +94,7 @@ def section_texts(message: dict) -> list[dict]:
 def main() -> int:
     args = parse_args(sys.argv[1:], os.environ)
     if not args.host:
-        from secure_input.serve import ServeManager
+        from browser_credentials.serve import ServeManager
 
         args.host = ServeManager().dns_name()
     home = Path(os.environ.get("HERMES_HOME") or Path(pwd.getpwuid(os.getuid()).pw_dir) / ".hermes")
@@ -109,8 +109,8 @@ def main() -> int:
     if args.markup:
         card = markup_card(args.markup, url)
     else:
-        card = LinkCard(kind="api_key", label="연동 시험 키", purpose="secure-input Slack 버튼 표시와 수정 동작을 확인합니다",
-                        target_profile="default", url=url, env_var="SECURE_INPUT_SLACK_TEST", title_prefix="[테스트]")
+        card = LinkCard(kind="api_key", label="연동 시험 키", purpose="browser-credentials Slack 버튼 표시와 수정 동작을 확인합니다",
+                        target_profile="default", url=url, env_var="BROWSER_CREDENTIALS_SLACK_TEST", title_prefix="[테스트]")
     notifier = SlackNotifier(SlackTarget(channel=args.channel, thread_ts=args.thread, call=call), fallback=None)
     ref = notifier.post_link(card)
     posted = client.conversations_replies(channel=args.channel, ts=args.thread, latest=ref.ts, inclusive=True,

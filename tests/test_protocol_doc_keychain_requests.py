@@ -8,8 +8,10 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from secure_input import config
-from secure_input import plugin as plugin_mod
+import pytest
+
+from browser_credentials import config
+from browser_credentials import plugin as plugin_mod
 from test_protocol_doc import section
 
 REPO = Path(__file__).resolve().parent.parent
@@ -56,17 +58,17 @@ def test_tools_results_log_and_sentences():
     assert "keychain_password" in s114 and plugin_mod.KEYCHAIN_PASSWORD_CHANGED_NOTE.format(
         file="hermes-<프로필>") in s114
     s115 = section("### 11.5")
-    for needle in ("secure_input_keychain_unlock", "no_keychain", "already_unlocked", "keychain_path",
+    for needle in ("browser_credentials_unlock", "no_keychain", "already_unlocked", "keychain_path",
                    "lock_after_seconds", "request_id", "purpose"):
         assert needle in s115, needle
     s116 = section("### 11.6")
-    assert "/secure-input keychain-password" in s116 and "/secure-input keychain-unlock" in s116
+    assert "/browser-credentials keychain-password" in s116 and "/browser-credentials keychain-unlock" in s116
     assert '"type": "keychain_file", "keychain_file": "hermes-<프로필>"' in section("## 12.")
     s13 = section("## 13.")
     for text in (plugin_mod.KEYCHAIN_OTHER_PROFILE_NOTE, plugin_mod.UNLOCK_NO_KEYCHAIN_NOTE.format(file="{keychain_file}"),
                  plugin_mod.CHECK_LOCKED_NOTE, plugin_mod.KEYCHAIN_PASSWORD_ARGS_NOTE, plugin_mod.UNLOCK_PURPOSE_NOTE,
-                 "secure_input_keychain_unlock을 먼저 불러 사용자에게 비밀번호를 받아 연 뒤 다시 요청하세요.",
-                 "그 프로필의 세션에서 secure_input_keychain_unlock을 부른 뒤 다시 요청해야 합니다.",
+                 "browser_credentials_unlock을 target `keychain`으로 먼저 불러 사용자에게 비밀번호를 받아 연 뒤 다시 요청하세요.",
+                 "그 프로필의 세션에서 browser_credentials_unlock을 target `keychain`으로 부른 뒤 다시 요청해야 합니다.",
                  "변경 완료: 키체인 hermes-<프로필>의 비밀번호를 바꿨습니다", "잠금 해제 완료: 키체인 hermes-<프로필>"):
         assert text in s13, text
     assert "잠금을 푼 뒤 다시 요청하세요." not in DOC  # the old keychain_locked sentence is gone
@@ -90,8 +92,8 @@ def test_readme_facts_and_their_order():
     assert titles[-1] == "## README에 들어갈 사실"
     body = section("## README에 들어갈 사실")
     assert len(re.findall(r"^\d+\. ", body, flags=re.M)) >= 13
-    for needle in ("/secure-input keychain-password", "/secure-input keychain-unlock", "secure_input_keychain_unlock",
-                   "secure_input_request", "잊으면", "재시동", "잠자기", "프로필 이름으로 되돌리면", "어디에도 저장되지"):
+    for needle in ("/browser-credentials keychain-password", "/browser-credentials keychain-unlock", "browser_credentials_unlock",
+                   "browser_credentials_request", "잊으면", "재시동", "잠자기", "프로필 이름으로 되돌리면", "어디에도 저장되지"):
         assert needle in body, needle
 
 
@@ -104,5 +106,5 @@ def test_plugin_yaml_lists_the_registered_tools_and_the_new_version(hermes_root,
     plugin_mod.register(ctx)
     listed = re.findall(r"^  - (\S+)$", YAML.split("provides_tools:")[1].split("provides_hooks:")[0], flags=re.M)
     assert sorted(listed) == sorted(ctx.tools)
-    assert "version: 0.8.0" in YAML  # 0.8.0: submitted; 0.7.0: merge t_c0294890; 0.5.0: card t_ccbe832c (secure_input_inventory); 0.5.1: list fixes; 0.6.0: https_port; 0.6.1: install scan
+    assert "version: 0.9.0" in YAML  # 0.8.0: submitted; 0.7.0: merge t_c0294890; 0.5.0: card t_ccbe832c (browser_credentials_inventory); 0.5.1: list fixes; 0.6.0: https_port; 0.6.1: install scan
     assert "profile" in YAML.split("description:")[1].splitlines()[0]

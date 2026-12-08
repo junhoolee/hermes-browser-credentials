@@ -12,7 +12,7 @@ import subprocess
 
 import pytest
 
-from secure_input import aside
+from browser_credentials import aside
 
 NODE = shutil.which('node')
 pytestmark = pytest.mark.skipif(NODE is None, reason='node is not installed')

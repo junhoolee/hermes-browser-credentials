@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import pytest
 
-from secure_input.stores import keychain
+from browser_credentials.stores import keychain
 
 from test_store_keychain import FILE_FIELDS, fake, kc_kw, req  # noqa: F401 - ``fake`` is the fixture
 
@@ -35,7 +35,7 @@ def test_listed_preflight_names_the_default_keychain(fake, path, name):
 
 # --- storage process + real keychain module (only ``security`` replaced) ---------------------------------------
 
-from secure_input import storage  # noqa: E402
+from browser_credentials import storage  # noqa: E402
 
 from test_integration_keychain import python, save_req, sec  # noqa: E402,F401 - fixtures
 
@@ -124,9 +124,9 @@ def test_open_answer_of_the_own_item_and_of_an_unnamed_item_is_null(spec_dict, s
 import json  # noqa: E402
 
 from helpers.browser_client import BrowserClient  # noqa: E402
-from secure_input.notify import SlackNotifier, SlackTarget, TextNotifier  # noqa: E402
-from secure_input.plugin import SecureInput  # noqa: E402
-from secure_input.serve import ServeManager  # noqa: E402
+from browser_credentials.notify import SlackNotifier, SlackTarget, TextNotifier  # noqa: E402
+from browser_credentials.plugin import BrowserCredentials  # noqa: E402
+from browser_credentials.serve import ServeManager  # noqa: E402
 
 from test_integration_keychain import settings_with  # noqa: E402
 from test_plugin import FakeCtx, FakeSlack, live_handle, run_bg  # noqa: E402
@@ -143,7 +143,7 @@ def test_default_keychain_name_reaches_the_page_and_nothing_else(hermes_root, st
     monkeypatch.setenv("HERMES_SESSION_KEY", "agent:main:slack:thread:C1:1795.1")
     monkeypatch.setenv("HERMES_SESSION_USER_ID", "U123")
     ctx, slack = FakeCtx("default"), FakeSlack()
-    svc = SecureInput(ctx, notifier_factory=lambda c: SlackNotifier(SlackTarget("C1", "1795.1", slack),
+    svc = BrowserCredentials(ctx, notifier_factory=lambda c: SlackNotifier(SlackTarget("C1", "1795.1", slack),
                                                                    TextNotifier(c.post_message)),
                       hermes_root=lambda: str(hermes_root), settings=settings_with(ALLOW),
                       start_kwargs={"static_dir": static_dir, "python": str(python),
@@ -211,4 +211,4 @@ def test_protocol_page_table_follows_the_screen_copy_decisions():
     otp = next(r for r in rows if r.startswith("| 사이트 로그인 | 2차 인증 키 칸 |"))
     assert "비워 두고" not in otp
     for r in rows:
-        assert "/secure-input" not in r, r
+        assert "/browser-credentials" not in r, r

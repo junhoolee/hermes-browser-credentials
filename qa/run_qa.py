@@ -62,7 +62,7 @@ def main():
     tests=[t for t in discovered if a.suite!='frozen' or t.id() not in EXCLUDED]
     ids=[t.id() for t in tests];assert len(ids)==len(set(ids)),'duplicate test ID'
     hashes={str(f.relative_to(ROOT)):hashlib.sha256(f.read_bytes()).hexdigest()
-            for folder in ['qa','secure_input','tests/helpers','ui/src/lib']
+            for folder in ['qa','browser_credentials','tests/helpers','ui/src/lib']
             for f in (ROOT/folder).rglob('*') if f.is_file() and '__pycache__' not in str(f)}
     pre=dict(suite=a.suite,repo=str(ROOT),python=sys.version,modules=modules,discovered=[t.id() for t in discovered],collected=ids,
              source_hashes=hashes,full_pytest='NOT_RUN: forbidden other-profile snapshot and scratch audit conflict',

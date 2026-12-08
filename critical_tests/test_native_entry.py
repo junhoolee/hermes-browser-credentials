@@ -8,9 +8,9 @@ from unittest.mock import patch
 
 import pytest
 from native_adapter_tests.test_native_delivery import descriptor, REQUESTER
-from secure_input.plugin import SecureInput
-from secure_input.spec import RequestSpec, SpecError
-from secure_input.notify import _lines, build_blocks
+from browser_credentials.plugin import BrowserCredentials
+from browser_credentials.spec import RequestSpec, SpecError
+from browser_credentials.notify import _lines, build_blocks
 
 
 def captured():
@@ -24,7 +24,7 @@ def plugin(tmp_path, monkeypatch, setting=None, cron=None):
     for key, val in [('PLATFORM','fixture'),('KEY','public-session'),('USER_ID','public-user')]:
         monkeypatch.setenv('HERMES_SESSION_'+key,val)
     ctx = SimpleNamespace(profile_name='owner1', current_cron_execution=lambda:cron)
-    p = SecureInput(ctx, hermes_root=lambda:str(tmp_path),
+    p = BrowserCredentials(ctx, hermes_root=lambda:str(tmp_path),
                     settings=lambda key, default: setting if key == 'enabled_stores' else default)
     return p
 
@@ -47,7 +47,7 @@ def test_native_private_entry_rejects_cron_without_removing_metadata(tmp_path,mo
 
 
 def test_native_default_capture_entry_uses_single_preissued_id(tmp_path,monkeypatch):
-    from secure_input import native_capture
+    from browser_credentials import native_capture
     p = plugin(tmp_path,monkeypatch,['aside_vault'])
     observed = []
     def capture(*,requester,request_id):
@@ -71,13 +71,13 @@ def test_native_first_link_card_is_app_single_window_nonstore(tmp_path,monkeypat
     p = plugin(tmp_path,monkeypatch,['aside_vault'])
     spec = RequestSpec.for_native(descriptor=captured(),requester=REQUESTER, purpose='PUBLIC Aside unlock',
                                  label='Human request',hermes_root=str(tmp_path))
-    card = p._card(spec,'https://fixture.invalid/secure-input/public/')
+    card = p._card(spec,'https://fixture.invalid/browser-credentials/public/')
     text = '\n'.join(_lines(card))
     assert 'Aside Daemon' in text and '단일 창' in text and '저장: 하지 않음' in text
     assert all(x not in text for x in ('사이트: None','저장될 프로필','preview_png_b64','process_birth'))
     blocks = build_blocks(card)
     button = blocks[-1]['elements'][0]
-    assert button['url'] == card.url and button['action_id'] == 'secure_input_open'
+    assert button['url'] == card.url and button['action_id'] == 'browser_credentials_open'
 
 
 def test_wrong_request_id_does_not_claim_or_rewrite_descriptor(tmp_path):

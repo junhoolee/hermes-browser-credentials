@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from secure_input import notify, plugin
+from browser_credentials import notify, plugin
 
 REPO = Path(__file__).resolve().parent.parent
 DOC = (REPO / "docs" / "protocol.md").read_text()
@@ -41,7 +41,7 @@ def test_page_table_has_the_required_rows():
 
 
 def test_check_tool_and_overwrite_argument_are_documented():
-    for needle in ("secure_input_check", "identifier_count", "default_selected", "would_overwrite",
+    for needle in ("browser_credentials_check", "identifier_count", "default_selected", "would_overwrite",
                    "--overwrite", "error_code", "\"reason\"", "otp_kept", "login_identifiers"):
         assert needle in DOC, needle
 

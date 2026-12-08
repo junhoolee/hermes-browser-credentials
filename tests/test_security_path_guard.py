@@ -11,8 +11,8 @@ from __future__ import annotations
 
 import pytest
 
-from secure_input import vault_unlock
-from secure_input.stores import aside_vault
+from browser_credentials import vault_unlock
+from browser_credentials.stores import aside_vault
 
 
 def test_vault_unlock_security_path_is_not_the_real_tool_in_a_test():

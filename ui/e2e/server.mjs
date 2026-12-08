@@ -1,4 +1,4 @@
-// Test-only server for the built page (secure_input/static), protocol 2.
+// Test-only server for the built page (browser_credentials/static), protocol 2.
 // Serves it under /<token>/ with the exact CSP from contract 4.1, so the
 // screen tests prove the bundle runs with no inline script or style.
 //
@@ -21,7 +21,7 @@ export const TOKEN = 't0k3n-e2e'
 export const CSP =
   "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'"
 
-const ROOT = path.resolve(process.env.STATIC_ROOT ?? path.resolve(import.meta.dirname, '../../secure_input/static'))
+const ROOT = path.resolve(process.env.STATIC_ROOT ?? path.resolve(import.meta.dirname, '../../browser_credentials/static'))
 const SCENARIO = SCENARIOS[process.env.E2E_SCENARIO ?? 'A'] ?? SCENARIOS.A
 const TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -60,7 +60,7 @@ async function decrypt(body) {
   const shared = await subtle.deriveBits({ name: 'ECDH', public: clientPub }, current.pair.privateKey, 256)
   const ikm = await subtle.importKey('raw', shared, 'HKDF', false, ['deriveKey'])
   const key = await subtle.deriveKey(
-    { name: 'HKDF', hash: 'SHA-256', salt: unb64u(body.sid), info: new TextEncoder().encode('hermes-secure-input/v1/submit') },
+    { name: 'HKDF', hash: 'SHA-256', salt: unb64u(body.sid), info: new TextEncoder().encode('hermes-browser-credentials/v1/submit') },
     ikm,
     { name: 'AES-GCM', length: 256 },
     false,

@@ -21,7 +21,7 @@ export async function nativePeer() {
     const pub = await c.importKey('raw', b64urlDecode(body.client_public_key), { name: 'ECDH', namedCurve: 'P-256' }, false, [])
     const ikm = await c.importKey('raw', await c.deriveBits({ name: 'ECDH', public: pub }, pair.privateKey, 256), 'HKDF', false, ['deriveKey'])
     const key = await c.deriveKey({ name: 'HKDF', hash: 'SHA-256', salt: b64urlDecode(body.sid),
-      info: new TextEncoder().encode('hermes-secure-input/v1/submit') }, ikm, { name: 'AES-GCM', length: 256 }, false, ['decrypt'])
+      info: new TextEncoder().encode('hermes-browser-credentials/v1/submit') }, ikm, { name: 'AES-GCM', length: 256 }, false, ['decrypt'])
     return JSON.parse(new TextDecoder().decode(await c.decrypt({ name: 'AES-GCM', iv: b64urlDecode(body.iv),
       additionalData: new TextEncoder().encode(requestId), tagLength: 128 }, key, b64urlDecode(body.ciphertext))))
   } }

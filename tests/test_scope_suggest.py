@@ -3,7 +3,7 @@ masked ids look alike are not mixed up (lines are matched by handle first)."""
 
 from __future__ import annotations
 
-from secure_input import inventory, scope, usage
+from browser_credentials import inventory, scope, usage
 from test_scope_command import add_login, entries, item_of, make, run
 
 

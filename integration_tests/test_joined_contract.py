@@ -20,16 +20,16 @@ import pytest
 from starlette.testclient import TestClient
 from native_adapter_tests.test_native_delivery import PublicProbe, descriptor, PUBLIC, png
 try:
-    from secure_input import native_delivery
+    from browser_credentials import native_delivery
 except ImportError:
     native_delivery = None  # Immutable base prerequisite; per-ID BLOCKED, never fake adapter.
-from secure_input.server import ServerContext, create_app
-from secure_input.spec import RequestSpec, SpecError
+from browser_credentials.server import ServerContext, create_app
+from browser_credentials.spec import RequestSpec, SpecError
 
 ROOT = Path(os.environ['QA_REPO'])
 sys.path.insert(0, str(ROOT/'tests'))
 from helpers.fake_tailscale import FakeTailscale
-from secure_input.serve import ServeManager
+from browser_credentials.serve import ServeManager
 
 
 def make_spec(root, request_id='public-integration', *, real_time=False):
@@ -70,7 +70,7 @@ def context(root, probe, now=None):
         raise AssertionError('native_storage_forbidden')
     with patch.object(native_delivery, 'AXProbe', return_value=probe):
         ctx = ServerContext(parsed, token='integration-token', request_id='public-integration',
-                            static_dir=ROOT/'secure_input/static', public_host='integration.invalid',port=45678,
+                            static_dir=ROOT/'browser_credentials/static', public_host='integration.invalid',port=45678,
                             clock=lambda: now[0], store=store, profiles=['owner1'], masked_check=lambda:None,
                             on_terminal=lambda *args:terminal.append(args))
         ctx.run_create_preflight()
@@ -119,7 +119,7 @@ def lease_scope(tmp_path, monkeypatch):
     st = tmp_path.stat()
     assert st.st_uid == os.getuid() and st.st_mode & 0o077 == 0, 'private test directory required'
     monkeypatch.setenv('TMPDIR',str(tmp_path))
-    monkeypatch.setenv('SECURE_INPUT_HERMES_AGENT_DIR',str(tmp_path))
+    monkeypatch.setenv('BROWSER_CREDENTIALS_HERMES_AGENT_DIR',str(tmp_path))
 
 
 @pytest.mark.parametrize('mode',['delivered','clear_false','clear_raise','lost_after_write','lost_after_press'])
@@ -211,16 +211,16 @@ def child_wrapper(root):
 @pytest.mark.parametrize('clear',['true','false'])
 def test_real_server_stdin_default_factory_child_no_plaintext_ipc(tmp_path,monkeypatch,clear):
     # Manual request-ID aligned stdin is a successful joined CONTROL, not a launcher fix.
-    from secure_input.launcher import RequestHandle
+    from browser_credentials.launcher import RequestHandle
     monkeypatch.setenv('INTEGRATION_CLEAR',clear)
     root=tmp_path/'home';root.mkdir();(root/'profiles/owner1').mkdir(parents=True)
     spec,d=make_spec(root,real_time=True)
     cfg=spec.to_server_config(d['request_id'])
     ts=FakeTailscale(tmp_path/'fake-ts',dns_name='integration.invalid')
-    cfg.update(token='integration-token',request_id=d['request_id'],static_dir=str(ROOT/'secure_input/static'),
+    cfg.update(token='integration-token',request_id=d['request_id'],static_dir=str(ROOT/'browser_credentials/static'),
                public_host='integration.invalid',tailscale_bin=str(ts.bin),parent_pid=os.getpid(),
                python=sys.executable,ttls={'open':30,'submit':30},funnel=False,https_port=443)
-    proc=subprocess.Popen([str(child_wrapper(tmp_path)),'-P','-m','secure_input.server'],stdin=subprocess.PIPE,
+    proc=subprocess.Popen([str(child_wrapper(tmp_path)),'-P','-m','browser_credentials.server'],stdin=subprocess.PIPE,
                           stdout=subprocess.PIPE,stderr=subprocess.PIPE,cwd=ROOT,env=os.environ.copy())
     active=root/'secure-input/active/public-integration.json'
     handle=RequestHandle(spec,proc,'integration-token',d['request_id'],'integration.invalid',active,
@@ -253,11 +253,11 @@ def test_real_server_stdin_default_factory_child_no_plaintext_ipc(tmp_path,monke
 
 def test_launcher_prebound_descriptor_should_reach_ready(tmp_path):
     """Expected ordinary joined success; currently FAILS before OS input: request ID mismatch."""
-    from secure_input.launcher import start_request
+    from browser_credentials.launcher import start_request
     root=tmp_path/'home';root.mkdir();(root/'profiles/owner1').mkdir(parents=True)
     spec,d=make_spec(root,real_time=True)
     ts=FakeTailscale(tmp_path/'fake-ts',dns_name='integration.invalid')
-    handle=start_request(spec,static_dir=ROOT/'secure_input/static',serve=ServeManager(bin=str(ts.bin)),
+    handle=start_request(spec,static_dir=ROOT/'browser_credentials/static',serve=ServeManager(bin=str(ts.bin)),
                          python=str(child_wrapper(tmp_path)))
     try:
         assert handle.port is not None

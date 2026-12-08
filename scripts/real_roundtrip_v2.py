@@ -2,7 +2,7 @@
 """Real round trips of protocol 2 (plan 7.3 "작업 5", integration card 4.4).
 
 Every case starts ONE real request with ``start_request`` (real server child process, real storage grandchild,
-real ``secure_input.stores.keychain`` module, real ``/usr/bin/security``) in a throwaway hermes_root under /tmp.
+real ``browser_credentials.stores.keychain`` module, real ``/usr/bin/security``) in a throwaway hermes_root under /tmp.
 Tailscale is the fake binary of ``tests/helpers/fake_tailscale.py``; the page side is
 ``tests/helpers/browser_client.py`` talking to ``http://127.0.0.1:<port>/<token>/``.
 
@@ -54,17 +54,17 @@ sys.path.insert(0, str(REPO / "tests"))
 sys.dont_write_bytecode = True
 import pwd  # noqa: E402
 
-_HERMES_AGENT = os.environ.get("SECURE_INPUT_HERMES_AGENT_DIR") or str(
+_HERMES_AGENT = os.environ.get("BROWSER_CREDENTIALS_HERMES_AGENT_DIR") or str(
     Path(pwd.getpwuid(os.getuid()).pw_dir) / ".hermes" / "hermes-agent")
 sys.path.append(_HERMES_AGENT)  # agent.vault_store for the read-back (appended: never shadows the repo)
 
 from helpers.browser_client import BrowserClient  # noqa: E402
 from helpers.fake_tailscale import FakeTailscale  # noqa: E402
-from secure_input.launcher import start_request  # noqa: E402
-from secure_input.serve import ServeManager  # noqa: E402
-from secure_input.spec import RequestSpec, build_store_rows, resolve_keychain  # noqa: E402
-from secure_input.stores import keychain as kcmod  # noqa: E402
-from secure_input.stores import keychain_file as kfmod  # noqa: E402
+from browser_credentials.launcher import start_request  # noqa: E402
+from browser_credentials.serve import ServeManager  # noqa: E402
+from browser_credentials.spec import RequestSpec, build_store_rows, resolve_keychain  # noqa: E402
+from browser_credentials.stores import keychain as kcmod  # noqa: E402
+from browser_credentials.stores import keychain_file as kfmod  # noqa: E402
 
 SEC = "/usr/bin/security"
 TEST_PROFILE_PREFIX = "secure-input-test-"
@@ -85,7 +85,7 @@ KCDIR = {kcdir!r}
 data = sys.stdin.read()
 phase = json.loads(data).get("phase")
 from pathlib import Path
-from secure_input.stores import keychain, keychain_file
+from browser_credentials.stores import keychain, keychain_file
 keychain_file.default_keychain_dir = lambda: Path(KCDIR)  # profile keychain files: the run's /tmp folder only
 def _timed(orig):
     def run(security_path, argv, **kw):
@@ -103,7 +103,7 @@ if DELAY and phase == "save":
     time.sleep(DELAY)
 sys.stdin = io.StringIO(data)
 data = None
-from secure_input import storage
+from browser_credentials import storage
 sys.exit(storage.main())
 """
 
@@ -214,7 +214,7 @@ def storage_python(folder: Path, timing: Path, delay: float = 0.0) -> Path:
     wrapper = folder / "python-wrapper"
     wrapper.write_text("#!/bin/sh\n"
                        "case \"$*\" in\n"
-                       f"  *secure_input.storage*) exec '{sys.executable}' -P '{boot}' ;;\n"
+                       f"  *browser_credentials.storage*) exec '{sys.executable}' -P '{boot}' ;;\n"
                        "esac\n"
                        f"exec '{sys.executable}' \"$@\"\n")
     wrapper.chmod(wrapper.stat().st_mode | stat.S_IXUSR)

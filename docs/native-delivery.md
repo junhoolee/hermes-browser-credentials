@@ -8,7 +8,7 @@ identifier-bound fixture/automatic-origin path is unchanged.
 ## Caller contract
 
 ```python
-from secure_input.native_delivery import prepare_native_delivery
+from browser_credentials.native_delivery import prepare_native_delivery
 
 delivery = prepare_native_delivery(trusted_capture_descriptor,
                                    requester=spec.requester,

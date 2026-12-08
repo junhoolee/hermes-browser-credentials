@@ -1,6 +1,6 @@
 # 입력 화면(ui/) 의존성
 
-`ui/package.json`에 적힌 패키지 전부입니다. 버전 칸은 `ui/package-lock.json`으로 실제 설치된 버전입니다. 화면은 실행 중에 외부로 요청을 보내지 않습니다. 아래 패키지는 모두 빌드할 때 `secure_input/static/`에 묶이거나, 개발과 시험에만 쓰입니다.
+`ui/package.json`에 적힌 패키지 전부입니다. 버전 칸은 `ui/package-lock.json`으로 실제 설치된 버전입니다. 화면은 실행 중에 외부로 요청을 보내지 않습니다. 아래 패키지는 모두 빌드할 때 `browser_credentials/static/`에 묶이거나, 개발과 시험에만 쓰입니다.
 
 ## dependencies (빌드 결과물에 묶여 브라우저에서 실행됨)
 

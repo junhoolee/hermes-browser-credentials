@@ -159,7 +159,7 @@ test.describe('RC-2: the submit window passes after a retryable failure', () => 
     await expect(end.locator('li').nth(0)).toHaveText('값은 링크를 연 뒤 4초 안에 보내야 합니다.')
   })
 
-  // Review round 1, item 3: the server marks the failed save on these answers too (secure_input/server.py
+  // Review round 1, item 3: the server marks the failed save on these answers too (browser_credentials/server.py
   // _checked_submit, Lifecycle.note_failed_save), so the screen must say the value was sent and not saved.
   const afterFailed = [
     {

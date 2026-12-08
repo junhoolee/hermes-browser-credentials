@@ -2,7 +2,7 @@
 
 docs/protocol.md "화면이 보여 줄 것" describes the vault choice and the unlock password error as the page shows them,
 plugin.yaml's description names the Bitwarden and Aside vault features, and both READMEs list ``--profile`` for
-``!secure-input secret`` as the command's own usage does.
+``!browser-credentials secret`` as the command's own usage does.
 """
 
 from __future__ import annotations
@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from secure_input.command import USAGE
+from browser_credentials.command import USAGE
 
 REPO = Path(__file__).resolve().parent.parent
 DOC = (REPO / "docs" / "protocol.md").read_text()
@@ -51,8 +51,8 @@ def test_plugin_description_names_the_vault_features_in_one_sentence():
 
 
 def test_readmes_list_profile_for_secret_as_usage_does():
-    assert re.search(r"secure-input secret <keychain_item>.*\[--profile <프로필>\]", USAGE)
+    assert re.search(r"browser-credentials secret <keychain_item>.*\[--profile <프로필>\]", USAGE)
     for name in ("README.md", "README.ko.md"):
-        lines = [l for l in (REPO / name).read_text().splitlines() if l.startswith("!secure-input secret <")]
+        lines = [l for l in (REPO / name).read_text().splitlines() if l.startswith("!browser-credentials secret <")]
         assert len(lines) == 1, (name, lines)
         assert "[--profile <" in lines[0], name

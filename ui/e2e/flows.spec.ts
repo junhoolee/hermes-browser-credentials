@@ -445,7 +445,7 @@ test.describe('storage list (protocol 2)', () => {
 
   test('a submit of a stored kind answered 410 deadline_passed shows result unknown, never "not sent"', async ({ page }) => {
     // The server says deadline_passed after a save when the submit window passed while saving and the save
-    // ended retryable (secure_input/server.py _apply_save). The value was sent, and a keychain item may have
+    // ended retryable (browser_credentials/server.py _apply_save). The value was sent, and a keychain item may have
     // changed (main_touched), so the page must not show the timeout screen's "보내지 않았습니다" (reader round 6, X1).
     const mock = await mockServer(page, 'D2', {
       submitReplies: [

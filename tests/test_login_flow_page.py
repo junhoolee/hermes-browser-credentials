@@ -11,7 +11,7 @@ import json
 
 import pytest
 
-from secure_input import login_flow
+from browser_credentials import login_flow
 
 
 class ExecCtx:

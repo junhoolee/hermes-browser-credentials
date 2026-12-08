@@ -1,7 +1,7 @@
-"""``aside_unlock`` and ``secure_input_vault_unlock`` with ``target="aside"`` (docs/protocol.md 2, 4, 11.8, 11.9, 13).
+"""``aside_unlock`` and ``browser_credentials_unlock`` with ``target="aside"`` (docs/protocol.md 2, 4, 11.8, 11.9, 13).
 
 The request kind is tested in process (spec, ASGI app with a fake clock). The tool runs against the fake ``aside``
-of ``helpers.fake_aside`` (fake Aside folders, ``SECURE_INPUT_ASIDE_*``) and a fake ``security`` for the allow-list
+of ``helpers.fake_aside`` (fake Aside folders, ``BROWSER_CREDENTIALS_ASIDE_*``) and a fake ``security`` for the allow-list
 keychain item. No test starts the real Aside or reads the real keychain.
 """
 
@@ -13,8 +13,8 @@ import os
 
 import pytest
 
-from secure_input import config
-from secure_input.spec import RequestSpec, SpecError
+from browser_credentials import config
+from browser_credentials.spec import RequestSpec, SpecError
 from test_plugin import env  # noqa: F401  (fixture reuse)
 from test_server_app import Harness
 
@@ -50,7 +50,7 @@ def test_spec_accepts_one_and_two_choices(spec_dict):
 
 
 def test_spec_repr_has_no_account():
-    from secure_input.spec import RequestSpec as RS  # noqa: N814
+    from browser_credentials.spec import RequestSpec as RS  # noqa: N814
     assert "aside" in {f for f in RS.__dataclass_fields__}
     assert RS.__dataclass_fields__["aside"].repr is False
 
@@ -154,7 +154,7 @@ def test_audit_storage_is_aside_without_account(aside_harness, hermes_root):
 # --- the link message --------------------------------------------------------------------------------
 
 def _card(**over):
-    from secure_input.notify import LinkCard
+    from browser_credentials.notify import LinkCard
     base = dict(kind="aside_unlock", label="Aside 금고 잠금 해제", purpose="Aside 금고를 열어야 합니다",
                 target_profile="default", url="https://fake-host.example-tailnet.ts.net/T/", profile_editable=False)
     base.update(over)
@@ -162,7 +162,7 @@ def _card(**over):
 
 
 def test_link_message_names_the_kind_and_says_nothing_is_stored():
-    from secure_input.notify import fallback_text
+    from browser_credentials.notify import fallback_text
     text = fallback_text(_card())
     assert "자격증명 입력 요청: Aside 금고 잠금 해제" in text
     assert "저장: 하지 않음(비밀번호는 Aside 금고 잠금 해제에만 쓰입니다)" in text
@@ -180,7 +180,7 @@ def test_link_message_names_the_kind_and_says_nothing_is_stored():
      "만료: 60초 안에 열리지 않았습니다 (Aside 금고 잠금 해제 'Aside 금고 잠금 해제')"),
 ])
 def test_result_texts(status, meta, expected):
-    from secure_input.notify import result_text
+    from browser_credentials.notify import result_text
     assert result_text(_card(), status, meta) == expected
 
 
@@ -205,7 +205,7 @@ class AsideWorld:
     def __init__(self, env_factory, tmp_path, monkeypatch):
         from helpers.fake_aside import make_fake_aside
         from helpers.fake_bw import make_fake_security
-        from secure_input import aside, vault_unlock
+        from browser_credentials import aside, vault_unlock
         self.fake = make_fake_aside(tmp_path / "aside")
         for k, v in self.fake.env().items():
             monkeypatch.setenv(k, v)
@@ -249,8 +249,8 @@ def world(env, tmp_path, monkeypatch):  # noqa: F811
 
 def run_tool(svc, args=None):
     from test_plugin import run_bg
-    from secure_input import vault_unlock
-    return run_bg(vault_unlock.tool_vault_unlock, svc, dict(args or {"target": "aside"}), task_id="task-aside")
+    from browser_credentials import vault_tools
+    return run_bg(vault_tools.tool_unlock, svc, dict(args or {"target": "aside"}), task_id="task-aside")
 
 
 def finish(t, box):
@@ -278,20 +278,20 @@ def audit_text(hermes_root) -> str:
 # --- test 4: the order -------------------------------------------------------------------------------
 
 def test_open_vault_is_already_unlocked_without_a_link(world):
-    from secure_input import vault_unlock
+    from browser_credentials import vault_unlock
     world.one_vault(locked=False)
     svc = world.svc()
     res = finish(*run_tool(svc))
     assert res == {"success": True, "target": "aside", "status": "already_unlocked", "reason": None, "via": None,
                    "vaults": [{"id": ID_A, "profiles": ["example-profile-a"], "state": "unlocked"}],
-                   "note": vault_unlock.ASIDE_ALREADY_UNLOCKED_NOTE, "secure_input": {"request_id": None}}
+                   "note": vault_unlock.ASIDE_ALREADY_UNLOCKED_NOTE, "browser_credentials": {"request_id": None}}
     assert svc.fake_slack.calls == [] and svc._live == {}
     assert world.ops() == [("u0", "state")]
     assert world.fake.cache_files() == []  # the state check's cache file was removed
 
 
 def test_locked_vault_opens_with_the_keychain_value_without_a_link(world):
-    from secure_input import vault_unlock
+    from browser_credentials import vault_unlock
     world.one_vault()
     world.keychain()
     world.settings["aside_password_keychain_item"] = "example-aside-password"
@@ -318,7 +318,7 @@ def test_wrong_keychain_value_then_link_opens_it(world, hermes_root, caplog):
     t, box = run_tool(svc)
     h, c = submit(svc, world.password_a)
     res = finish(t, box)
-    assert res["status"] == "unlocked" and res["via"] == "link" and res["secure_input"] == {"request_id": h.request_id}
+    assert res["status"] == "unlocked" and res["via"] == "link" and res["browser_credentials"] == {"request_id": h.request_id}
     unlocks = [x for x in world.ops() if x[1] == "unlock"]
     assert len(unlocks) == 2  # one keychain try, one link try
     assert h.spec.aside == {"choices": [{"id": ID_A, "profiles": ["example-profile-a"],
@@ -335,7 +335,7 @@ def test_wrong_keychain_value_then_link_opens_it(world, hermes_root, caplog):
 
 
 def test_wrong_link_value_is_aside_rejected_after_one_try(world):
-    from secure_input import vault_unlock
+    from browser_credentials import vault_unlock
     world.one_vault()
     svc = world.svc()
     t, box = run_tool(svc)
@@ -456,7 +456,7 @@ def test_keychain_reads_only_allow_list_items(world):
 
 def test_no_aside_is_unavailable(world, monkeypatch, tmp_path):
     world.one_vault()
-    monkeypatch.setenv("SECURE_INPUT_ASIDE_BIN", str(tmp_path / "no-aside"))
+    monkeypatch.setenv("BROWSER_CREDENTIALS_ASIDE_BIN", str(tmp_path / "no-aside"))
     res = finish(*run_tool(world.svc()))
     assert (res["status"], res["reason"]) == ("unavailable", "aside_not_found")
 
@@ -485,7 +485,7 @@ def test_unknown_aside_vault_is_failed(world, bad):
 
 
 def test_aside_vault_with_bitwarden_target_is_refused(world):
-    from secure_input import vault_unlock
+    from browser_credentials import vault_unlock
     res = finish(*run_tool(world.svc(), {"target": "bitwarden", "aside_vault": ID_A}))
     assert (res["status"], res["reason"]) == ("failed", "aside_vault_not_for_target")
     assert res["note"] == vault_unlock.ASIDE_VAULT_ARG_NOTE
@@ -493,7 +493,7 @@ def test_aside_vault_with_bitwarden_target_is_refused(world):
 
 def test_busy_when_another_aside_operation_holds_the_lock(world, hermes_root, monkeypatch):
     from pathlib import Path
-    from secure_input import aside
+    from browser_credentials import aside
     world.one_vault()
     monkeypatch.setattr(aside, "LOCK_WAIT_S", 0.3)
     with aside.exclusive(Path(str(hermes_root)) / "secure-input" / "aside.lock"):
@@ -523,12 +523,12 @@ def test_user_rejects_the_page(world):
     assert c.open().status_code == 200 and c.cancel().status_code == 200
     res = finish(t, box)
     assert res["status"] == "declined" and res["reason"] == "cancelled" and res["target"] == "aside"
-    assert res["secure_input"] == {"request_id": h.request_id}
+    assert res["browser_credentials"] == {"request_id": h.request_id}
     assert world.ops() == [("u0", "state")]
 
 
 def test_expired_link_is_declined_expired(world):
-    from secure_input import plugin as plugin_mod
+    from browser_credentials import plugin as plugin_mod
     world.one_vault()
     svc = world.svc(start=lambda spec, **kw: plugin_mod.start_request(spec, _test_ttls={"open": 1.0, "submit": 2.0},
                                                                       **kw))
@@ -558,7 +558,7 @@ def test_real_ids_and_email_stay_inside(world, hermes_root, caplog):
 
 
 def test_purpose_default_and_custom(world):
-    from secure_input import vault_unlock
+    from browser_credentials import vault_unlock
     from test_plugin import live_handle
     world.one_vault()
     svc = world.svc()
@@ -570,12 +570,13 @@ def test_purpose_default_and_custom(world):
 
 
 def test_schema_and_description():
-    from secure_input.plugin import VAULT_UNLOCK_SCHEMA
-    props = VAULT_UNLOCK_SCHEMA["parameters"]["properties"]
-    assert props["target"]["enum"] == ["bitwarden", "aside"]
+    from browser_credentials.vault_tools import UNLOCK_SCHEMA
+    props = UNLOCK_SCHEMA["parameters"]["properties"]
+    assert props["target"]["enum"] == ["keychain", "bitwarden", "aside"]
     assert props["aside_vault"]["type"] == "string"
-    d = VAULT_UNLOCK_SCHEMA["description"]
-    for needle in ('target="aside"', "Aside", "locked", "autofill", "Aside 비밀번호를 물어보지"):
+    d = UNLOCK_SCHEMA["description"]
+    for needle in ('"aside" (when the Aside vault is locked)', "one-time page", "never asked in chat",
+                   "채팅으로 비밀번호를 묻지 말고"):
         assert needle in d, needle
 
 
@@ -583,7 +584,7 @@ def test_schema_and_description():
 
 @pytest.mark.parametrize("action,target", [("bitwarden-unlock", "bitwarden"), ("aside-unlock", "aside")])
 def test_commands_take_purpose_only(action, target):
-    from secure_input.command import CommandError, parse_command
+    from browser_credentials.command import CommandError, parse_command
     cmd = parse_command(action)
     assert (cmd.action, cmd.target, cmd.purpose) == (action, target, "")
     cmd = parse_command(f'{action} --purpose "예시 사이트 로그인 전에 엽니다"')
@@ -596,8 +597,8 @@ def test_commands_take_purpose_only(action, target):
 
 
 def test_usage_and_unknown_subcommand_name_both_commands():
-    from secure_input.command import USAGE, CommandError, parse_command
-    assert "/secure-input bitwarden-unlock [--purpose" in USAGE and "/secure-input aside-unlock [--purpose" in USAGE
+    from browser_credentials.command import USAGE, CommandError, parse_command
+    assert "/browser-credentials bitwarden-unlock [--purpose" in USAGE and "/browser-credentials aside-unlock [--purpose" in USAGE
     with pytest.raises(CommandError) as exc:
         parse_command("nope")
     assert "bitwarden-unlock" in exc.value.reason and "aside-unlock" in exc.value.reason
@@ -612,8 +613,8 @@ def _wait_posts(svc, n, timeout=30.0):
 
 
 def test_aside_unlock_command_answers_at_once_and_reports_the_tool_note(world):
-    from secure_input import vault_unlock
-    from secure_input.plugin import VAULT_COMMAND_STARTED_TEXT
+    from browser_credentials import vault_unlock
+    from browser_credentials.plugin import VAULT_COMMAND_STARTED_TEXT
     world.one_vault(locked=False)
     svc = world.svc(slack=False)
     text = svc.command("aside-unlock", platform="slack", session_key="s1")
@@ -631,7 +632,7 @@ def test_aside_unlock_command_link_is_a_user_request(world):
     assert h.spec.requester["type"] == "user" and h.spec.purpose == "예시 사이트 로그인 전에 엽니다"
     submit(svc, world.password_a)
     posts = _wait_posts(svc, 1)
-    from secure_input import vault_unlock
+    from browser_credentials import vault_unlock
     assert posts[-1] == f"Aside 금고 잠금 해제 결과: {vault_unlock.ASIDE_UNLOCKED_NOTE}"
     assert world.password_a not in json.dumps(posts)
 
@@ -660,7 +661,7 @@ def test_bitwarden_unlock_command_unlock_is_seen_by_the_agent_thread(env, tmp_pa
     c = BrowserClient(h.local_url)
     assert c.open().status_code == 200
     assert c.submit({"kind": "bitwarden_unlock", "password": password}).status_code == 200
-    from secure_input import vault_unlock
+    from browser_credentials import vault_unlock
     posts = _wait_posts(svc, 2)
     assert posts[-1] == f"Bitwarden 금고 잠금 해제 결과: {vault_unlock.UNLOCKED_NOTE}"
     seen = {}
@@ -679,7 +680,7 @@ def test_bitwarden_unlock_command_unlock_is_seen_by_the_agent_thread(env, tmp_pa
 # --- test 11: docs/protocol.md carries the words of the code -----------------------------------------
 
 def test_protocol_doc_aside_constants_spec_submit_and_audit():
-    from secure_input import config
+    from browser_credentials import config
     from test_protocol_doc import section
     s11 = section("### 1.1")
     assert str(config.DELIVERED_KINDS).replace("'", '"') in s11
@@ -698,7 +699,7 @@ def test_protocol_doc_aside_constants_spec_submit_and_audit():
 
 
 def test_protocol_doc_aside_tool_and_commands():
-    from secure_input import aside as aside_mod
+    from browser_credentials import aside as aside_mod
     from test_protocol_doc import section
     s = section("### 11.9")
     for status in ("unlocked", "already_unlocked", "declined", "unlock_failed", "unavailable", "failed"):
@@ -706,23 +707,23 @@ def test_protocol_doc_aside_tool_and_commands():
     for reason in ("aside_not_found", "aside_not_running", "no_vault_account", "busy", "unknown_vault",
                    "aside_state_unknown", "aside_rejected", "expired", "cancelled", "start_failed"):
         assert f"`{reason}`" in s, reason
-    for name in ("SECURE_INPUT_ASIDE_BIN", "SECURE_INPUT_ASIDE_HOME", "SECURE_INPUT_ASIDE_CACHE_DIR",
-                 "SECURE_INPUT_ASIDE_SUPPORT_DIR", "Unlock password", "Enter account password", "Search items",
+    for name in ("BROWSER_CREDENTIALS_ASIDE_BIN", "BROWSER_CREDENTIALS_ASIDE_HOME", "BROWSER_CREDENTIALS_ASIDE_CACHE_DIR",
+                 "BROWSER_CREDENTIALS_ASIDE_SUPPORT_DIR", "Unlock password", "Enter account password", "Search items",
                  "Cache/Cache_Data", "/trpc/passwordManager.", "autocomplete=off", "aside.lock", '"via"',
                  "ensure_unlocked"):
         assert name in s, name
     assert f"{int(aside_mod.STATEMENT_TIMEOUT_S)}초" in s and f"{int(aside_mod.LOCK_WAIT_S)}초" in s
     assert "`aside_vault_not_for_target`" in section("### 11.8")
     s116 = section("### 11.6")
-    for needle in ("/secure-input bitwarden-unlock [--purpose", "/secure-input aside-unlock [--purpose",
+    for needle in ("/browser-credentials bitwarden-unlock [--purpose", "/browser-credentials aside-unlock [--purpose",
                    "contextvars.copy_context()", "release_session", "_IDLE_TTL_S"):
         assert needle in s116, needle
 
 
 def test_protocol_doc_aside_fixed_sentences_are_the_code_constants():
-    from secure_input import notify
-    from secure_input import plugin as p
-    from secure_input import vault_unlock as v
+    from browser_credentials import notify
+    from browser_credentials import plugin as p
+    from browser_credentials import vault_unlock as v
     from test_protocol_doc import section
     s13 = section("## 13.")
     for text in (v.UNKNOWN_TARGET_NOTE, v.ASIDE_DEFAULT_PURPOSE, v.ASIDE_UNLOCKED_NOTE, v.ASIDE_ALREADY_UNLOCKED_NOTE,
@@ -746,7 +747,7 @@ def test_protocol_doc_readme_facts_for_aside_and_commands():
     readme = section("## README에 들어갈 사실")
     part = readme.split("Aside 금고 잠금 해제(11.9절")[1]
     for needle in ('target="aside"', "aside_password_keychain_item", "keychain_items",
-                   "hermes config set plugins.entries.secure-input.settings.aside_password_keychain_item",
-                   "Aside 앱을 띄우지 않는다", "Cache_Data", "!secure-input aside-unlock",
-                   "!secure-input bitwarden-unlock", "30분"):
+                   "hermes config set plugins.entries.browser-credentials.settings.aside_password_keychain_item",
+                   "Aside 앱을 띄우지 않는다", "Cache_Data", "!browser-credentials aside-unlock",
+                   "!browser-credentials bitwarden-unlock", "30분"):
         assert needle in part, needle

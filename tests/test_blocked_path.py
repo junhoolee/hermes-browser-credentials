@@ -2,7 +2,7 @@
 
 Without the plugin, Hermes' ``save_login`` answers ``prompt_unavailable`` and tells the agent to send the
 user to ``hermes vault add`` (SSH). With the plugin (mechanism b), the ``pre_tool_call`` hook blocks the
-call and points the agent at ``secure_input_request(kind='login', origin=...)``; with the setting off it
+call and points the agent at ``browser_credentials_request(kind='login', origin=...)``; with the setting off it
 does not intervene.
 """
 
@@ -47,12 +47,12 @@ def test_without_plugin_core_answers_prompt_unavailable_with_ssh_advice(login_pa
     assert res["error_type"] == "prompt_unavailable" and "hermes vault add" in res["error"]
 
 
-def test_plugin_hook_blocks_and_points_at_secure_input_request(env, login_page):  # noqa: F811
+def test_plugin_hook_blocks_and_points_at_browser_credentials_request(env, login_page):  # noqa: F811
     svc = env()
     blocked = svc.pre_tool_call(tool_name="browser_vault", args={"action": "save_login"})
     assert blocked["action"] == "block"
     msg = blocked["message"]
-    assert "secure_input_request" in msg and "kind='login'" in msg and "storage.item_id" in msg
+    assert "browser_credentials_request" in msg and "kind='login'" in msg and "storage.item_id" in msg
     assert "hermes vault add" in msg and "Do not" in msg  # names the SSH advice only to forbid it
     assert svc.fake_slack.calls == [] and svc._live == {}  # the hook itself never starts a request
 

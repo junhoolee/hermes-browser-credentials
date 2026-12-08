@@ -10,10 +10,10 @@ import logging
 
 import pytest
 
-from secure_input import config, notify, timeouts
-from secure_input import plugin as plugin_mod
-from secure_input.plugin import SecureInput
-from secure_input.stores import keychain_file as kf
+from browser_credentials import config, notify, timeouts
+from browser_credentials import plugin as plugin_mod
+from browser_credentials.plugin import BrowserCredentials
+from browser_credentials.stores import keychain_file as kf
 from test_plugin import FakeCtx
 from test_server_stores import FakeStorage, harness, plain
 
@@ -27,12 +27,12 @@ OWN = "hermes-secure-input.exa-api-key"
     (29, 300, True), (86401, 300, True), (True, 300, True), ("300", 300, True), (90.0, 300, True)])
 def test_lock_after_setting(value, expected, warned, caplog):
     timeouts._reset_warnings()
-    with caplog.at_level(logging.WARNING, logger="secure_input.timeouts"):
+    with caplog.at_level(logging.WARNING, logger="browser_credentials.timeouts"):
         assert timeouts.parse_keychain_lock_after(value) == expected
     lines = [r.getMessage() for r in caplog.records]
     assert bool(lines) is warned
     if warned:
-        assert lines == [f"secure-input: setting keychain_lock_after_seconds is not 0 or an integer from 30 to 86400 "
+        assert lines == [f"browser-credentials: setting keychain_lock_after_seconds is not 0 or an integer from 30 to 86400 "
                          f"(got {timeouts._shown(value)}); using 300"]
 
 
@@ -49,7 +49,7 @@ def test_the_setting_is_read_for_every_request_and_passed_to_the_launcher(hermes
         made.append(kw)
         raise RuntimeError("stop here")
 
-    svc = SecureInput(FakeCtx(), start=start, hermes_root=lambda: str(hermes_root),
+    svc = BrowserCredentials(FakeCtx(), start=start, hermes_root=lambda: str(hermes_root),
                       settings=lambda key, default: seen["v"] if key == "keychain_lock_after_seconds" else default)
     spec = svc.build_spec(kind="secret", purpose="p", label="l", requester=svc.requester("agent"),
                           target_profile=None, keychain_item="example-item")
@@ -84,7 +84,7 @@ def test_save_names_the_profile_of_the_submit(spec_dict, static_dir, hermes_root
 
 @pytest.mark.parametrize("value,expected", [(60, 60), (0, 0), ("x", 300), (True, 300), (10, 300)])
 def test_server_checks_the_lock_setting_it_gets(spec_dict, static_dir, value, expected):
-    from secure_input.server import ServerContext
+    from browser_credentials.server import ServerContext
     from test_server_stores import spec_of
 
     ctx = ServerContext(spec_of(spec_dict), token="T" * 20, request_id="r" * 32, static_dir=static_dir,
@@ -150,7 +150,7 @@ def test_tool_rows_keep_the_file_fields():
 
 
 def _saved(svc, row, kind="secret", **meta):
-    from secure_input.launcher import Outcome
+    from browser_credentials.launcher import Outcome
     out = Outcome(status="saved", meta={"stores": [row], "partial": False, "target_profile": "default", **meta})
     return json.loads(svc.result(kind=kind, label="l", target_profile="default", outcome=out))
 
@@ -168,7 +168,7 @@ READ = ("이 항목을 읽는 명령은 `security find-generic-password -s herme
 
 
 def test_saved_note_names_the_keychain_file_and_the_read_command(hermes_root):
-    svc = SecureInput(FakeCtx(), hermes_root=lambda: str(hermes_root))
+    svc = BrowserCredentials(FakeCtx(), hermes_root=lambda: str(hermes_root))
     res = _saved(svc, own_row())
     assert res["note"].startswith("값은 Mac 키체인 `hermes-default`의 항목(service `hermes-secure-input.exa-api-key`, "
                                   "account `hermes-secure-input`)에 저장했습니다. " + READ)
@@ -177,26 +177,26 @@ def test_saved_note_names_the_keychain_file_and_the_read_command(hermes_root):
 
 
 def test_saved_note_of_a_new_file_says_the_first_password(hermes_root):
-    svc = SecureInput(FakeCtx(), hermes_root=lambda: str(hermes_root))
+    svc = BrowserCredentials(FakeCtx(), hermes_root=lambda: str(hermes_root))
     res = _saved(svc, own_row(keychain_created=True))
     assert ("키체인 `hermes-default`을 새로 만들었습니다. 처음 비밀번호는 프로필 이름입니다. 이 장비를 여러 사람이 쓰면 "
             "비밀번호를 바꾸라고 사용자에게 알리세요.") in res["note"]
 
 
 def test_listed_saved_note_is_unchanged(hermes_root):
-    svc = SecureInput(FakeCtx(), hermes_root=lambda: str(hermes_root))
+    svc = BrowserCredentials(FakeCtx(), hermes_root=lambda: str(hermes_root))
     row = own_row(service="example-like", account="example-like", listed=True, keychain_file=None)
     res = _saved(svc, row)
     assert "hermes-default" not in res["note"] and "security find-generic-password" not in res["note"]
 
 
-LOCKED = ("키체인 `hermes-default`이 잠겨 있고 비밀번호가 바뀌어 스스로 열 수 없습니다. secure_input_keychain_unlock을 "
-          "먼저 불러 사용자에게 비밀번호를 받아 연 뒤 다시 요청하세요.")  # card t_b2b7eeb8 6.4
+LOCKED = ("키체인 `hermes-default`이 잠겨 있고 비밀번호가 바뀌어 스스로 열 수 없습니다. browser_credentials_unlock을 "
+          "target `keychain`으로 먼저 불러 사용자에게 비밀번호를 받아 연 뒤 다시 요청하세요.")  # card t_b2b7eeb8 6.4
 
 
 def test_locked_note_after_a_failed_row(hermes_root):
-    from secure_input.launcher import Outcome
-    svc = SecureInput(FakeCtx(), hermes_root=lambda: str(hermes_root))
+    from browser_credentials.launcher import Outcome
+    svc = BrowserCredentials(FakeCtx(), hermes_root=lambda: str(hermes_root))
     row = own_row(saved=False, error="keychain_locked", main_created=False)
     out = Outcome(status="failed", meta={"stores": [row], "reason": "storage_failed", "target_profile": "default"})
     res = json.loads(svc.result(kind="secret", label="l", target_profile="default", outcome=out))
@@ -205,8 +205,8 @@ def test_locked_note_after_a_failed_row(hermes_root):
 
 
 def test_locked_note_after_an_unavailable_store(hermes_root):
-    from secure_input.launcher import Outcome
-    svc = SecureInput(FakeCtx(), hermes_root=lambda: str(hermes_root))
+    from browser_credentials.launcher import Outcome
+    svc = BrowserCredentials(FakeCtx(), hermes_root=lambda: str(hermes_root))
     out = Outcome(status="expired", meta={"reason": "open_window_passed", "unavailable_reasons": ["keychain_locked"],
                                           "target_profile": "default"})
     res = json.loads(svc.result(kind="secret", label="l", target_profile="default", outcome=out))
@@ -234,7 +234,7 @@ def _check(hermes_root, tmp_path, monkeypatch, target, session="default"):
     monkeypatch.setattr(plugin_mod, "KEYCHAIN_DIR", str(fake.kc_dir))
     monkeypatch.setattr(plugin_mod, "LOCK_PROBE", fake.lock_probe)
     monkeypatch.setattr(plugin_mod, "KEYCHAIN_SECURITY", str(fake.path))
-    svc = SecureInput(FakeCtx(session), hermes_root=lambda: str(hermes_root),
+    svc = BrowserCredentials(FakeCtx(session), hermes_root=lambda: str(hermes_root),
                       check_store=lambda home, req: {"preflight": {}})
     return json.loads(svc.tool_check({"kind": "api_key", "env_var": "EXA_API_KEY", "target_profile": target}))
 
@@ -251,10 +251,10 @@ def test_check_of_another_profile_has_name_and_exists_only(hermes_root, tmp_path
 
 
 def _chain_check(hermes_root, tmp_path, monkeypatch, target, password, *, item=True):
-    """``secure_input_check`` through ``check_rows``, ``storage.store_request`` and the real keychain module on the
+    """``browser_credentials_check`` through ``check_rows``, ``storage.store_request`` and the real keychain module on the
     fake ``security`` (in this process): what another profile's check does to that profile's file."""
-    from secure_input import storage
-    from secure_input.stores import keychain
+    from browser_credentials import storage
+    from browser_credentials.stores import keychain
     from test_store_keychain import Fake
 
     (tmp_path / "f").mkdir()
@@ -283,7 +283,7 @@ def _chain_check(hermes_root, tmp_path, monkeypatch, target, password, *, item=T
     monkeypatch.setattr(plugin_mod, "KEYCHAIN_DIR", str(fake.kc_dir))
     monkeypatch.setattr(plugin_mod, "LOCK_PROBE", probe)
     monkeypatch.setattr(plugin_mod, "KEYCHAIN_SECURITY", str(fake.path))
-    svc = SecureInput(FakeCtx("default"), hermes_root=lambda: str(hermes_root), check_store=check_store)
+    svc = BrowserCredentials(FakeCtx("default"), hermes_root=lambda: str(hermes_root), check_store=check_store)
     res = json.loads(svc.tool_check({"kind": "secret", "keychain_item": "exa-api-key", "target_profile": target}))
     return res, fake, p, home, probes, sent
 
@@ -315,7 +315,7 @@ def test_request_path_and_server_do_not_set_exists_only(hermes_root, spec_dict, 
     h.ctx.run_create_preflight()
     assert "keychain_exists_only" not in h.ctx.store.calls[0]
     sent = []
-    svc = SecureInput(FakeCtx("default"), hermes_root=lambda: str(hermes_root),
+    svc = BrowserCredentials(FakeCtx("default"), hermes_root=lambda: str(hermes_root),
                       check_store=lambda home, req: sent.append(req) or {"preflight": {}})
     spec = svc.build_spec(kind="secret", purpose="p", label="l", requester=svc.requester("agent"),
                           target_profile=None, keychain_item="exa-api-key")
@@ -324,7 +324,7 @@ def test_request_path_and_server_do_not_set_exists_only(hermes_root, spec_dict, 
 
 
 def test_check_of_a_login_has_no_keychain_file(hermes_root):
-    svc = SecureInput(FakeCtx(), hermes_root=lambda: str(hermes_root), check_store=lambda home, req: {"preflight": {}})
+    svc = BrowserCredentials(FakeCtx(), hermes_root=lambda: str(hermes_root), check_store=lambda home, req: {"preflight": {}})
     res = json.loads(svc.tool_check({"kind": "login", "origin": "https://example.com"}))
     assert "keychain_file" not in res
 
@@ -334,7 +334,7 @@ def test_check_of_a_login_has_no_keychain_file(hermes_root):
 def test_keychain_store_time_limit_is_the_store_budget_not_calls_times_five():
     """docs/protocol.md 8.4: 20 s is the whole keychain store's budget (as in 0.2), not calls x 5 s; past it the
     storage process ends and the result is ``store_timeout``."""
-    from secure_input.stores import keychain
+    from browser_credentials.stores import keychain
     assert config.STORE_TIMEOUT_S["keychain"] == 20.0
     assert not hasattr(config, "KEYCHAIN_MAX_CALLS_PER_SAVE")
     assert kf.CALL_TIMEOUT_S == keychain.CALL_TIMEOUT_S
@@ -342,7 +342,7 @@ def test_keychain_store_time_limit_is_the_store_budget_not_calls_times_five():
 
 def _count(tmp_path, *, file, locked=False, state="initial", item=False, listed=False, relock=False):
     """``security`` calls of one storage process' save (check, then save) with the fake ``security``."""
-    from secure_input.stores import keychain
+    from browser_credentials.stores import keychain
     from test_store_keychain import ACCT, SVC, kc_kw, make_fake, req
 
     fake = make_fake(tmp_path)

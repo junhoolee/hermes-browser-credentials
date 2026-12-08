@@ -7,8 +7,8 @@ import io
 import json
 import threading
 
-from secure_input.launcher import RequestHandle
-from secure_input.spec import RequestSpec
+from browser_credentials.launcher import RequestHandle
+from browser_credentials.spec import RequestSpec
 
 
 class FakeProc:

@@ -1,6 +1,6 @@
 """The storage process for keychain_password and keychain_unlock (card t_b2b7eeb8 6.1; docs/protocol.md 8.6).
 
-The real ``python -m secure_input.storage`` runs through a wrapper that binds ``keychain_ops`` (and the keychain
+The real ``python -m browser_credentials.storage`` runs through a wrapper that binds ``keychain_ops`` (and the keychain
 store module) to the fake ``security`` (tests/test_store_keychain.Fake), its keychain folder and lock state.
 """
 
@@ -15,8 +15,8 @@ from pathlib import Path
 
 import pytest
 
-from secure_input import config, storage
-from secure_input.stores import keychain_file as kf
+from browser_credentials import config, storage
+from browser_credentials.stores import keychain_file as kf
 from test_store_keychain import Fake
 
 NEW = "storage-New-pass1"
@@ -24,7 +24,7 @@ CURRENT = "storage-Current-2"
 
 BOOT = r"""
 import functools, json, sys
-from secure_input.stores import keychain, keychain_ops
+from browser_credentials.stores import keychain, keychain_ops
 SEC = {sec!r}
 KC_DIR = {kc_dir!r}
 STATE = {state!r}
@@ -37,7 +37,7 @@ kw = dict(security_path=SEC, keychain_dir=KC_DIR, lock_probe=lock_probe)
 for mod, names in ((keychain, ("preflight", "save")), (keychain_ops, ("inspect", "change_password", "unlock"))):
     for n in names:
         setattr(mod, n, functools.partial(getattr(mod, n), **kw))
-from secure_input import storage
+from browser_credentials import storage
 sys.exit(storage.main())
 """
 
@@ -50,7 +50,7 @@ def ops_python(folder: Path, fake: Fake) -> Path:
     wrapper = folder / "python-wrapper"
     wrapper.write_text("#!/bin/sh\n"
                        "case \"$*\" in\n"
-                       f"  *secure_input.storage*) exec '{sys.executable}' -P '{boot}' ;;\n"
+                       f"  *browser_credentials.storage*) exec '{sys.executable}' -P '{boot}' ;;\n"
                        "esac\n"
                        f"exec '{sys.executable}' \"$@\"\n")
     wrapper.chmod(wrapper.stat().st_mode | stat.S_IXUSR)
@@ -80,7 +80,7 @@ def run_raw(python, home, request):
     """Run the storage process like ``run_storage`` does, but keep stdout and stderr (to look for passwords)."""
     env = storage._child_env(Path(home))
     request = dict(request, keychain_dir=storage.child_keychain_dir())  # never ~/Library/Keychains (conftest)
-    p = subprocess.run([str(python), "-P", "-m", "secure_input.storage"], input=json.dumps(request).encode(),
+    p = subprocess.run([str(python), "-P", "-m", "browser_credentials.storage"], input=json.dumps(request).encode(),
                        capture_output=True, env=env, cwd=str(storage.PLUGIN_ROOT), timeout=30)
     return p.returncode, p.stdout.decode(), p.stderr.decode()
 

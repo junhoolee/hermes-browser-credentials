@@ -4,15 +4,17 @@ from __future__ import annotations
 
 import re
 
-from secure_input import inventory
-from secure_input import plugin as plugin_mod
+import pytest
+
+from browser_credentials import inventory
+from browser_credentials import plugin as plugin_mod
 
 from test_protocol_doc import DOC, section, table_rows
 
 
 def test_section_11_10_names_the_tool_the_command_and_the_result():
     s = section("### 11.10")
-    for needle in ("secure_input_inventory", "/secure-input list", "!secure-input list", "`stores`", "`site`",
+    for needle in ("browser_credentials_inventory", "/browser-credentials list", "!browser-credentials list", "`stores`", "`site`",
                    "`other_profiles`", "`totals`", "`uncounted_stores`", "`identifier_visible`", "`other_items_count`",
                    "`tmp_left`", "`public`", "mode=ro", "`phase: \"count\"`", "browser_vault", "action=list"):
         assert needle in s, needle
@@ -74,7 +76,7 @@ def test_the_inventory_constants_are_in_table_1_6():
 
 def test_readme_facts_carry_the_inventory():
     body = section("## README에 들어갈 사실")
-    for needle in ("secure_input_inventory", "/secure-input list", "!secure-input list", "le***@gmail.com",
+    for needle in ("browser_credentials_inventory", "/browser-credentials list", "!browser-credentials list", "le***@gmail.com",
                    "잠김, 건수 모름", "건수만", "browser_vault action=list", "--site", "--store"):
         assert needle in body, needle
 

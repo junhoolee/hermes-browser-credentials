@@ -15,11 +15,11 @@ import json
 
 import pytest
 
-from secure_input.launcher import Outcome
-from secure_input.notify import (MAIN_CREATED_TEXT, MAIN_TOUCHED_TEXT, SECTION_MAX_CHARS, TMP_LEFT_TEXT, LinkCard,
+from browser_credentials.launcher import Outcome
+from browser_credentials.notify import (MAIN_CREATED_TEXT, MAIN_TOUCHED_TEXT, SECTION_MAX_CHARS, TMP_LEFT_TEXT, LinkCard,
                                  _esc, result_blocks, result_text)
-from secure_input.plugin import MAIN_CREATED_NOTE, MAIN_TOUCHED_NOTE, TMP_LEFT_NOTE, SecureInput
-from secure_input.spec import RequestSpec, resolve_keychain
+from browser_credentials.plugin import MAIN_CREATED_NOTE, MAIN_TOUCHED_NOTE, TMP_LEFT_NOTE, BrowserCredentials
+from browser_credentials.spec import RequestSpec, resolve_keychain
 from test_lifecycle import FakeClock
 from test_plugin import FakeCtx
 from test_recheck_fix import SeqStorage
@@ -89,7 +89,7 @@ class Run:
                         target_profile=self.spec.target_profile, url="https://x/", env_var=self.spec.env_var,
                         stores=tuple(self.spec.stores or ()), keychain=self.spec.keychain)
         self.slack = result_text(card, self.status, self.meta)
-        self.tool = json.loads(SecureInput(FakeCtx(), interrupted=lambda: False).result(
+        self.tool = json.loads(BrowserCredentials(FakeCtx(), interrupted=lambda: False).result(
             kind=self.spec.kind, label=self.spec.label, target_profile="default", env_var=self.spec.env_var,
             outcome=Outcome(status=self.status, meta=self.meta), spec=self.spec))
         lines = audit(hermes_root)

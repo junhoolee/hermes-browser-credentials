@@ -9,7 +9,7 @@ from starlette.testclient import TestClient
 
 from test_native_product import (DESCRIPTOR, OwnedDelivery, REQUESTER, make_context, native_spec,
                                  plain_for, encrypt_submission, ServerContext, create_app)
-from secure_input.spec import RequestSpec, SpecError
+from browser_credentials.spec import RequestSpec, SpecError
 
 
 @pytest.mark.parametrize("change", [
@@ -97,7 +97,7 @@ def test_default_factory_dispatch_uses_real_module_name_not_denial_stub(tmp_path
         captured.append((descriptor, requester, request_id))
         return delivery
     # No ServerContext native_factory injection: exercise the actual default import boundary.
-    monkeypatch.setitem(sys.modules, "secure_input.native_delivery", SimpleNamespace(prepare_native_delivery=prepare))
+    monkeypatch.setitem(sys.modules, "browser_credentials.native_delivery", SimpleNamespace(prepare_native_delivery=prepare))
     bound = dict(DESCRIPTOR, request_id="default-dispatch")
     spec = RequestSpec.from_server_config(native_spec(tmp_path, bound).to_server_config("default-dispatch"),
                                          request_id="default-dispatch")
@@ -148,7 +148,7 @@ def test_legacy_storage_controls_keep_existing_encrypted_dispatch(tmp_path, kind
         def owned_name_only(name):
             if name != "OWNED_API_KEY":
                 raise ValueError("test name refused")
-        monkeypatch.setattr("secure_input.spec.check_env_var_name", owned_name_only)
+        monkeypatch.setattr("browser_credentials.spec.check_env_var_name", owned_name_only)
     spec = RequestSpec(kind=kind, purpose="legacy control", label="legacy", requester=REQUESTER,
                        target_profile="default", profile_editable=True, hermes_root=str(tmp_path), **fields)
     assert RequestSpec.from_server_config(spec.to_server_config("legacy"), request_id="legacy").kind == kind

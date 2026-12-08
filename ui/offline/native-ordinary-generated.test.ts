@@ -8,7 +8,7 @@ import { webcrypto } from 'node:crypto'
 import { nativePeer } from '../e2e/native-contract-peer'
 import { SCENARIOS, successFor } from '../e2e/fake-v2.mjs'
 
-const indexURL = new URL('../../secure_input/static/index.html', import.meta.url)
+const indexURL = new URL('../../browser_credentials/static/index.html', import.meta.url)
 const index = readFileSync(indexURL, 'utf8')
 const entry = index.match(/<script\b[^>]*\bsrc="(\.\/assets\/[^"/]+\.js)"/)?.[1]
 if (!entry) throw new Error('served static entry missing')

@@ -14,16 +14,16 @@ from critical_tests.test_native_entry import plugin
 from critical_tests.test_native_path import CaptureProbe
 from native_adapter_tests.test_native_delivery import PUBLIC, png
 from integration_tests.test_joined_contract import child_wrapper, encrypt, plaintext, FakeTailscale
-from secure_input import native_capture
-from secure_input.notify import fallback_text
-from secure_input.serve import ServeManager
+from browser_credentials import native_capture
+from browser_credentials.notify import fallback_text
+from browser_credentials.serve import ServeManager
 
 
 @pytest.mark.parametrize('clear', ['true', 'false'])
 def test_private_default_capture_real_child_first_card_and_terminal_truth(tmp_path, monkeypatch, clear):
     monkeypatch.setenv('INTEGRATION_CLEAR', clear)
     monkeypatch.setenv('TMPDIR', str(tmp_path))
-    monkeypatch.setenv('SECURE_INPUT_HERMES_AGENT_DIR', str(tmp_path))
+    monkeypatch.setenv('BROWSER_CREDENTIALS_HERMES_AGENT_DIR', str(tmp_path))
     p = plugin(tmp_path/'home', monkeypatch, ['aside_vault'])
     ts = FakeTailscale(tmp_path/'fake-ts', dns_name='integration.invalid')
     p._start_kwargs = dict(serve=ServeManager(bin=str(ts.bin)), python=str(child_wrapper(tmp_path)))

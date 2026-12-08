@@ -1,0 +1,8 @@
+<!doctype html><html lang=de><head><meta charset=utf-8><title>Beispiel-Anmeldung</title><script src="/common.js"></script></head><body>
+<form id=f><label>E-Mail-Adresse <input id=u type=email name=username autocomplete=username></label>
+<label>Passwort <input id=p type=password name=password autocomplete=current-password></label>
+<div id=err role=alert hidden></div><button type=submit>Anmelden</button></form>
+<div id=wait hidden><h2>Anmeldeanfrage bestätigen</h2><p>Bestätigen Sie die Anmeldeanfrage in der App auf Ihrem Handy. Zahl auf dem Bildschirm: 42</p></div>
+<script>$('#f').onsubmit = async (e) => { e.preventDefault();
+  if (await post('login', {identifier: $('#u').value, password: $('#p').value})) { hide('#f'); show('#wait'); } else fail(); };</script>
+</body></html>

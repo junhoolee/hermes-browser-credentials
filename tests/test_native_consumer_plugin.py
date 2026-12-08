@@ -3,16 +3,16 @@ import json
 import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock
-from secure_input.plugin import SecureInput, REQUEST_SCHEMA
-from secure_input.native_ax import MacAXBackend
-from secure_input.native_consumer import NativeDenied
+from browser_credentials.plugin import BrowserCredentials, REQUEST_SCHEMA
+from browser_credentials.native_ax import MacAXBackend
+from browser_credentials.native_consumer import NativeDenied
 from test_native_consumer_ax import Origin, Probe
 from test_native_consumer import envelope, PUBLIC
 
 
 class NativePluginTests(unittest.TestCase):
     def service(self):
-        svc=SecureInput(SimpleNamespace(profile_name="test-profile"))
+        svc=BrowserCredentials(SimpleNamespace(profile_name="test-profile"))
         svc.requester=Mock(return_value=dict(type="agent",profile="test-profile",platform="test",session_key="task-session",user_id="task-user"))
         return svc
 

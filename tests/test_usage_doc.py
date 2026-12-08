@@ -2,13 +2,13 @@
 
 from __future__ import annotations
 
-from secure_input import usage
+from browser_credentials import usage
 from test_protocol_doc import section, table_rows
 
 
 def test_section_11_12_names_the_event_the_ways_in_and_the_command():
     s = section("### 11.12")
-    for needle in ("`login_use`", "/secure-input log <사이트>", "!secure-input log", "`post_tool_call`",
+    for needle in ("`login_use`", "/browser-credentials log <사이트>", "!browser-credentials log", "`post_tool_call`",
                    "`pre_tool_call`", "`ctx.dispatch_tool`", "`last_used`", "`uses_30d`", "`refused_30d`",
                    "`since_within_30d`"):
         assert needle in s, needle

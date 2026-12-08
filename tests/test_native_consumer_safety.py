@@ -10,9 +10,9 @@ import unittest
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from unittest.mock import patch
-from secure_input import native_auth
-from secure_input.native_consumer import NativeDenied
-from secure_input.native_ax import AsideOrigin, MacAXBackend
+from browser_credentials import native_auth
+from browser_credentials.native_consumer import NativeDenied
+from browser_credentials.native_ax import AsideOrigin, MacAXBackend
 from test_native_consumer import BoundBackend, PUBLIC, envelope, scope
 from test_native_consumer_ax import Origin, Probe
 
@@ -23,7 +23,7 @@ class NativeSafetyMatrix(unittest.TestCase):
         return native_auth.prepare_native(scope(), backend=b, capability="native-login-once", **kw), b
 
     def test_no_valid_origin_denies_before_key_or_page_exists(self):
-        with patch('secure_input.native_consumer.ServerKey') as key:
+        with patch('browser_credentials.native_consumer.ServerKey') as key:
             with self.assertRaises(NativeDenied):
                 self.make(MacAXBackend(AsideOrigin()))
         key.assert_not_called()
@@ -144,7 +144,7 @@ class NativeSafetyMatrix(unittest.TestCase):
         self.assertEqual(probe.writes,[])
 
     def test_actual_temporary_jsonl_receipt_has_nonsecret_native_provenance(self):
-        from secure_input.audit import append_jsonl
+        from browser_credentials.audit import append_jsonl
         s,b=self.make(); opened=s.open(); result=s.submit(envelope(s,opened))
         with tempfile.TemporaryDirectory(prefix="native-consumer-audit-",dir=os.environ["TMPDIR"]) as folder:
             path=Path(folder)/"receipt.jsonl"

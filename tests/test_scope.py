@@ -11,7 +11,7 @@ import stat
 
 import pytest
 
-from secure_input import scope
+from browser_credentials import scope
 
 SITE = "https://login.example.invalid"
 LOGIN = {"handle": "vault_aaaa", "backend": "local", "kind": "login", "origin": SITE,

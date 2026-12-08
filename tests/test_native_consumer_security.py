@@ -5,7 +5,7 @@ import subprocess
 import unittest
 from unittest.mock import patch
 
-from secure_input.native_ax_bridge import AXProbe
+from browser_credentials.native_ax_bridge import AXProbe
 
 
 class ConsoleIdentitySecurityTests(unittest.TestCase):
@@ -13,7 +13,7 @@ class ConsoleIdentitySecurityTests(unittest.TestCase):
         root = {'IOConsoleUsers': [session]}
         document = [root] if list_root else root
         completed = subprocess.CompletedProcess([], 0, stdout=plistlib.dumps(document))
-        with patch('secure_input.native_ax_bridge.subprocess.run', return_value=completed):
+        with patch('browser_credentials.native_ax_bridge.subprocess.run', return_value=completed):
             return AXProbe.console()
 
     def session(self):
@@ -36,7 +36,7 @@ class ConsoleIdentitySecurityTests(unittest.TestCase):
             with self.subTest(uid=value):
                 self.assertIsNone(self.console(dict(self.session(), kCGSSessionUserIDKey=value)))
         # bool must not become a UID even when Python equality matches a real UID.
-        with patch('secure_input.native_ax_bridge.os.getuid', return_value=1):
+        with patch('browser_credentials.native_ax_bridge.os.getuid', return_value=1):
             self.assertIsNone(self.console(dict(self.session(), kCGSSessionUserIDKey=True)))
 
     def test_unique_well_formed_integer_identity_controls(self):

@@ -1,0 +1,12 @@
+<!doctype html>
+<html lang="de"><head><meta charset="utf-8"><title>Bestätigungscode</title></head>
+<body><main>
+<h1>Bestätigungscode eingeben</h1>
+<p>Geben Sie den 6-stelligen Code aus der SMS ein.</p>
+<form id="f" action="#"><input name="otc" autocomplete="one-time-code" inputmode="numeric" maxlength="6">
+<button type="submit">Bestätigen</button></form>
+<p id="done" hidden>Angemeldet</p>
+</main>
+<script>document.getElementById('f').addEventListener('submit', (e) => { e.preventDefault();
+  document.getElementById('done').hidden = false; });</script>
+</body></html>

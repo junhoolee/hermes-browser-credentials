@@ -13,8 +13,8 @@ import os
 from starlette.testclient import TestClient
 
 from helpers.browser_client import BrowserClient
-from secure_input.server import ServerContext, create_app
-from secure_input.spec import RequestSpec
+from browser_credentials.server import ServerContext, create_app
+from browser_credentials.spec import RequestSpec
 from test_lifecycle import FakeClock
 
 PORT = 45681
@@ -53,8 +53,8 @@ def test_request_server_listens_only_on_loopback(spec_dict, static_dir, fake_tai
 
     import pytest
 
-    from secure_input.launcher import start_request
-    from secure_input.serve import ServeManager
+    from browser_credentials.launcher import start_request
+    from browser_credentials.serve import ServeManager
 
     lsof = shutil.which("lsof") or ("/usr/sbin/lsof" if os.path.exists("/usr/sbin/lsof") else None)
     if lsof is None:

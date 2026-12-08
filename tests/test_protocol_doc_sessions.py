@@ -1,11 +1,11 @@
-"""docs/protocol.md 11.15 says what secure_input/sessions.py does (the site rule table, settings, logout, the log)."""
+"""docs/protocol.md 11.15 says what browser_credentials/sessions.py does (the site rule table, settings, logout, the log)."""
 
 from __future__ import annotations
 
 import re
 from pathlib import Path
 
-from secure_input import audit, sessions
+from browser_credentials import audit, sessions
 
 DOC = (Path(__file__).resolve().parent.parent / "docs" / "protocol.md").read_text()
 
@@ -16,7 +16,7 @@ def _section(title: str) -> str:
     return DOC[start:start + len(title) + (nxt.start() if nxt else len(DOC))]
 
 
-S = _section("### 11.15 남은 세션과 `/secure-input logout`")
+S = _section("### 11.15 남은 세션과 `/browser-credentials logout`")
 
 
 def test_the_site_rule_table_matches_the_code():

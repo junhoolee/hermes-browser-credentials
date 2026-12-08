@@ -5,8 +5,8 @@ from __future__ import annotations
 
 from types import SimpleNamespace
 
-from secure_input import scope
-from secure_input.launcher import Outcome
+from browser_credentials import scope
+from browser_credentials.launcher import Outcome
 from test_scope_command import add_login, changes, entries, item_of, make
 
 REQ = {"type": "agent", "profile": "default", "platform": "slack", "session_key": "s", "user_id": "UEXAMPLE1"}
@@ -87,6 +87,6 @@ def test_finish_hands_every_outcome_to_on_saved(monkeypatch):
     handle = SimpleNamespace(request_id="r1", spec=spec())
     notifier = SimpleNamespace(update=lambda ref, text: None)
     card = SimpleNamespace()
-    monkeypatch.setattr("secure_input.plugin.result_text", lambda card, status, meta: "")
+    monkeypatch.setattr("browser_credentials.plugin.result_text", lambda card, status, meta: "")
     svc.finish(handle, notifier, None, card, Outcome("saved", {}))
     assert seen == [(handle.spec, "saved")]

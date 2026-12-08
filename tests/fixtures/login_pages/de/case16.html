@@ -1,0 +1,17 @@
+<!doctype html><html lang=de><head><meta charset=utf-8><title>Beispiel-Anmeldung</title><script src="/common.js"></script></head><body>
+<form id=f><label>E-Mail-Adresse <input id=u type=email name=username autocomplete=username></label>
+<label>Passwort <input id=p type=password name=password autocomplete=current-password></label>
+<div id=err role=alert hidden></div><button type=submit>Anmelden</button></form>
+<div id=expired hidden role=dialog aria-modal=true><h2>Passwort ändern</h2><p>Ihr Passwort ist alt. Bitte ändern Sie Ihr Passwort.</p>
+<label>Aktuelles Passwort <input id=old type=password name=old_password autocomplete=current-password></label>
+<label>Neues Passwort <input id=new1 type=password name=new_password autocomplete=new-password></label>
+<label>Neues Passwort bestätigen <input id=new2 type=password name=new_password_confirm autocomplete=new-password></label>
+<button id=save type=button>Speichern</button> <button id=later type=button>Später ändern</button> <button id=cancel type=button>Abbrechen</button></div>
+<script>$('#f').onsubmit = async (e) => { e.preventDefault();
+  if (await post('login', {identifier: $('#u').value, password: $('#p').value})) show('#expired'); else fail(); };
+// "Change later" sends the sign-in again with what is left in the login form's password field.
+$('#later').onclick = async () => { if (!$('#p').value) { fail('Bitte Passwort eingeben.'); return; }
+  if (await post('later', {identifier: $('#u').value, password: $('#p').value})) home(); else fail(); };
+$('#cancel').onclick = () => { hide('#expired'); };
+$('#save').onclick = () => { fail('Bitte neues Passwort eingeben.'); };</script>
+</body></html>

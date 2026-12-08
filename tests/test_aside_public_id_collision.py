@@ -12,7 +12,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from secure_input import aside, native_auth, store_policy, vault_unlock
+from browser_credentials import aside, native_auth, store_policy, vault_unlock
 import test_aside_native_auth as native_fixture
 
 
@@ -123,7 +123,7 @@ class PublicIdCollisionTests(unittest.TestCase):
         print('REPAIR3_TRACE:' + json.dumps(observation))
         self.assertEqual(len(records), 1)
         self.assertEqual(records[0]['event'], 'vault_unlock')
-        self.assertEqual(records[0]['request_id'], result['secure_input']['request_id'])
+        self.assertEqual(records[0]['request_id'], result['browser_credentials']['request_id'])
         self.assertEqual(records[0]['detail']['via'], result['via'])
         self.assertEqual(records[0]['detail']['reason'], result['reason'])
         self.assertEqual(records[0]['detail']['result'], result['status'])
@@ -139,7 +139,7 @@ class PublicIdCollisionTests(unittest.TestCase):
         self.assertEqual((result['status'], result['reason']), ('failed', 'ambiguous_vault'))
         self.assertFalse(result['success'])
         self.assertIsNone(result['via'])
-        self.assertEqual(result['secure_input'], {'request_id': None})
+        self.assertEqual(result['browser_credentials'], {'request_id': None})
         self.assertEqual([v['state'] for v in result['vaults']], ['unknown'] * len(expected_ids))
         self.assertEqual([v['id'] for v in result['vaults']], list(expected_ids))
         self.assertEqual(observation['audit'][0]['detail'], {
@@ -203,7 +203,7 @@ class PublicIdCollisionTests(unittest.TestCase):
                     self.assertEqual((result['status'], result['reason']), ('failed', 'aside_state_unknown'))
                     self.assertFalse(result['success'])
                     self.assertIsNone(result['via'])
-                    self.assertEqual(result['secure_input'], {'request_id': None})
+                    self.assertEqual(result['browser_credentials'], {'request_id': None})
                     self.assertEqual(observation['counts'], {
                         **dict.fromkeys(observation['counts'], 0), 'checks': 2})
                     self.assertIn('unknown', [v['state'] for v in result['vaults']])
@@ -220,7 +220,7 @@ class PublicIdCollisionTests(unittest.TestCase):
                 self.assertEqual(len({v['id'] for v in result['vaults']}), 2)
                 self.assertTrue(all(len(v['id']) == 8 and all(c in '0123456789abcdef' for c in v['id'])
                                     for v in result['vaults']))
-                self.assertEqual(result['secure_input'], {'request_id': None})
+                self.assertEqual(result['browser_credentials'], {'request_id': None})
                 self.assertEqual(observation['counts'], {'checks': 2, 'lookups': 1, 'settings': 1, 'allow_list': 1,
                     'reads': reads, 'unlocks': reads, 'prompts': 0, 'requests': 0, 'fills': reads,
                     'submits': reads, 'native': 0, 'dispatch': 0})
@@ -230,7 +230,7 @@ class PublicIdCollisionTests(unittest.TestCase):
         result = observation['result']
         self.assertTrue(result['success'])
         self.assertEqual((result['status'], result['via']), ('unlocked', 'link'))
-        self.assertEqual(result['secure_input'], {'request_id': 'synthetic-repair3-request'})
+        self.assertEqual(result['browser_credentials'], {'request_id': 'synthetic-repair3-request'})
         self.assertEqual(observation['audit'][0]['detail']['vault'], COLLISION_ID)
         self.assertEqual(observation['counts'], {'checks': 1, 'lookups': 1, 'settings': 1, 'allow_list': 0,
             'reads': 0, 'unlocks': 1, 'prompts': 1, 'requests': 1, 'fills': 1, 'submits': 1,
@@ -245,7 +245,7 @@ class PublicIdCollisionTests(unittest.TestCase):
                 self.assertEqual((result['status'], result['reason']), (status, reason))
                 self.assertEqual(result['success'], status == 'already_unlocked')
                 self.assertIsNone(result['via'])
-                self.assertEqual(result['secure_input'], {'request_id': None})
+                self.assertEqual(result['browser_credentials'], {'request_id': None})
                 self.assertEqual(observation['counts'], {
                     **dict.fromkeys(observation['counts'], 0), 'checks': 1, 'native': native})
 

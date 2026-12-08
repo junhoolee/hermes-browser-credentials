@@ -1,4 +1,4 @@
-"""The two link time limits and ``use_funnel`` as plugin settings (secure_input/timeouts.py)."""
+"""The two link time limits and ``use_funnel`` as plugin settings (browser_credentials/timeouts.py)."""
 
 import json
 import logging
@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from secure_input import timeouts
+from browser_credentials import timeouts
 
 FIXTURE = Path(__file__).parent / "fixtures" / "duration_ko_cases.json"
 
@@ -58,7 +58,7 @@ def test_warning_text_shows_numbers_and_only_the_type_otherwise(value, shown, ca
     with caplog.at_level(logging.WARNING):
         timeouts.parse_setting("open_timeout_seconds", value)
     assert [r.getMessage() for r in caplog.records] == [
-        f"secure-input: setting open_timeout_seconds is not an integer from 15 to 600 (got {shown}); using 60"]
+        f"browser-credentials: setting open_timeout_seconds is not an integer from 15 to 600 (got {shown}); using 60"]
     assert "secret-ish" not in caplog.text
 
 
@@ -66,7 +66,7 @@ def test_submit_warning_text(caplog):
     with caplog.at_level(logging.WARNING):
         timeouts.parse_setting("submit_timeout_seconds", 59)
     assert caplog.records[0].getMessage() == (
-        "secure-input: setting submit_timeout_seconds is not an integer from 60 to 3600 (got 59); using 300")
+        "browser-credentials: setting submit_timeout_seconds is not an integer from 60 to 3600 (got 59); using 300")
 
 
 def test_same_bad_value_warns_once_per_process(caplog):
@@ -106,7 +106,7 @@ def test_use_funnel_other_values_are_false_with_one_warning(value, shown, caplog
         assert timeouts.parse_use_funnel(value) is False
         assert timeouts.parse_use_funnel(value) is False
     assert [r.getMessage() for r in caplog.records] == [
-        f"secure-input: setting use_funnel is not true or false (got {shown}); using false"]
+        f"browser-credentials: setting use_funnel is not true or false (got {shown}); using false"]
 
 
 # -- server-side clamp (card 5.2-5) ------------------------------------------------------------

@@ -6,7 +6,7 @@ import subprocess
 import unittest
 from unittest.mock import patch
 
-from secure_input.native_ax_bridge import AXProbe
+from browser_credentials.native_ax_bridge import AXProbe
 
 
 class ConsoleTests(unittest.TestCase):
@@ -18,7 +18,7 @@ class ConsoleTests(unittest.TestCase):
     def console_from(self, document):
         # Only the external ioreg transport is replaced. Execute real console().
         completed = subprocess.CompletedProcess([], 0, stdout=plistlib.dumps(document))
-        with patch("secure_input.native_ax_bridge.subprocess.run", return_value=completed) as transport:
+        with patch("browser_credentials.native_ax_bridge.subprocess.run", return_value=completed) as transport:
             result = AXProbe.console()
         transport.assert_called_once_with(
             ["/usr/sbin/ioreg", "-n", "Root", "-d", "1", "-a"],
@@ -78,11 +78,11 @@ class ConsoleTests(unittest.TestCase):
         for error in (subprocess.TimeoutExpired("ioreg", 5),
                       subprocess.CalledProcessError(1, "ioreg"), OSError("not available")):
             with self.subTest(error=type(error).__name__):
-                with patch("secure_input.native_ax_bridge.subprocess.run", side_effect=error):
+                with patch("browser_credentials.native_ax_bridge.subprocess.run", side_effect=error):
                     with self.assertRaises(type(error)):
                         AXProbe.console()
         completed = subprocess.CompletedProcess([], 0, stdout=b"not-a-plist")
-        with patch("secure_input.native_ax_bridge.subprocess.run", return_value=completed):
+        with patch("browser_credentials.native_ax_bridge.subprocess.run", return_value=completed):
             with self.assertRaises(plistlib.InvalidFileException):
                 AXProbe.console()
 

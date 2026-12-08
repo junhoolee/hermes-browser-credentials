@@ -5,7 +5,7 @@
 ## 현재 판정
 
 - NEW `R/reuse-ui-build`, 고정 부모 `45458317bfcf2a3cd485324fa79fe290e62ff1c6`의 후속입니다. 이전 `R/reuse-ui`와 증거는 보존했습니다.
-- **실제 기존 React App의 `npm run build` (`tsc -b && vite build`) 성공, `secure_input/static/**` 재생성 완료.** 별도 component slice를 전체 App으로 부르지 않습니다.
+- **실제 기존 React App의 `npm run build` (`tsc -b && vite build`) 성공, `browser_credentials/static/**` 재생성 완료.** 별도 component slice를 전체 App으로 부르지 않습니다.
 - 전체 허용 Vitest/오프라인 DOM population과 타입 검사 통과. 실제 브라우저·PNG 디코딩·합쳐진 Python backend/native adapter·실제 인증은 **NOT_RUN**이며 제품 인수 완료가 아닙니다.
 - 정확한 commit/입력·출력·patch SHA-256, 명령/종료코드/원출력/전체 test ID는 `R/evidence/reuse-team/ui-build/{COMMIT,VERIFY,BUILD_HASHES,TEST_COMPARISON}.json`에 있습니다.
 

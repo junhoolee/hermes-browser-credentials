@@ -2,10 +2,10 @@
 import os
 import unittest
 
-from secure_input import native_auth
-from secure_input.native_ax import MacAXBackend
-from secure_input.native_ax_bridge import AXProbe
-from secure_input.native_consumer import NativeDenied
+from browser_credentials import native_auth
+from browser_credentials.native_ax import MacAXBackend
+from browser_credentials.native_ax_bridge import AXProbe
+from browser_credentials.native_consumer import NativeDenied
 from test_native_consumer import PUBLIC, envelope, scope
 from test_native_consumer_ax import Origin
 

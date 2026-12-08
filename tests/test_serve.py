@@ -3,8 +3,8 @@ import subprocess
 
 import pytest
 
-from secure_input import serve as serve_mod
-from secure_input.serve import FunnelNotAllowed, ServeError, ServeManager, find_tailscale_bin
+from browser_credentials import serve as serve_mod
+from browser_credentials.serve import FunnelNotAllowed, ServeError, ServeManager, find_tailscale_bin
 
 
 FUNNEL_CAPS = {"funnel": None, "https": None, "https://tailscale.com/cap/funnel-ports?ports=443,8443,10000": None}
@@ -32,10 +32,10 @@ def test_bin_lookup_order(tmp_path, monkeypatch):
     env_bin = tmp_path / "ts-env"
     env_bin.write_text("")
     env_bin.chmod(0o755)
-    monkeypatch.setenv("SECURE_INPUT_TAILSCALE_BIN", str(env_bin))
+    monkeypatch.setenv("BROWSER_CREDENTIALS_TAILSCALE_BIN", str(env_bin))
     assert find_tailscale_bin() == str(env_bin)
 
-    monkeypatch.delenv("SECURE_INPUT_TAILSCALE_BIN")
+    monkeypatch.delenv("BROWSER_CREDENTIALS_TAILSCALE_BIN")
     app = tmp_path / "Tailscale"
     app.write_text("")
     app.chmod(0o755)

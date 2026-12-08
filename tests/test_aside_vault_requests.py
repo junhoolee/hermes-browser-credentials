@@ -1,7 +1,7 @@
 """The ``aside_vault`` store of ``login`` requests: constants, the spec, the plugin's request and check tools, the
 server's open answer and submit checks (docs/protocol.md 1.1, 2, 3, 4, 11.1, 11.2).
 
-Aside is the fake of ``helpers.fake_aside`` (``SECURE_INPUT_ASIDE_*``); no test starts the real Aside.
+Aside is the fake of ``helpers.fake_aside`` (``BROWSER_CREDENTIALS_ASIDE_*``); no test starts the real Aside.
 """
 
 from __future__ import annotations
@@ -12,9 +12,9 @@ import json
 import pytest
 
 from helpers.fake_aside import make_fake_aside
-from secure_input import config
-from secure_input.plugin import SecureInput
-from secure_input.spec import RequestSpec, SpecError
+from browser_credentials import config
+from browser_credentials.plugin import BrowserCredentials
+from browser_credentials.spec import RequestSpec, SpecError
 from test_plugin import FakeCtx
 
 PWM_A = "example-pwm-account-a-0001"
@@ -45,8 +45,8 @@ def login_spec(spec_dict, choices=(CHOICE_A,), selected="auto", stores=None, **o
 # --- test 14 (constants): store names and the time limits ------------------------------------------------------
 
 def test_store_names_and_kind_stores():
-    assert config.STORE_NAMES == ("env", "hermes_vault", "aside_vault", "keychain")
-    assert config.KIND_STORES["login"] == ("hermes_vault", "aside_vault")
+    assert config.STORE_NAMES == ("env", "hermes_vault", "aside_vault", "bitwarden", "keychain")
+    assert config.KIND_STORES["login"] == ("hermes_vault", "aside_vault", "bitwarden")
     assert config.KIND_DEFAULT_STORES["login"] == ("hermes_vault",)
     assert config.STORE_TIMEOUT_S["aside_vault"] == 120.0
 
@@ -59,8 +59,8 @@ def test_login_store_time_is_the_base_without_the_aside_row_and_adds_120_with_it
 
 
 def test_parent_wait_and_cancel_wait_add_120_s_only_with_the_aside_row():
-    from secure_input.launcher import cancel_grace_s
-    from secure_input.plugin import parent_wait_s
+    from browser_credentials.launcher import cancel_grace_s
+    from browser_credentials.plugin import parent_wait_s
     assert parent_wait_s("login") == 400.0 and cancel_grace_s("login") == 35.0
     assert parent_wait_s("login", stores=("hermes_vault",)) == 400.0
     assert parent_wait_s("login", stores=("hermes_vault", "aside_vault")) == 520.0
@@ -112,7 +112,7 @@ def test_aside_keychain_is_only_for_listed_choices(spec_dict):
 # --- the storage process' per-store request ----------------------------------------------------------------
 
 def test_store_request_gives_the_aside_module_only_its_fields():
-    from secure_input.storage import store_request
+    from browser_credentials.storage import store_request
     req = {"phase": "save", "kind": "login", "stores": ["hermes_vault", "aside_vault"], "label": "L",
            "origin": ORIGIN, "aside_vault": ID_A, "aside_lock": "/tmp/x.lock",
            "aside_keychain": {"service": "s", "account": "a"}, "identifier_type": "email", "identifier": "i",
@@ -128,7 +128,7 @@ def test_store_request_gives_the_aside_module_only_its_fields():
 
 
 def test_aside_row_alone_is_120_s_and_both_150_s():
-    from secure_input.storage import request_timeout
+    from browser_credentials.storage import request_timeout
     assert request_timeout({"phase": "save", "kind": "login", "stores": ["aside_vault"]}) == 120.0
     assert request_timeout({"phase": "save", "kind": "login", "stores": ["hermes_vault", "aside_vault"]}) == 150.0
     assert request_timeout({"phase": "save", "kind": "login", "stores": ["hermes_vault"]}) == 30.0
@@ -245,7 +245,7 @@ def test_no_overwrite_permission_for_a_vault_without_a_counted_item(spec_dict, s
 # --- 9. the storage process gave no aside row: the server decides from the audit log --------------------------
 
 def test_server_recovers_the_aside_row_when_the_storage_process_died(spec_dict, static_dir, canary, monkeypatch):
-    from secure_input.stores import aside_vault
+    from browser_credentials.stores import aside_vault
     seen = []
 
     def recover(req, since):
@@ -269,7 +269,7 @@ def test_server_recovers_the_aside_row_when_the_storage_process_died(spec_dict, 
 
 
 def test_server_recover_failure_is_unknown(spec_dict, static_dir, canary, monkeypatch):
-    from secure_input.stores import aside_vault
+    from browser_credentials.stores import aside_vault
 
     def boom(req, since):
         raise RuntimeError("x")
@@ -313,7 +313,7 @@ def test_a_stop_before_writing_with_the_aside_row_is_not_a_late_aside_verdict(sp
     row: no late audit-log read, no vault screen, the request stays open (store_unavailable does not count)."""
     import time
 
-    from secure_input.stores import aside_vault
+    from browser_credentials.stores import aside_vault
     fake = make_fake(tmp_path, monkeypatch, two_vaults=False)
     monkeypatch.setattr(aside_vault, "AUDIT_WAIT_S", 6.0)
     real_recover, recovered = aside_vault.recover, []
@@ -333,7 +333,7 @@ def test_a_stop_before_writing_with_the_aside_row_is_not_a_late_aside_verdict(sp
 
 
 def test_placements_record_the_aside_vault_by_its_vault_id(hermes_root):
-    from secure_input.stores import placements
+    from browser_credentials.stores import placements
     key = placements.key_for("login", origin=ORIGIN)
     rows_ = [{"store": "aside_vault", "saved": True, "vault": ID_A, "origin": ORIGIN, "profiles": ["p"]},
              {"store": "aside_vault", "saved": True, "vault": ID_A, "origin": ORIGIN}]
@@ -414,7 +414,7 @@ def svc_of(hermes_root, settings=None, store=None):
         started.append(spec)
         raise RuntimeError("no server in this test")
 
-    svc = SecureInput(FakeCtx(), hermes_root=lambda: str(hermes_root), settings=lambda k, d: s.get(k, d),
+    svc = BrowserCredentials(FakeCtx(), hermes_root=lambda: str(hermes_root), settings=lambda k, d: s.get(k, d),
                       check_store=store or CheckStore(), start=start)
     svc.started = started
     return svc
@@ -505,9 +505,9 @@ def test_one_vault_account_is_selected_and_shared_profiles_are_one_choice(hermes
 
 
 def test_request_schema_names_the_aside_vault_argument():
-    from secure_input.plugin import REQUEST_DESCRIPTION, build_request_schema
+    from browser_credentials.plugin import REQUEST_DESCRIPTION, build_request_schema
     props = build_request_schema()["parameters"]["properties"]
-    assert props["aside_vault"]["type"] == "string" and "secure_input_check" in props["aside_vault"]["description"]
+    assert props["aside_vault"]["type"] == "string" and "browser_credentials_check" in props["aside_vault"]["description"]
     assert "login -> hermes_vault (default) and aside_vault" in REQUEST_DESCRIPTION
     assert "hermes_vault only" not in REQUEST_DESCRIPTION
 
@@ -546,7 +546,7 @@ def test_check_tool_says_why_aside_is_not_usable(hermes_root, tmp_path, monkeypa
 # --- result sentences (docs/protocol.md 13) --------------------------------------------------------------------
 
 def _outcome(rows, status="saved", partial=False):
-    from secure_input.launcher import Outcome
+    from browser_credentials.launcher import Outcome
     return Outcome(status=status, meta={"stores": rows, "partial": partial, "target_profile": "default"})
 
 
@@ -570,7 +570,7 @@ def _arow(**kw):
     (_arow(cache_cleaned=False), ["ASIDE_SAVED_NOTE", "ASIDE_CACHE_NOTE"]),
 ])
 def test_result_note_aside_sentences(hermes_root, row, words):
-    from secure_input import notify
+    from browser_credentials import notify
     svc = svc_of(hermes_root)
     hv = {"store": "hermes_vault", "saved": True, "replaced": False, "error": None, "origin": LOGIN["origin"],
           "item_id": "item-1", "profile": "default"}

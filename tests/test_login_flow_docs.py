@@ -1,4 +1,4 @@
-"""docs/protocol.md 11.11 and 1.4 describe ``secure_input_login`` as the code does; docs/integration-notes.md names the
+"""docs/protocol.md 11.11 and 1.4 describe ``browser_credentials_login`` as the code does; docs/integration-notes.md names the
 Hermes internals it leans on."""
 
 from __future__ import annotations
@@ -7,9 +7,9 @@ import json
 import re
 from pathlib import Path
 
-from secure_input import login_flow
-from secure_input import plugin as plugin_mod
-from secure_input import timeouts
+from browser_credentials import login_flow
+from browser_credentials import plugin as plugin_mod
+from browser_credentials import timeouts
 
 ROOT = Path(__file__).resolve().parent.parent
 PROTOCOL = (ROOT / "docs" / "protocol.md").read_text()
@@ -25,11 +25,11 @@ def section(head: str, text: str = PROTOCOL) -> str:
 
 
 def test_section_11_11_sits_before_section_12():
-    assert PROTOCOL.index("### 11.11 로그인 도구 `secure_input_login`") < PROTOCOL.index("## 12. 로그")
+    assert PROTOCOL.index("### 11.11 로그인 도구 `browser_credentials_login`") < PROTOCOL.index("## 12. 로그")
 
 
 def test_every_outcome_human_check_and_reason_word_is_documented():
-    s = section("### 11.11 로그인 도구 `secure_input_login`")
+    s = section("### 11.11 로그인 도구 `browser_credentials_login`")
     for word in login_flow.OUTCOMES + login_flow.HUMAN_CHECKS + login_flow.REFUSE_REASONS:
         assert f"`{word}`" in s, word
 
@@ -65,7 +65,7 @@ def test_11_11_says_submitted_is_not_signed_in():
 
 
 def test_integration_notes_name_the_hermes_internals_with_file_and_line():
-    s = section("## 6. 저장된 로그인으로 로그인 (`secure_input_login`)", NOTES)
+    s = section("## 6. 저장된 로그인으로 로그인 (`browser_credentials_login`)", NOTES)
     for name in ("browser_exec", "browser_vault", "_bound_page_origin", "set_code_prompt_callback", "press_key",
                  "registry.dispatch"):
         assert name in s, name

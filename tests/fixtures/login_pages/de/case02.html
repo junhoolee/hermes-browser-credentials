@@ -1,0 +1,10 @@
+<!doctype html><html lang=de><head><meta charset=utf-8><title>Beispiel-Anmeldung</title><script src="/common.js"></script></head><body>
+<form id=s1><label>E-Mail oder Kennung <input id=u type=text name=loginfmt autocomplete=username></label>
+<input type=password name=passwd tabindex=-1 aria-hidden=true style="position:absolute;left:-9999px" autocomplete=off>
+<button type=submit>Weiter</button></form>
+<form id=s2 hidden><p>Passworteingabe</p><label>Passwort <input id=p type=password name=passwd autocomplete=current-password></label>
+<div id=err role=alert hidden></div><button type=submit>Anmelden</button></form>
+<script>$('#s1').onsubmit = (e) => { e.preventDefault(); if (!$('#u').value) return; hide('#s1'); show('#s2'); };
+$('#s2').onsubmit = async (e) => { e.preventDefault();
+  if (await post('login', {identifier: $('#u').value, password: $('#p').value})) home(); else fail(); };</script>
+</body></html>

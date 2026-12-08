@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import json
 
-from secure_input.config import MAX_SUBMIT_ATTEMPTS
+from browser_credentials.config import MAX_SUBMIT_ATTEMPTS
 from test_aside_vault_requests import ID_A, login_plain
 from test_attempt_server import Harness, KeychainFileStore, Storage, aside_row, login_spec, unlock_spec
 

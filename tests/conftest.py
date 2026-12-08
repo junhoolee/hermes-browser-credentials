@@ -34,7 +34,7 @@ if str(TESTS_DIR) not in sys.path:
 def _hermes_agent_dir() -> Path | None:
     """Hermes' source folder (plugin tests import ``tools``, ``agent``, ``gateway``, ``hermes_cli``).
     Appended, never prepended, so it cannot shadow this repo's modules."""
-    env = os.environ.get("SECURE_INPUT_HERMES_AGENT_DIR", "").strip()
+    env = os.environ.get("BROWSER_CREDENTIALS_HERMES_AGENT_DIR", "").strip()
     if env:
         return Path(env)
     import importlib.util
@@ -109,7 +109,7 @@ sys.addaudithook(_audit_hook)
 # temporary keychain folder first (``storage.child_keychain_dir`` answered a folder; the launcher and run_storage
 # ask it right before they start their child, and a test that starts one itself asks it for the request it writes).
 # A start without it is a test that could open the real ~/Library/Keychains: the test fails, with its name.
-_CHILD_MODULES = ("secure_input.storage", "secure_input.server")
+_CHILD_MODULES = ("browser_credentials.storage", "browser_credentials.server")
 _spawns = {"tokens": 0, "unguarded": []}
 _spawn_lock = __import__("threading").Lock()
 
@@ -143,7 +143,7 @@ def take_unguarded_spawns() -> list:
 
 @pytest.fixture(autouse=True)
 def _children_get_the_temporary_keychain_folder(request, monkeypatch, _isolated_home):
-    from secure_input import storage as _storage
+    from browser_credentials import storage as _storage
 
     original = _storage.child_keychain_dir
 
@@ -217,24 +217,24 @@ def _isolated_home(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("HERMES_HOME", str(home / ".hermes-not-used"))
     monkeypatch.setenv("PYTHONDONTWRITEBYTECODE", "1")
-    monkeypatch.delenv("SECURE_INPUT_TAILSCALE_BIN", raising=False)
+    monkeypatch.delenv("BROWSER_CREDENTIALS_TAILSCALE_BIN", raising=False)
     # Never the real Aside: no executable unless a test sets the fake (tests/helpers/fake_aside.py).
-    monkeypatch.setenv("SECURE_INPUT_ASIDE_BIN", str(home / "no-aside"))
-    for name in ("SECURE_INPUT_ASIDE_HOME", "SECURE_INPUT_ASIDE_CACHE_DIR", "SECURE_INPUT_ASIDE_SUPPORT_DIR"):
+    monkeypatch.setenv("BROWSER_CREDENTIALS_ASIDE_BIN", str(home / "no-aside"))
+    for name in ("BROWSER_CREDENTIALS_ASIDE_HOME", "BROWSER_CREDENTIALS_ASIDE_CACHE_DIR", "BROWSER_CREDENTIALS_ASIDE_SUPPORT_DIR"):
         monkeypatch.delenv(name, raising=False)
     # Never the real ~/Library/Keychains in a test, in this process or in a child (docs/protocol.md 8.4): the check
     # tool's keychain_file looks here, and every server and storage process a test starts gets this folder.
     kc_dir = home / "keychains"
     kc_dir.mkdir()
-    from secure_input import plugin as _plugin
-    from secure_input import storage as _storage
+    from browser_credentials import plugin as _plugin
+    from browser_credentials import storage as _storage
     monkeypatch.setattr(_storage, "KEYCHAIN_DIR", str(kc_dir), raising=False)
     monkeypatch.setattr(_plugin, "KEYCHAIN_DIR", str(kc_dir))
     monkeypatch.setattr(_plugin, "LOCK_PROBE", lambda path: "missing")
     monkeypatch.setattr(_plugin, "KEYCHAIN_SECURITY", str(home / "no-security"))
     # vault_unlock reads keychain values (find-generic-password -w) with its own path, and the Aside vault's
     # keychain_value goes through it: no test reaches the real security there unless it sets its own fake.
-    from secure_input import vault_unlock as _vault_unlock
+    from browser_credentials import vault_unlock as _vault_unlock
     monkeypatch.setattr(_vault_unlock, "SECURITY_PATH", str(home / "no-security"))
     yield home
 

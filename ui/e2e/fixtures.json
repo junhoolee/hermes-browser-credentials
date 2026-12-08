@@ -490,5 +490,29 @@
         "overwrite": false
       }
     }
+  },
+  "B10": {
+    "kind": "login",
+    "purpose": "관리자 페이지를 점검하려면 로그인 정보가 필요합니다",
+    "label": "admin.example.invalid",
+    "requester": { "type": "agent", "profile": "default" },
+    "target": {
+      "profile": "default",
+      "profiles": ["default", "worker", "sage"],
+      "profile_editable": true,
+      "env_var": null,
+      "origin": "https://admin.example.invalid",
+      "site": null,
+      "overwrite": false,
+      "existing_identifiers": [],
+      "stores": [
+        { "store": "hermes_vault", "selected": true, "fixed": false, "by": "default", "reason": null, "needed": false,
+          "scope": "profile", "ident": "https://admin.example.invalid", "available": true, "unavailable_reason": null, "exists": false,
+          "overwrite_allowed": false },
+        { "store": "bitwarden", "selected": false, "fixed": false, "by": null, "reason": null, "needed": false,
+          "scope": "mac", "ident": "https://admin.example.invalid", "available": true, "unavailable_reason": null,
+          "exists": null, "overwrite_allowed": false }
+      ]
+    }
   }
 }

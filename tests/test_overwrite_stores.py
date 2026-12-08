@@ -14,7 +14,7 @@ import sys
 import pytest
 
 from conftest import make_spec_dict
-from secure_input.spec import RequestSpec, SpecError
+from browser_credentials.spec import RequestSpec, SpecError
 
 
 # --- 6.2: RequestSpec.overwrite --------------------------------------------------------------------------------
@@ -51,7 +51,7 @@ def home(tmp_path, monkeypatch):
 
 
 def test_env_create_time_check_reports_exists_without_judging(home):
-    from secure_input.stores import env
+    from browser_credentials.stores import env
 
     assert env.preflight({"env_var": "EXA_API_KEY"}) == {"available": True, "reason": None, "exists": False}
     (home / ".env").write_text("EXA_API_KEY=old\n")
@@ -60,7 +60,7 @@ def test_env_create_time_check_reports_exists_without_judging(home):
 
 @pytest.mark.parametrize("request_extra", [{}, {"overwrite": False}, {"overwrite": "true"}])
 def test_env_save_phase_check_refuses_an_existing_variable_without_permission(home, canary, request_extra):
-    from secure_input.stores import env
+    from browser_credentials.stores import env
 
     (home / ".env").write_text("EXA_API_KEY=old\n")
     got = env.preflight(dict({"env_var": "EXA_API_KEY", "value": canary}, **request_extra))
@@ -68,7 +68,7 @@ def test_env_save_phase_check_refuses_an_existing_variable_without_permission(ho
 
 
 def test_env_save_phase_check_lets_a_permitted_overwrite_and_a_new_variable_through(home, canary):
-    from secure_input.stores import env
+    from browser_credentials.stores import env
 
     assert env.preflight({"env_var": "EXA_API_KEY", "value": canary})["available"] is True
     (home / ".env").write_text("EXA_API_KEY=old\n")
@@ -77,7 +77,7 @@ def test_env_save_phase_check_lets_a_permitted_overwrite_and_a_new_variable_thro
 
 
 def test_env_save_refuses_inside_the_lock_and_leaves_the_file_byte_for_byte(home, canary):
-    from secure_input.stores import env
+    from browser_credentials.stores import env
 
     before = b"# kept\nEXA_API_KEY=old\nOTHER=1\n"
     (home / ".env").write_bytes(before)
@@ -87,7 +87,7 @@ def test_env_save_refuses_inside_the_lock_and_leaves_the_file_byte_for_byte(home
 
 
 def test_env_save_with_permission_overwrites_and_says_replaced(home, canary):
-    from secure_input.stores import env
+    from browser_credentials.stores import env
 
     (home / ".env").write_text("EXA_API_KEY=old\n")
     row = env.save({"env_var": "EXA_API_KEY", "value": canary, "overwrite": True})
@@ -109,7 +109,7 @@ def fake_sec(tmp_path):
 
 
 def test_keychain_create_time_check_reports_exists_without_judging(fake_sec):
-    from secure_input.stores import keychain
+    from browser_credentials.stores import keychain
 
     assert keychain.preflight(kc_req(), **kc_kw(fake_sec))["exists"] is False
     fake_sec.add_item(SVC, ACCT, "old-value")
@@ -119,7 +119,7 @@ def test_keychain_create_time_check_reports_exists_without_judging(fake_sec):
 
 @pytest.mark.parametrize("permission", [None, False, "true"])
 def test_keychain_save_phase_check_refuses_an_existing_item_without_permission(fake_sec, canary, permission):
-    from secure_input.stores import keychain
+    from browser_credentials.stores import keychain
 
     fake_sec.add_item(SVC, ACCT, "old-value")
     got = keychain.preflight(kc_req(canary, overwrite=permission), **kc_kw(fake_sec))
@@ -127,7 +127,7 @@ def test_keychain_save_phase_check_refuses_an_existing_item_without_permission(f
 
 
 def test_keychain_save_refuses_an_existing_item_and_writes_nothing(fake_sec, canary):
-    from secure_input.stores import keychain
+    from browser_credentials.stores import keychain
 
     request = kc_req(canary, overwrite=None)
     assert keychain.preflight(request, **kc_kw(fake_sec))["available"] is True
@@ -141,7 +141,7 @@ def test_keychain_save_refuses_an_existing_item_and_writes_nothing(fake_sec, can
 
 
 def test_keychain_save_with_permission_overwrites(fake_sec, canary):
-    from secure_input.stores import keychain
+    from browser_credentials.stores import keychain
 
     fake_sec.add_item(SVC, ACCT, "old-value")
     request = kc_req(canary, overwrite=True)
@@ -170,7 +170,7 @@ def vault_request(phase, *, identifier="me@example.com", password=None, otp="", 
 
 
 def vrun(home, phase, **kw):
-    from secure_input.storage import run_storage
+    from browser_credentials.storage import run_storage
 
     return run_storage(sys.executable, home, vault_request(phase, **kw))
 
@@ -278,7 +278,7 @@ def _in_process_vault(vault_home, monkeypatch):
 
 
 def test_vault_key_read_failure_is_otp_keep_failed_and_writes_nothing(vault_home, vault, monkeypatch):
-    from secure_input.stores import hermes_vault
+    from browser_credentials.stores import hermes_vault
 
     first = pw()
     old = add_login(vault, "me@example.com", otp=OLD_KEY, password=first)
@@ -296,7 +296,7 @@ def test_vault_key_read_failure_is_otp_keep_failed_and_writes_nothing(vault_home
 
 
 def test_vault_save_rechecks_inside_the_lock(vault_home, vault, monkeypatch):
-    from secure_input.stores import hermes_vault
+    from browser_credentials.stores import hermes_vault
 
     _in_process_vault(vault_home, monkeypatch)
     request = dict(label="Example", origin=ORIGIN, identifier_type="email", identifier="me@example.com",

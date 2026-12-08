@@ -28,9 +28,9 @@ sys.path.insert(0, str(ROOT))
 if os.environ.get('QA_HERMES_SOURCE'):
     sys.path.append(os.environ['QA_HERMES_SOURCE'])
 from starlette.testclient import TestClient
-from secure_input.config import SECURITY_HEADERS
-from secure_input.server import ServerContext, create_app
-from secure_input.spec import RequestSpec, SpecError, resolve_keychain
+from browser_credentials.config import SECURITY_HEADERS
+from browser_credentials.server import ServerContext, create_app
+from browser_credentials.spec import RequestSpec, SpecError, resolve_keychain
 
 PUBLIC = 'PUBLIC-TEAM-QA-NOT-A-PASSWORD'
 LEGACY = ('api_key', 'login', 'otp_code', 'secret', 'keychain_password',
@@ -121,7 +121,7 @@ class Harness:
         def factory(descriptor, *, requester, request_id, clock=time.monotonic):
             self.factory_calls.append(dict(descriptor=descriptor,requester=dict(requester),request_id=request_id))
             return native
-        args=dict(token=self.token,request_id=self.request_id,static_dir=ROOT/'secure_input/static',public_host='qa.invalid',
+        args=dict(token=self.token,request_id=self.request_id,static_dir=ROOT/'browser_credentials/static',public_host='qa.invalid',
                   port=45678,clock=lambda:self.now[0],store=store,profiles=['default','worker'],masked_check=lambda:None,
                   on_terminal=lambda status,meta,code:self.terminal.append((status,meta,code)))
         if native is not None:
@@ -183,7 +183,7 @@ class Acceptance(unittest.TestCase):
         self.temp=tempfile.TemporaryDirectory(prefix='reuse-team-qa-',dir=os.environ['TMPDIR']);self.addCleanup(self.temp.cleanup)
         self.root=Path(self.temp.name)
         self.env=patch.dict(os.environ,{'HOME':str(self.root),'HERMES_HOME':str(self.root/'unused'),
-                                       'SECURE_INPUT_ASIDE_BIN':str(self.root/'no-aside')})
+                                       'BROWSER_CREDENTIALS_ASIDE_BIN':str(self.root/'no-aside')})
         self.env.start();self.addCleanup(self.env.stop)
         self.index=0
     def harness(self,kind=NATIVE,status='input_delivered'):

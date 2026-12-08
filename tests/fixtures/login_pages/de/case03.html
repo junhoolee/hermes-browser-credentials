@@ -1,0 +1,6 @@
+<!doctype html><html lang=de><head><meta charset=utf-8><title>Beispiel-Anmeldung</title><script src="/common.js"></script></head><body>
+<form id=s1><label>E-Mail-Adresse <input id=u type=email name=identifier autocomplete=username></label>
+<button type=submit>Weiter</button></form>
+<script>$('#s1').onsubmit = async (e) => { e.preventDefault();
+  if (await post('id', {identifier: $('#u').value})) location.href = '__ALT__/de/c/03/password'; };</script>
+</body></html>

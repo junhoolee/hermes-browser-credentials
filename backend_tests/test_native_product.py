@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from secure_input.spec import RequestSpec, SpecError
+from browser_credentials.spec import RequestSpec, SpecError
 
 REQUESTER = {"type": "agent", "profile": "default", "platform": "test",
              "session_key": "owned-session", "user_id": "owned-user"}
@@ -24,7 +24,7 @@ import sys
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tests"))
 from helpers.browser_client import encrypt_submission
 from starlette.testclient import TestClient
-from secure_input.server import ServerContext, create_app
+from browser_credentials.server import ServerContext, create_app
 
 
 class OwnedDelivery:
@@ -161,9 +161,9 @@ def test_native_ambiguous_consumption_is_terminal_unknown_never_retry(tmp_path, 
 def test_real_launcher_child_loopback_encrypted_native_only_sanitized_done(tmp_path, monkeypatch, mode, expected):
     from helpers.browser_client import BrowserClient
     from helpers.fake_tailscale import FakeTailscale
-    from secure_input.launcher import start_request
-    from secure_input.serve import ServeManager
-    monkeypatch.setenv("SECURE_INPUT_HERMES_AGENT_DIR", str(tmp_path))
+    from browser_credentials.launcher import start_request
+    from browser_credentials.serve import ServeManager
+    monkeypatch.setenv("BROWSER_CREDENTIALS_HERMES_AGENT_DIR", str(tmp_path))
     root = tmp_path / "hermes"
     root.mkdir()
     static = tmp_path / "static"
@@ -205,8 +205,8 @@ def test_real_launcher_child_loopback_encrypted_native_only_sanitized_done(tmp_p
 
 def loopback_options(tmp_path, monkeypatch):
     from helpers.fake_tailscale import FakeTailscale
-    from secure_input.serve import ServeManager
-    monkeypatch.setenv("SECURE_INPUT_HERMES_AGENT_DIR", str(tmp_path))
+    from browser_credentials.serve import ServeManager
+    monkeypatch.setenv("BROWSER_CREDENTIALS_HERMES_AGENT_DIR", str(tmp_path))
     root = tmp_path / "hermes"
     root.mkdir()
     static = tmp_path / "static"
@@ -224,8 +224,8 @@ def loopback_options(tmp_path, monkeypatch):
 def test_private_plugin_entry_joins_real_launcher_server_and_model_safe_result(tmp_path, monkeypatch, mode, expected):
     from types import SimpleNamespace
     from helpers.browser_client import BrowserClient
-    from secure_input.launcher import start_request
-    from secure_input.plugin import SecureInput, build_request_schema
+    from browser_credentials.launcher import start_request
+    from browser_credentials.plugin import BrowserCredentials, build_request_schema
     root, options = loopback_options(tmp_path, monkeypatch)
     for key, value in [("PLATFORM", "test"), ("KEY", "owned-session"), ("USER_ID", "owned-user")]:
         monkeypatch.setenv("HERMES_SESSION_" + key, value)
@@ -248,7 +248,7 @@ def test_private_plugin_entry_joins_real_launcher_server_and_model_safe_result(t
         def update(self, ref, text):
             notifications.append(text)
 
-    plugin = SecureInput(SimpleNamespace(profile_name="default"), start=start, start_kwargs=options,
+    plugin = BrowserCredentials(SimpleNamespace(profile_name="default"), start=start, start_kwargs=options,
                          notifier_factory=lambda ctx: Notifier(), hermes_root=lambda: str(root),
                          settings=lambda key, default: default, tool_deadline=lambda: None)
     result = json.loads(plugin.native_password_prompt(dict(DESCRIPTOR, fixture_result=mode),
@@ -272,7 +272,7 @@ def test_private_plugin_entry_joins_real_launcher_server_and_model_safe_result(t
 
 def test_native_child_exit_is_terminal_unknown_not_safe_denial(tmp_path, monkeypatch):
     from helpers.browser_client import BrowserClient
-    from secure_input.launcher import start_request
+    from browser_credentials.launcher import start_request
     root, options = loopback_options(tmp_path, monkeypatch)
     handle = start_request(native_spec(root), **options)
     try:
@@ -293,14 +293,14 @@ def test_native_child_exit_is_terminal_unknown_not_safe_denial(tmp_path, monkeyp
 
 def test_native_private_entry_expired_capability_is_sanitized_not_retried(tmp_path, monkeypatch):
     from types import SimpleNamespace
-    from secure_input.plugin import SecureInput
+    from browser_credentials.plugin import BrowserCredentials
     calls = []
     def start(spec, **kwargs):
         calls.append(True)
         raise SpecError("native_request", "scope or lifetime mismatch")
     for key, value in [("PLATFORM", "test"), ("KEY", "owned-session"), ("USER_ID", "owned-user")]:
         monkeypatch.setenv("HERMES_SESSION_" + key, value)
-    plugin = SecureInput(SimpleNamespace(profile_name="default"), start=start, hermes_root=lambda: str(tmp_path),
+    plugin = BrowserCredentials(SimpleNamespace(profile_name="default"), start=start, hermes_root=lambda: str(tmp_path),
                          settings=lambda key, default: default)
     result = json.loads(plugin.native_password_prompt(DESCRIPTOR, purpose="owned", label="owned", aside_account_checked=True))
     assert result["success"] is False and result["status"] == "failed"
@@ -310,7 +310,7 @@ def test_native_private_entry_expired_capability_is_sanitized_not_retried(tmp_pa
 
 def test_existing_ui_webcrypto_over_real_loopback_and_server_child(tmp_path, monkeypatch):
     import subprocess
-    from secure_input.launcher import start_request
+    from browser_credentials.launcher import start_request
     root, options = loopback_options(tmp_path, monkeypatch)
     handle = start_request(native_spec(root), **options)
     try:

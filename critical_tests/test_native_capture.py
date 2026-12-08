@@ -10,8 +10,8 @@ import zlib
 import pytest
 from critical_tests.test_native_path import CaptureProbe
 from native_adapter_tests.test_native_delivery import REQUESTER, png
-from secure_input import native_capture
-from secure_input.native_consumer import NativeDenied
+from browser_credentials import native_capture
+from browser_credentials.native_consumer import NativeDenied
 
 
 def test_target_window_capture_strips_ancillary_and_cleans_raw_pixels(tmp_path, monkeypatch):

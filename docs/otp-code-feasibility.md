@@ -1,6 +1,6 @@
 # 로그인 도중 일회용 코드: 가능 여부와 방식
 
-결론: **본체 수정 없이 가능하다. `otp_code_implemented: true`.** 도구 `secure_input_enter_code`(`secure_input/otp_flow.py`)로 구현했다.
+결론: **본체 수정 없이 가능하다. `otp_code_implemented: true`.** 도구 `browser_credentials_enter_code`(`browser_credentials/otp_flow.py`)로 구현했다.
 
 기준: Hermes 본체 `~/.hermes/hermes-agent` v0.23.3 (HEAD `caafe5389a`), 2026-11-23.
 
@@ -16,7 +16,7 @@
 
 ## 2. 우리 방식
 
-1. `secure_input_enter_code` 핸들러는 에이전트의 도구 스레드에서 돈다. 이 스레드에서 이전 콜백을 기억하고
+1. `browser_credentials_enter_code` 핸들러는 에이전트의 도구 스레드에서 돈다. 이 스레드에서 이전 콜백을 기억하고
    `unlock.set_code_prompt_callback(svc.code_prompt)`로 바꾼다.
 2. 본체 `browser_vault` 핸들러를 **같은 스레드에서** 부른다: `ctx.dispatch_tool("browser_vault", {"action": "enter_code", ["handle"], ["target"]}, task_id=<도구가 받은 task_id>)`.
    `ctx.dispatch_tool`(`hermes_cli/plugins_context.py:485`)은 공개 플러그인 API이고 `registry.dispatch`를 바로 부른다.
@@ -39,17 +39,17 @@
 
 ## 3. 본체 Slack 모달로 새지 않게 하는 장치
 
-`pre_tool_call` 훅(`secure_input/plugin.py` `SecureInput.pre_tool_call`)이 본체 `browser_vault`의 `enter_code`를
-**핸들이 있든 없든** `{"action": "block", "message": ...}`로 막는다. 메시지는 `secure_input_enter_code`를 쓰고 핸들이 있었다면
+`pre_tool_call` 훅(`browser_credentials/plugin.py` `BrowserCredentials.pre_tool_call`)이 본체 `browser_vault`의 `enter_code`를
+**핸들이 있든 없든** `{"action": "block", "message": ...}`로 막는다. 메시지는 `browser_credentials_enter_code`를 쓰고 핸들이 있었다면
 같은 핸들을 넘기라고 알린다. `fill`, `list` 같은 다른 action과 다른 도구는 막지 않는다.
-설정 `plugins.entries.secure-input.settings.intercept_core_code_prompt: false`이면 핸들 유무와 상관없이 막지 않는다(기본값은 막기).
+설정 `plugins.entries.browser-credentials.settings.intercept_core_code_prompt: false`이면 핸들 유무와 상관없이 막지 않는다(기본값은 막기).
 훅은 기다리지 않는다(훅 30초 제한, `website/docs/user-guide/features/hooks.md:396`).
 
 핸들 있는 호출도 막는 이유: 그 로그인에 인증 앱 키가 없으면 본체 `write_backend_code`가 `None`을 돌려주고
 (`tools/browser_vault_context.py:51-71`), 본체는 핸들 없는 호출과 똑같이 스레드 슬롯의 콜백을 부른다
 (`tools/browser_vault_tool.py:457-466`). Slack 턴에서 그 콜백은 게이트웨이의 Slack 모달이므로 코드가 Slack 서버를 지나간다.
 
-막아도 기능은 줄지 않는다. `secure_input_enter_code`는 `handle`을 받아 본체 `browser_vault`에 그대로 넘기고, 이 호출은
+막아도 기능은 줄지 않는다. `browser_credentials_enter_code`는 `handle`을 받아 본체 `browser_vault`에 그대로 넘기고, 이 호출은
 `ctx.dispatch_tool` → `registry.dispatch` 경로라 `pre_tool_call` 훅을 거치지 않는다(`hermes_cli/plugins_context.py:485-493`).
 인증 앱 키가 있는 로그인이면 본체가 키로 코드를 만들어 넣고 입력 페이지 요청은 생기지 않는다. 키가 없으면 본체가 우리 콜백을
 불러 입력 페이지로 코드를 받는다.
@@ -61,7 +61,7 @@
 인식되지 않는다(2026-11-23 실측). 이때 본체는 `no_code_field`를 돌려주고, 우리 도구는 요청을 만들지 않고 그 결과에
 `note`: "Hermes가 이 페이지의 코드 입력칸을 인식하지 못했습니다. 일회용 코드를 채팅으로 묻지 마세요. 사용자에게는 이 사이트의 코드 칸은 자동 입력이 되지 않는다는 사실만 알리세요. 일회용 코드가 필요 없는 다른 로그인 방법이 있으면 그것을 쓰고, 없으면 이 로그인을 멈추세요."를 붙여 돌려준다.
 v1에서는 이 한계를 우회하지 않기로 정했다. 네이버처럼 일회용 번호/QR 로그인이 함께 있는 사이트는 아이디/비밀번호 로그인을
-기본으로 쓰라고 `secure_input_request` 설명에 적었다.
+기본으로 쓰라고 `browser_credentials_request` 설명에 적었다.
 
 ## 5. 테스트
 

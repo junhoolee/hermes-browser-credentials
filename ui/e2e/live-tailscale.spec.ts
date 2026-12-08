@@ -1,5 +1,5 @@
 // Criterion 8: ONE round trip through the real Tailscale Serve address (https://<tailnet host>/<token>/).
-// Skipped unless SECURE_INPUT_LIVE_TAILSCALE=1 (run by scripts/live_tailscale_roundtrip.sh). The driver
+// Skipped unless BROWSER_CREDENTIALS_LIVE_TAILSCALE=1 (run by scripts/live_tailscale_roundtrip.sh). The driver
 // refuses to start if `tailscale serve status` is not "No serve config", stores into a temp home, and after
 // the request ends checks that the same address answers 404 (or refuses the connection) and that
 // `serve status` is back to "No serve config".
@@ -17,7 +17,7 @@ const DRIVER = join(HERE, '..', '..', 'scripts', 'e2e_real_driver.py')
 const PYTHON = process.env.HERMES_PYTHON ?? join(homedir(), '.hermes', 'hermes-agent', '.venv', 'bin', 'python')
 
 test('api_key through the real Tailscale Serve address', async ({ page }, testInfo) => {
-  test.skip(process.env.SECURE_INPUT_LIVE_TAILSCALE !== '1', 'live Tailscale run only')
+  test.skip(process.env.BROWSER_CREDENTIALS_LIVE_TAILSCALE !== '1', 'live Tailscale run only')
   test.skip(testInfo.project.name !== 'chromium-desktop', 'one live round trip')
   test.setTimeout(120_000)
   const proc = spawn(PYTHON, ['-P', DRIVER, '--kind', 'api_key', '--real-tailscale'])

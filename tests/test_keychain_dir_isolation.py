@@ -21,7 +21,7 @@ from pathlib import Path
 import pytest
 
 from helpers.browser_client import BrowserClient
-from secure_input.stores import keychain_file as kf
+from browser_credentials.stores import keychain_file as kf
 from test_server_stores import KC_SERVICE, spec_of
 
 SECURITY = "/usr/bin/security"
@@ -49,8 +49,8 @@ def locked_default_file(child_keychain_dir, tmp_path):
 
 
 def _start(spec_dict, static_dir, fake_tailscale):
-    from secure_input.launcher import start_request
-    from secure_input.serve import ServeManager
+    from browser_credentials.launcher import start_request
+    from browser_credentials.serve import ServeManager
 
     return start_request(spec_of(spec_dict), static_dir=static_dir, serve=ServeManager(bin=str(fake_tailscale.bin)))
 
@@ -119,7 +119,7 @@ def test_only_an_existing_folder_under_the_temporary_folder_is_used(child_keycha
     (tmp_path / "example-file").write_text("x")
     assert kf.usable_keychain_dir(str(tmp_path / "example-file")) is None         # not a folder
     assert kf.usable_keychain_dir("keychains") is None                             # not absolute
-    assert kf.usable_keychain_dir(str(Path(__file__).resolve().parent)) is None    # not under the temporary folder
+    assert kf.usable_keychain_dir("/usr") is None                                  # not under the temporary folder (the checkout itself may be under /tmp)
     assert kf.usable_keychain_dir("") is None
     assert kf.usable_keychain_dir(123) is None
 
@@ -134,8 +134,8 @@ def _real_keychains() -> str:
 def seen(monkeypatch, hermes_root):
     """Runs the storage process' ``_run`` in this process with the keychain code replaced by recorders that say
     which folder the profile's keychain file is in while they run."""
-    from secure_input import storage
-    from secure_input.stores import keychain, keychain_ops
+    from browser_credentials import storage
+    from browser_credentials.stores import keychain, keychain_ops
 
     monkeypatch.setenv("HERMES_HOME", str(hermes_root))
     got: list = []
@@ -188,11 +188,11 @@ def test_a_missing_or_refused_folder_is_no_folder(seen, bad):
 # ---- the plugin itself never sends a folder ------------------------------------------------------------------------
 
 def test_the_plugin_sends_no_folder_when_no_test_set_one(monkeypatch):
-    from secure_input import launcher, plugin, storage
+    from browser_credentials import launcher, plugin, storage
     from test_plugin import FakeCtx
 
     monkeypatch.setattr(storage, "KEYCHAIN_DIR", None)   # as in the gateway: nothing sets it
-    svc = plugin.SecureInput(FakeCtx())                    # as register() makes it
+    svc = plugin.BrowserCredentials(FakeCtx())                    # as register() makes it
     assert svc._start is launcher.start_request
     assert "keychain_dir" not in svc._start_kwargs
     assert storage.child_keychain_dir() is None            # start_request and run_storage then send no folder
@@ -202,23 +202,23 @@ def test_the_plugin_sends_no_folder_when_no_test_set_one(monkeypatch):
 
 def test_the_guard_sees_a_storage_process_started_without_the_folder(hermes_root):
     import json as _json
-    from secure_input import storage
+    from browser_credentials import storage
 
     request = {"phase": "count", "kind": "inventory", "stores": [], "request_id": "0" * 32, "profile": "default"}
-    subprocess.run([sys.executable, "-P", "-m", "secure_input.storage"], input=_json.dumps(request).encode(),
+    subprocess.run([sys.executable, "-P", "-m", "browser_credentials.storage"], input=_json.dumps(request).encode(),
                    capture_output=True, env=storage._child_env(Path(hermes_root)), cwd=str(storage.PLUGIN_ROOT),
                    timeout=60)
     import conftest
-    assert conftest.take_unguarded_spawns() == ["secure_input.storage"]
+    assert conftest.take_unguarded_spawns() == ["browser_credentials.storage"]
 
 
 def test_the_guard_lets_a_spawn_through_after_the_folder_was_taken(hermes_root):
     import json as _json
-    from secure_input import storage
+    from browser_credentials import storage
 
     request = {"phase": "count", "kind": "inventory", "stores": [], "request_id": "0" * 32, "profile": "default",
                "keychain_dir": storage.child_keychain_dir()}
-    subprocess.run([sys.executable, "-P", "-m", "secure_input.storage"], input=_json.dumps(request).encode(),
+    subprocess.run([sys.executable, "-P", "-m", "browser_credentials.storage"], input=_json.dumps(request).encode(),
                    capture_output=True, env=storage._child_env(Path(hermes_root)), cwd=str(storage.PLUGIN_ROOT),
                    timeout=60)
     import conftest

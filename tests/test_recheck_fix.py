@@ -14,11 +14,11 @@ import os
 
 import pytest
 
-from secure_input.launcher import Outcome
-from secure_input.lifecycle import Lifecycle
-from secure_input.notify import result_text
-from secure_input.plugin import TOOL_ROW_KEYS, SecureInput, _tool_row, build_request_schema
-from secure_input.server import _audit_row
+from browser_credentials.launcher import Outcome
+from browser_credentials.lifecycle import Lifecycle
+from browser_credentials.notify import result_text
+from browser_credentials.plugin import TOOL_ROW_KEYS, BrowserCredentials, _tool_row, build_request_schema
+from browser_credentials.server import _audit_row
 from test_lifecycle import FakeClock
 from test_notify import card
 from test_plugin import FakeCtx
@@ -47,7 +47,7 @@ def kc_row(**over):
 
 
 def _tool_note(status, meta, kind="api_key"):
-    out = SecureInput(FakeCtx(), interrupted=lambda: False).result(
+    out = BrowserCredentials(FakeCtx(), interrupted=lambda: False).result(
         kind=kind, label="Exa API key", target_profile="default", env_var="EXA_API_KEY",
         outcome=Outcome(status=status, meta=meta))
     return json.loads(out)["note"]
@@ -359,7 +359,7 @@ def test_r1_new_item_whose_write_failed_is_not_main_created(fake):
 
 
 def test_r1_new_item_whose_write_timed_out_is_main_created(fake, monkeypatch):
-    from secure_input.stores import keychain
+    from browser_credentials.stores import keychain
     v = kc_canary()
     keychain.preflight(req(v), **kc_kw(fake))
     original = keychain._run
@@ -466,8 +466,8 @@ def test_r1_storage_masked_value_then_time_out_is_after_failed_save(spec_dict, s
 
 
 def test_r1_profile_error_then_time_out_is_after_failed_save(spec_dict, static_dir, canary, monkeypatch):
-    import secure_input.server as srv
-    from secure_input.profiles import ProfileError
+    import browser_credentials.server as srv
+    from browser_credentials.profiles import ProfileError
 
     def broken(*a, **k):
         raise ProfileError("x")

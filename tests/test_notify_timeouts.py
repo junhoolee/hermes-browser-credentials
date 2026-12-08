@@ -1,6 +1,6 @@
 """Slack sentences built from the request's own time limits and Funnel mode (card 5.5, latest scope C)."""
 
-from secure_input.notify import (FUNNEL_TEXT, LIFETIME_TEXT, LinkCard, build_blocks, fallback_text, lifetime_text,
+from browser_credentials.notify import (FUNNEL_TEXT, LIFETIME_TEXT, LinkCard, build_blocks, fallback_text, lifetime_text,
                                  result_text)
 
 URL = "https://fake-host.example-tailnet.ts.net/TOKEN_abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG/"

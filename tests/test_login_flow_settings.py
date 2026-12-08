@@ -6,7 +6,7 @@ import logging
 
 import pytest
 
-from secure_input import timeouts
+from browser_credentials import timeouts
 
 
 @pytest.fixture(autouse=True)
@@ -39,7 +39,7 @@ def test_login_timeout_refused_value_is_90_with_one_warning(value, caplog):
 
 
 # -- login_hints -----------------------------------------------------------------------------------------------------
-from secure_input.login_flow import parse_hints  # noqa: E402
+from browser_credentials.login_flow import parse_hints  # noqa: E402
 
 
 def test_hints_by_site_address():
@@ -70,7 +70,7 @@ def test_a_wrong_entry_is_left_out_alone_and_logged_by_number_and_field(entry, f
         hints = parse_hints(value)
     assert hints == {"https://good.example.invalid": {"next_selector": "#next"}}
     lines = [r.getMessage() for r in caplog.records]
-    assert lines == [f"secure-input: login_hints item 2 left out (field {field})"]
+    assert lines == [f"browser-credentials: login_hints item 2 left out (field {field})"]
 
 
 @pytest.mark.parametrize("pattern", ["/home$", "(unclosed"])
@@ -99,7 +99,7 @@ def test_hints_that_are_not_a_table_are_ignored_with_a_warning(caplog):
 
 
 def test_the_tool_takes_no_selector_argument():
-    from secure_input.plugin import LOGIN_SCHEMA
+    from browser_credentials.plugin import LOGIN_SCHEMA
     params = LOGIN_SCHEMA["parameters"]
     assert set(params["properties"]) == {"site", "handle"}
     assert params["additionalProperties"] is False

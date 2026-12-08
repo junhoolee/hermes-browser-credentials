@@ -7,7 +7,7 @@ import html
 import json
 from types import SimpleNamespace
 
-from secure_input import scope, usage
+from browser_credentials import scope, usage
 from test_inventory import _slack_format
 from test_login_flow_plugin import SITE, hermes_page, saved_login  # noqa: F401 - fixture
 from test_scope_approval import Surface, svc_for
@@ -50,7 +50,7 @@ def test_the_refusal_notice_and_the_approval_message_survive_the_slack_adapter(h
     for text in (message, description, ctx.posts[0]):
         same_after_slack(text)
     for reason in scope.NOTICE:
-        same_after_slack("secure-input: " + scope.NOTICE[reason].format(site="`login.example.invalid`", prefix="!"))
+        same_after_slack("browser-credentials: " + scope.NOTICE[reason].format(site="`login.example.invalid`", prefix="!"))
 
 
 def test_no_value_or_unmasked_id_in_the_scope_file_or_the_log(hermes_page, chat, canary):
@@ -58,7 +58,7 @@ def test_no_value_or_unmasked_id_in_the_scope_file_or_the_log(hermes_page, chat,
     page, writes, clock = hermes_page
     meta = saved_login(canary, otp_seed="JBSWY3DPEHPK3PXP")
     svc, ctx = svc_for(page, clock, Surface("accept", "decline"))
-    from secure_input.launcher import Outcome
+    from browser_credentials.launcher import Outcome
     scope.on_saved(svc, SimpleNamespace(kind="login", requester=dict(svc.requester("user"), user_id="UEXAMPLE1"),
                                         target_profile="default"),
                    Outcome("saved", {"target_profile": "default", "stores": [

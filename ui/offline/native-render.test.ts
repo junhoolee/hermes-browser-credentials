@@ -62,7 +62,7 @@ beforeEach(async () => {
   host = document.createElement('div')
   document.body.append(host)
   root = createRoot(host)
-  const generated = process.env.SECURE_INPUT_NATIVE_GENERATED
+  const generated = process.env.BROWSER_CREDENTIALS_NATIVE_GENERATED
   const load = modules['../src/components/NativePasswordForm.tsx']
   Component = generated ? (await import(/* @vite-ignore */ generated)).NativePasswordForm
     : load ? (await load() as any).NativePasswordForm : () => null

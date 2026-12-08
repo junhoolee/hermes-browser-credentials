@@ -47,11 +47,14 @@ export const VAULT = 'Hermes 암호화 저장소(vault)'
 export const KEYCHAIN = 'Mac 키체인'
 /** The Aside browser's password vault (protocol 9.4), as a store row and as the name of the vault choice. */
 export const ASIDE_VAULT = 'Aside 금고'
+/** The Bitwarden vault Hermes uses (contract 6-1): a login row of the same part as the Aside vault row. */
+export const BITWARDEN = 'Bitwarden'
 
 export const STORE_NAME: Record<StoreName, string> = {
   env: ENV_FILE,
   hermes_vault: VAULT,
   aside_vault: ASIDE_VAULT,
+  bitwarden: BITWARDEN,
   keychain: KEYCHAIN,
 }
 
@@ -138,10 +141,15 @@ export const STORES = {
   choose: '저장할 곳을 선택하세요.',
   noneOn: '저장 위치를 한 곳 이상 켜세요. 모두 끄면 보낼 수 없습니다.',
   reasonCaption: 'AI 모델이 이 저장 위치에 적은 이유',
-  identCaption: { env: '변수 이름', hermes_vault: '사이트 주소', aside_vault: '사이트 주소', keychain: '키체인 항목 이름' } as Record<
-    StoreName,
-    string
-  >,
+  identCaption: {
+    env: '변수 이름',
+    hermes_vault: '사이트 주소',
+    aside_vault: '사이트 주소',
+    bitwarden: '사이트 주소',
+    keychain: '키체인 항목 이름',
+  } as Record<StoreName, string>,
+  /** One line under a row's name, for a store that needs it (contract 6-1). */
+  description: { bitwarden: 'Bitwarden 금고의 로그인 항목으로 저장합니다' } as Partial<Record<StoreName, string>>,
   accountCaption: '키체인 계정 이름',
   /** The profile keychain file a plugin-owned item goes to (protocol 8.4). */
   keychainFileCaption: '키체인 이름',
@@ -283,7 +291,7 @@ export const FORM = {
   /**
    * Shown under the profile select only when the chosen profile is not the requester's. One fact per sentence.
    * `agent` is true when Hermes asked during a task: that tool call then gets back only a saved result naming
-   * the chosen profile (secure_input/plugin.py, result()). A user command has no task waiting on the value.
+   * the chosen profile (browser_credentials/plugin.py, result()). A user command has no task waiting on the value.
    */
   profileMismatch: (requested: string, chosen: string, agent: boolean): string | null =>
     requested && chosen && requested !== chosen
@@ -489,7 +497,7 @@ function doneStore(r: StoreResult, open: OpenResponse, chosenProfile: string): D
   const name = STORE_NAME[r.store]
   const status = r.saved === true ? 'saved' : r.saved === false ? 'failed' : 'unknown'
   // A keychain item that held a value before the send keeps it when no write reached it
-  // (main_touched false: secure_input/stores/keychain.py sets it just before the main write).
+  // (main_touched false: browser_credentials/stores/keychain.py sets it just before the main write).
   const keptOld =
     r.store === 'keychain' &&
     r.main_touched === false &&
@@ -514,6 +522,8 @@ function doneStore(r: StoreResult, open: OpenResponse, chosenProfile: string): D
   } else if (r.store === 'hermes_vault') {
     idents.push({ term: '프로필', value: profile })
     idents.push({ term: '사이트 주소', value: r.origin || open.target.origin || '' })
+  } else if (r.store === 'bitwarden') {
+    idents.push({ term: '사이트 주소', value: r.origin || open.target.origin || '' })
   } else {
     const kc = open.target.keychain
     // An allow-list item names the default keychain it went to, when the server read it (protocol 3.1, 3.2).
@@ -537,7 +547,7 @@ function doneStore(r: StoreResult, open: OpenResponse, chosenProfile: string): D
 /**
  * RC2-1: what an earlier answer of this page said a failed save left in the keychain, on the done screen. A keychain
  * line of this answer that saved drops the old value and the made item (the item now holds the value reported as
- * saved; the server does the same, secure_input/server.py `_note_keychain_left`). A fact a store line of this answer
+ * saved; the server does the same, browser_credentials/server.py `_note_keychain_left`). A fact a store line of this answer
  * already says is not said twice.
  */
 function doneLeftLines(rows: StoreResult[], f: EndFacts, storedInKeychain: boolean): string[] {
@@ -699,7 +709,7 @@ export const END_HEADING: Record<EndReason, string> = {
  * `sent`: cancelled: a submit of this page got an answer from the server. deadline_passed: a value this page sent
  *   was refused or not saved and could be sent again (a 422 store_unavailable, masked_value, or storage_failed
  *   that is not result unknown), which is when the server ends the request `window_passed_after_failed_save`
- *   (secure_input/lifecycle.py, RC-2).
+ *   (browser_credentials/lifecycle.py, RC-2).
  * `touched`: one of those answers had a keychain line with `main_touched` true.
  * `created`: one of those answers had a keychain line that did not save with `main_created` true (RC-1).
  * `code`: the request is for a one-time code, which is delivered, not saved (cancelled).
@@ -729,7 +739,7 @@ export type EndFacts = {
 const RESULT_MESSAGE = 'Slack 대화의 결과 메시지를 확인하세요.'
 
 /**
- * What a failed save may have left in the keychain, in the order of the Slack message (secure_input/notify.py
+ * What a failed save may have left in the keychain, in the order of the Slack message (browser_credentials/notify.py
  * result_text). `where` names the Slack message that repeats it with the item's name: the server keeps the same
  * three facts for the whole request and puts them in that message (RC2-1, `keychain_left`).
  */
@@ -743,7 +753,7 @@ function keychainLeftLines(f: EndFacts, where: string): string[] {
 
 /**
  * The first lines of the rejected screen (R3-2). The Slack message says something about the value only when a
- * keychain item was touched or made (secure_input/notify.py result_text, _touched), so only then does this point there.
+ * keychain item was touched or made (browser_credentials/notify.py result_text, _touched), so only then does this point there.
  */
 function cancelledLines(f: EndFacts): string[] {
   if (!f.sent && !f.touched) return ['아무 값도 보내지 않았습니다.']

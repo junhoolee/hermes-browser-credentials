@@ -15,10 +15,10 @@ UI=$(cd "$(dirname "$0")/.." && pwd)
 WORK=$(mktemp -d "${TMPDIR:-/tmp}/compare-unchanged.XXXXXX")
 if [ -n "${KEEP:-}" ]; then echo "captures kept in $WORK"; else trap 'rm -rf "$WORK"' EXIT; fi
 
-git -C "$UI/.." archive "$BASE" secure_input/static | tar -x -C "$WORK"
+git -C "$UI/.." archive "$BASE" browser_credentials/static | tar -x -C "$WORK"
 cd "$UI"
 for i in $(seq 1 "$RUNS"); do
-  SCREENSHOTS=1 CAPTURE_ONLY=unchanged CAPTURE_PROTOCOL=1 STATIC_ROOT="$WORK/secure_input/static" CAPTURE_DIR="$WORK/base$i" \
+  SCREENSHOTS=1 CAPTURE_ONLY=unchanged CAPTURE_PROTOCOL=1 STATIC_ROOT="$WORK/browser_credentials/static" CAPTURE_DIR="$WORK/base$i" \
     npx playwright test e2e/screenshots.spec.ts --project=chromium-mobile --project=chromium-desktop --workers=2 >"$WORK/base$i.log" 2>&1
   SCREENSHOTS=1 CAPTURE_ONLY=unchanged CAPTURE_DIR="$WORK/head$i" \
     npx playwright test e2e/screenshots.spec.ts --project=chromium-mobile --project=chromium-desktop --workers=2 >"$WORK/head$i.log" 2>&1

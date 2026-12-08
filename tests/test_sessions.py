@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import pytest
 
-from secure_input import sessions
+from browser_credentials import sessions
 
 
 # --- 1. the site rule ---------------------------------------------------------------------------------------
@@ -109,7 +109,7 @@ def test_a_cookie_file_that_cannot_be_read_is_unavailable_and_the_others_still_c
 
 
 def test_without_aside_the_block_says_not_set_up(tmp_path, monkeypatch):
-    monkeypatch.setenv("SECURE_INPUT_ASIDE_HOME", str(tmp_path / "none"))
+    monkeypatch.setenv("BROWSER_CREDENTIALS_ASIDE_HOME", str(tmp_path / "none"))
     assert sessions.aside_cookies(["example.invalid"], now=NOW) == {"status": "not_set_up",
                                                                     "reason": "aside_not_found", "sites": []}
 

@@ -2,7 +2,7 @@
 """Real-server driver for ``ui/e2e/real-server.spec.ts`` (card criterion 3 and 5).
 
 Starts ONE real request (``start_request``: real server process, real storage grandchild, built UI
-from ``secure_input/static``) in a throwaway hermes_root, with a fake ``tailscale`` binary so the page
+from ``browser_credentials/static``) in a throwaway hermes_root, with a fake ``tailscale`` binary so the page
 is reached on ``http://127.0.0.1:<port>/<token>/``. Protocol on stdio, one JSON object per line:
 
     stdout  {"event": "ready", "local_url": ..., "request_id": ...}
@@ -36,16 +36,16 @@ sys.path.insert(0, str(REPO / "tests"))
 sys.dont_write_bytecode = True
 import pwd  # noqa: E402
 
-_HERMES_AGENT = os.environ.get("SECURE_INPUT_HERMES_AGENT_DIR") or str(
+_HERMES_AGENT = os.environ.get("BROWSER_CREDENTIALS_HERMES_AGENT_DIR") or str(
     Path(pwd.getpwuid(os.getuid()).pw_dir) / ".hermes" / "hermes-agent")
 sys.path.append(_HERMES_AGENT)  # agent.vault_store for the read-back check (appended: never shadows the repo)
 
 from helpers.fake_tailscale import FakeTailscale  # noqa: E402
-from secure_input import storage  # noqa: E402
-from secure_input.launcher import start_request  # noqa: E402
-from secure_input.profiles import resolve_profile_home  # noqa: E402
-from secure_input.serve import ServeManager  # noqa: E402
-from secure_input.spec import RequestSpec, resolve_keychain  # noqa: E402
+from browser_credentials import storage  # noqa: E402
+from browser_credentials.launcher import start_request  # noqa: E402
+from browser_credentials.profiles import resolve_profile_home  # noqa: E402
+from browser_credentials.serve import ServeManager  # noqa: E402
+from browser_credentials.spec import RequestSpec, resolve_keychain  # noqa: E402
 
 SECRET_TEST_PREFIX = "hermes-secure-input-test-"  # appendix A.1 TEST_PREFIX
 

@@ -1,4 +1,4 @@
-"""A scripted login page and a fake Hermes vault for ``secure_input.login_flow`` unit tests.
+"""A scripted login page and a fake Hermes vault for ``browser_credentials.login_flow`` unit tests.
 
 The page is a small state machine of screens. Each screen says which kinds of field it shows and which screen an
 action leads to. It answers the same calls the real page driver (``login_flow.ExecPage``) answers, with booleans only.
@@ -11,8 +11,9 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import Any, Callable, Optional
 
-SCREEN_FLAGS = ("id_field", "pw", "pw_new_only", "otp", "otp_unlabeled", "captcha", "approval", "error", "stay",
-                "chooser", "busy", "iframe")
+# What the page script tells the flow about a screen (login_flow.STATE_KEYS without url and id_filled). There is no
+# "approval" or "stay": those were known only by the screen's words, which the page script does not read.
+SCREEN_FLAGS = ("id_field", "pw", "pw_new_only", "otp", "otp_unlabeled", "captcha", "error", "chooser", "busy", "iframe")
 
 
 @dataclass
@@ -22,7 +23,6 @@ class Screen:
     on_next: Optional[str] = None  # after the identifier screen's next button / Enter
     on_submit: Optional[str] = None  # after the password submit (button or Enter)
     on_code: Optional[str] = None  # after the code is entered and submitted
-    on_stay: Optional[str] = None
     on_account: Optional[str] = None
     enter_only: bool = False  # no button: only Enter submits
     submit_when: Optional[Callable[["FakePage"], Optional[str]]] = None  # override on_submit by page state
@@ -113,9 +113,6 @@ class FakePage:
             return True
         if role in ("submit", "enter") and self.state()["otp"]:
             self.pending = s.on_code
-            return True
-        if role == "stay" and s.on_stay:
-            self.pending = s.on_stay
             return True
         if role == "account" and s.on_account:
             self.pending = s.on_account

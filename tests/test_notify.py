@@ -4,7 +4,7 @@ import json
 
 import pytest
 
-from secure_input.notify import (LIFETIME_TEXT, LinkCard, NotifyError, SlackNotifier, SlackTarget, TextNotifier,
+from browser_credentials.notify import (LIFETIME_TEXT, LinkCard, NotifyError, SlackNotifier, SlackTarget, TextNotifier,
                                  build_blocks, fallback_text, notifier_for_session, result_text)
 
 URL = "https://fake-host.example-tailnet.ts.net/TOKEN_abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG/"
@@ -65,7 +65,7 @@ def test_blocks_have_section_and_one_url_button():
     assert "&lt;키&gt;" in section and "&amp;" in section  # user text escaped for mrkdwn
     (button,) = blocks[-1]["elements"]
     assert button == {"type": "button", "text": {"type": "plain_text", "text": "입력 페이지 열기"}, "url": URL,
-                      "action_id": "secure_input_open"}
+                      "action_id": "browser_credentials_open"}
 
 
 def test_title_prefix_starts_the_block_text_outside_bold():

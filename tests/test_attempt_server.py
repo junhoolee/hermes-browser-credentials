@@ -16,9 +16,9 @@ import pytest
 from starlette.testclient import TestClient
 
 from helpers.browser_client import BrowserClient
-from secure_input.config import MAX_SUBMIT_ATTEMPTS
-from secure_input.server import ServerContext, create_app
-from secure_input.spec import RequestSpec, build_store_rows
+from browser_credentials.config import MAX_SUBMIT_ATTEMPTS
+from browser_credentials.server import ServerContext, create_app
+from browser_credentials.spec import RequestSpec, build_store_rows
 from test_aside_vault_requests import CHOICE_A, ID_A, ORIGIN, AsideStorage, login_plain
 from test_server_app import HOST, PORT, FakeClock
 
@@ -230,7 +230,7 @@ def test_keychain_unlock_failures(spec_dict, static_dir, error, ends):
 # --- every place that sends a request back to opened tells the parent ------------------------------------------------
 
 def test_every_failed_log_line_of_an_open_request_goes_through_one_method():
-    src = (Path(__file__).resolve().parent.parent / "secure_input" / "server.py").read_text()
+    src = (Path(__file__).resolve().parent.parent / "browser_credentials" / "server.py").read_text()
     defs = [(m.start(), m.group(1)) for m in re.finditer(r"def (\w+)\(", src)]
 
     def owner(pos):

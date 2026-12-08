@@ -1,11 +1,11 @@
-"""``secure_input.store_policy``: reading the setting ``enabled_stores`` and the rules built on it
+"""``browser_credentials.store_policy``: reading the setting ``enabled_stores`` and the rules built on it
 (docs/protocol.md 1.4 and 11.14). No Hermes state is touched; the app names come from the core when it imports."""
 
 from __future__ import annotations
 
 import pytest
 
-from secure_input import store_policy as sp
+from browser_credentials import store_policy as sp
 
 
 # --- read_policy: three answers ---------------------------------------------------------------------------------
@@ -46,7 +46,7 @@ def test_a_wrong_setting_is_an_error_that_allows_nothing(raw, reason):
 # --- the rows of a request (spec.offered_stores, build_store_rows, RequestSpec) -----------------------------------
 
 def test_offered_stores_keep_only_the_enabled_ones():
-    from secure_input.spec import offered_stores
+    from browser_credentials.spec import offered_stores
     assert offered_stores("login", aside=True) == ("hermes_vault", "aside_vault")
     assert offered_stores("login", aside=True, enabled=("aside_vault",)) == ("aside_vault",)
     assert offered_stores("login", aside=False, enabled=("aside_vault",)) == ()
@@ -55,7 +55,7 @@ def test_offered_stores_keep_only_the_enabled_ones():
 
 
 def test_one_enabled_row_is_selected_and_fixed_even_when_it_is_not_the_kind_default():
-    from secure_input.spec import build_store_rows
+    from browser_credentials.spec import build_store_rows
     assert build_store_rows("login", None, aside=True, enabled=("aside_vault",)) == [
         {"store": "aside_vault", "selected": True, "fixed": True, "by": "default", "reason": None, "needed": False}]
     assert build_store_rows("api_key", None, enabled=("keychain",)) == [
@@ -63,14 +63,14 @@ def test_one_enabled_row_is_selected_and_fixed_even_when_it_is_not_the_kind_defa
 
 
 def test_naming_a_store_outside_the_setting_is_refused_by_the_rows():
-    from secure_input.spec import SpecError, build_store_rows
+    from browser_credentials.spec import SpecError, build_store_rows
     with pytest.raises(SpecError) as exc:
         build_store_rows("login", [{"store": "hermes_vault"}], aside=True, enabled=("aside_vault",))
     assert exc.value.reason == "this profile does not use that store"
 
 
 def test_spec_carries_the_enabled_stores_to_the_server(spec_dict):
-    from secure_input.spec import RequestSpec, SpecError
+    from browser_credentials.spec import RequestSpec, SpecError
     from test_aside_vault_requests import CHOICE_A, ORIGIN
     data = spec_dict(kind="login", origin=ORIGIN, aside={"choices": [dict(CHOICE_A)], "selected": CHOICE_A["id"]},
                      stores=None, enabled_stores=["aside_vault"])
@@ -88,7 +88,7 @@ def test_spec_carries_the_enabled_stores_to_the_server(spec_dict):
 def test_the_documented_config_set_example_gives_a_list():
     """docs/protocol.md 1.4: ``hermes config set ...enabled_stores '["aside_vault"]'`` stores a real list."""
     from hermes_cli.config import _coerce_config_set_value
-    key = "plugins.entries.secure-input.settings.enabled_stores"
+    key = "plugins.entries.browser-credentials.settings.enabled_stores"
     assert _coerce_config_set_value(key, '["aside_vault"]') == ["aside_vault"]
     assert sp.read_policy(_coerce_config_set_value(key, '["aside_vault"]')).state == "ok"
 

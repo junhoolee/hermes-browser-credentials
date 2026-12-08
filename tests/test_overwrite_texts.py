@@ -10,11 +10,11 @@ from pathlib import Path
 
 import pytest
 
-from secure_input import notify, plugin as plugin_mod
-from secure_input.launcher import Outcome
-from secure_input.notify import LinkCard, result_text
-from secure_input.plugin import SecureInput
-from secure_input.validation import is_keychain_value
+from browser_credentials import notify, plugin as plugin_mod
+from browser_credentials.launcher import Outcome
+from browser_credentials.notify import LinkCard, result_text
+from browser_credentials.plugin import BrowserCredentials
+from browser_credentials.validation import is_keychain_value
 from test_plugin import FakeCtx
 
 REPO = Path(__file__).resolve().parent.parent
@@ -29,7 +29,7 @@ def card(kind="api_key", **kw):
 
 
 def tool_result(kind, outcome, **kw):
-    svc = SecureInput(FakeCtx())
+    svc = BrowserCredentials(FakeCtx())
     return json.loads(svc.result(kind=kind, label="Exa 키", target_profile="default", env_var="EXA_API_KEY",
                                  outcome=outcome, **kw))
 
@@ -99,8 +99,8 @@ def test_slack_login_overwrite():
 
 
 def test_no_old_word_for_overwriting_is_left():
-    out = subprocess.run(["git", "grep", "-nE", "바꿔 저장|값을 바꿉니다|바꿔 저장했", "--", "secure_input/*.py",
-                          "secure_input/stores"], cwd=REPO, capture_output=True, text=True)
+    out = subprocess.run(["git", "grep", "-nE", "바꿔 저장|값을 바꿉니다|바꿔 저장했", "--", "browser_credentials/*.py",
+                          "browser_credentials/stores"], cwd=REPO, capture_output=True, text=True)
     assert out.stdout == ""
 
 
@@ -114,8 +114,8 @@ def test_tool_note_when_the_old_authenticator_key_was_kept():
 
 
 def test_otp_kept_stays_out_of_the_page_answer():
-    from secure_input.server import _public_row
-    from secure_input.stores.base import PARENT_ONLY_FIELDS, make_row
+    from browser_credentials.server import _public_row
+    from browser_credentials.stores.base import PARENT_ONLY_FIELDS, make_row
 
     assert "otp_kept" in PARENT_ONLY_FIELDS
     row = make_row("hermes_vault", dict(VAULT_ROW, replaced=True, otp_kept=True))
@@ -152,7 +152,7 @@ def test_keychain_value_rule_still_accepts(value):
 
 @pytest.mark.parametrize("value", ["한글값", " lead", "trail ", "x" * 1025])
 def test_keychain_module_still_says_value_unsupported(value, tmp_path):
-    from secure_input.stores import keychain
+    from browser_credentials.stores import keychain
     from test_store_keychain import kc_kw, make_fake, req
 
     got = keychain.preflight(req(value), **kc_kw(make_fake(tmp_path)))

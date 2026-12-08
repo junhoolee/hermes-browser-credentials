@@ -7,8 +7,8 @@ import hashlib
 
 import pytest
 
-from secure_input import notify
-from secure_input.notify import LinkCard, result_text
+from browser_credentials import notify
+from browser_credentials.notify import LinkCard, result_text
 
 ORIGIN = "https://admin.example.invalid"
 VAULT = hashlib.sha256(b"example-pwm-account-a-0001").hexdigest()[:8]

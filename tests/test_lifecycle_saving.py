@@ -11,7 +11,7 @@ import os
 
 import pytest
 
-from secure_input.lifecycle import HTTP_STATUS, Lifecycle, LifecycleError
+from browser_credentials.lifecycle import HTTP_STATUS, Lifecycle, LifecycleError
 from test_lifecycle import FakeClock
 
 SID = os.urandom(32)

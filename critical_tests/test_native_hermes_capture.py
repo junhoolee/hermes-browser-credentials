@@ -8,7 +8,7 @@ from unittest.mock import patch
 from critical_tests.test_native_entry import plugin
 from critical_tests.test_native_path import CaptureProbe
 from native_adapter_tests.test_native_delivery import png
-from secure_input import native_capture
+from browser_credentials import native_capture
 
 
 def test_private_entry_selects_official_hermes_capture_without_pixel_monkeypatch(tmp_path, monkeypatch):
@@ -27,8 +27,8 @@ def test_private_entry_selects_official_hermes_capture_without_pixel_monkeypatch
         return p._native_result(label=spec.label, target_profile=spec.target_profile)
     # Only OS observation and transport are synthetic. capture_aside and plugin are real.
     import importlib.util
-    assert importlib.util.find_spec('secure_input.native_capture_adapter') is not None, 'official capture adapter missing'
-    from secure_input import native_capture_adapter
+    assert importlib.util.find_spec('browser_credentials.native_capture_adapter') is not None, 'official capture adapter missing'
+    from browser_credentials import native_capture_adapter
     with patch.object(native_capture, 'AXProbe', return_value=probe), \
          patch.object(native_capture, '_renderer_pids', return_value=[4242]), \
          patch.object(native_capture_adapter, '_exchange', side_effect=exchange), \
@@ -44,7 +44,7 @@ import pytest
 
 @pytest.mark.parametrize('problem', ['pid','window_id','request_id','stale','future','digest','path','oversized','invalid','failure','timeout','changed_field','changed_cancel','changed_uid','changed_birth','changed_session','expired'])
 def test_capture_receipt_or_target_failure_never_launches(tmp_path, monkeypatch, problem):
-    from secure_input import native_capture_adapter as adapter
+    from browser_credentials import native_capture_adapter as adapter
     p = plugin(tmp_path/'home', monkeypatch, ['aside_vault'])
     probe = CaptureProbe()
     calls = []
@@ -82,7 +82,7 @@ def test_capture_receipt_or_target_failure_never_launches(tmp_path, monkeypatch,
          patch.object(p, '_run_blocking', side_effect=AssertionError('must not launch')):
         if problem == 'expired':
             moments = iter([time.monotonic()-61, time.monotonic()])
-            from secure_input.native_consumer import NativeDenied
+            from browser_credentials.native_consumer import NativeDenied
             with pytest.raises(NativeDenied):
                 native_capture.capture_aside(requester=p._native_requester(), request_id='1'*32,
                     clock=lambda:next(moments), capture_backend='hermes')

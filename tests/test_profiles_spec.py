@@ -2,9 +2,9 @@ from pathlib import Path
 
 import pytest
 
-from secure_input import config
-from secure_input.profiles import ProfileError, list_profiles, resolve_profile_home
-from secure_input.spec import RequestSpec, SpecError
+from browser_credentials import config
+from browser_credentials.profiles import ProfileError, list_profiles, resolve_profile_home
+from browser_credentials.spec import RequestSpec, SpecError
 
 
 def test_constants_match_contract():
@@ -13,7 +13,7 @@ def test_constants_match_contract():
     assert config.MAX_SUBMIT_ATTEMPTS == 5
     assert config.MAX_ACTIVE_REQUESTS == 3
     assert config.PROTOCOL_VERSION == 2
-    assert config.HKDF_INFO == b"hermes-secure-input/v1/submit"
+    assert config.HKDF_INFO == b"hermes-browser-credentials/v1/submit"
 
 
 def test_default_profile_resolves_to_root(hermes_root):

@@ -3,7 +3,7 @@ import json
 import urllib.request
 import urllib.error
 import unittest
-from secure_input import native_auth
+from browser_credentials import native_auth
 from test_native_consumer import BoundBackend, scope, envelope, PUBLIC
 
 
@@ -20,8 +20,8 @@ class NativeHTTPTests(unittest.TestCase):
     def test_generated_webcrypto_submits_over_real_http_to_native_policy(self):
         import subprocess
         import shutil
-        from secure_input.native_http import NativeLink, CLIENT_JS
-        from secure_input.native_ax import MacAXBackend
+        from browser_credentials.native_http import NativeLink, CLIENT_JS
+        from browser_credentials.native_ax import MacAXBackend
         from test_native_consumer_ax import Origin, Probe
         probe = Probe()
         session = native_auth.prepare_native(scope(), backend=MacAXBackend(Origin(), probe=probe), capability="native-login-once")
@@ -45,7 +45,7 @@ class NativeHTTPTests(unittest.TestCase):
             self.assertNotIn(PUBLIC, proc.stdout + proc.stderr + repr(session.audit))
 
     def test_stale_target_never_receives_a_secret_entry_page(self):
-        from secure_input.native_http import NativeLink
+        from browser_credentials.native_http import NativeLink
         backend = BoundBackend()
         session = native_auth.prepare_native(scope(), backend=backend, capability="native-login-once")
         backend.target = None
@@ -60,7 +60,7 @@ class NativeHTTPTests(unittest.TestCase):
 
     def test_idle_http_service_expires_without_a_client_request(self):
         import time
-        from secure_input.native_http import NativeLink
+        from browser_credentials.native_http import NativeLink
         backend = BoundBackend()
         now = [10.0]
         session = native_auth.prepare_native(scope(), backend=backend, capability="native-login-once", clock=lambda: now[0], ttl=1)
@@ -77,8 +77,8 @@ class NativeHTTPTests(unittest.TestCase):
         import subprocess
         import shutil
         from pathlib import Path
-        from secure_input.native_http import NativeLink, PAGE, CLIENT_JS
-        from secure_input.native_ax import MacAXBackend
+        from browser_credentials.native_http import NativeLink, PAGE, CLIENT_JS
+        from browser_credentials.native_ax import MacAXBackend
         from test_native_consumer_ax import Origin, Probe
         probe = Probe()
         session = native_auth.prepare_native(scope(), backend=MacAXBackend(Origin(), probe=probe), capability="native-login-once")
@@ -96,7 +96,7 @@ class NativeHTTPTests(unittest.TestCase):
             self.assertNotIn(PUBLIC, proc.stdout+proc.stderr+repr(session.audit))
 
     def test_http_rejects_bad_origin_host_media_and_token_without_opening(self):
-        from secure_input.native_http import NativeLink
+        from browser_credentials.native_http import NativeLink
         backend=BoundBackend()
         session=native_auth.prepare_native(scope(),backend=backend,capability="native-login-once")
         with NativeLink(session) as link:
@@ -120,7 +120,7 @@ class NativeHTTPTests(unittest.TestCase):
         import subprocess
         import shutil
         from pathlib import Path
-        from secure_input.native_http import NativeLink, PAGE, CLIENT_JS
+        from browser_credentials.native_http import NativeLink, PAGE, CLIENT_JS
         backend=BoundBackend()
         session=native_auth.prepare_native(scope(),backend=backend,capability="native-login-once")
         with NativeLink(session) as link:
@@ -134,7 +134,7 @@ class NativeHTTPTests(unittest.TestCase):
             self.assertEqual(backend.writes,[])
 
     def test_loopback_http_open_encrypt_submit_delivers_once(self):
-        from secure_input.native_http import NativeLink
+        from browser_credentials.native_http import NativeLink
         backend = BoundBackend()
         session = native_auth.prepare_native(scope(), backend=backend, capability="native-login-once")
         with NativeLink(session) as link:

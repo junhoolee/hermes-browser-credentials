@@ -9,11 +9,11 @@ import pytest
 
 from conftest import FAKE_DNS
 from helpers.fake_tailscale import FakeTailscale
-from secure_input import timeouts as timeouts_mod
-from secure_input.launcher import Outcome, StartError, new_token, start_request, sweep_stale
-from secure_input.plugin import SecureInput
-from secure_input.serve import ServeManager
-from secure_input.spec import RequestSpec
+from browser_credentials import timeouts as timeouts_mod
+from browser_credentials.launcher import Outcome, StartError, new_token, start_request, sweep_stale
+from browser_credentials.plugin import BrowserCredentials
+from browser_credentials.serve import ServeManager
+from browser_credentials.spec import RequestSpec
 
 ARGS = {"kind": "api_key", "purpose": "검색 도구 키 등록", "label": "Exa 키", "env_var": "EXA_API_KEY"}
 
@@ -65,7 +65,7 @@ def test_an_integer_from_1_to_65535_is_used(value, caplog):
 
 @pytest.mark.parametrize("value", [0, 70000, -1, "abc", "8444", True, False, 8444.0, [443]])
 def test_a_refused_https_port_is_10000_with_one_warning_naming_the_setting(value, caplog):
-    with caplog.at_level(logging.WARNING, logger="secure_input.timeouts"):
+    with caplog.at_level(logging.WARNING, logger="browser_credentials.timeouts"):
         assert timeouts_mod.parse_https_port(value) == 10000
         assert timeouts_mod.parse_https_port(value) == 10000
     lines = [r.getMessage() for r in caplog.records]
@@ -124,7 +124,7 @@ class _Notifier:
 
 
 class _Ctx:
-    plugin_id = "secure-input"
+    plugin_id = "browser-credentials"
     profile_name = "default"
 
 
@@ -132,7 +132,7 @@ def _plugin(hermes_root, monkeypatch, settings, start):
     monkeypatch.setenv("HERMES_SESSION_PLATFORM", "slack")
     monkeypatch.setenv("HERMES_SESSION_KEY", "agent:main:slack:thread:C1:1795.1")
     note = _Notifier()
-    return SecureInput(_Ctx(), start=start, notifier_factory=lambda c: note, hermes_root=lambda: str(hermes_root),
+    return BrowserCredentials(_Ctx(), start=start, notifier_factory=lambda c: note, hermes_root=lambda: str(hermes_root),
                        interrupted=lambda: False, settings=lambda key, default: settings.get(key, default),
                        tool_deadline=lambda: None, human_wait=lambda: None), note
 
@@ -224,7 +224,7 @@ def test_check_funnel_passes_for_a_listed_port(port):
 
 
 def test_check_funnel_refuses_an_unlisted_port_and_names_it():
-    from secure_input.serve import FunnelNotAllowed
+    from browser_credentials.serve import FunnelNotAllowed
     with pytest.raises(FunnelNotAllowed) as ei:
         ServeManager(bin="/x/tailscale", runner=_CapsRunner("443,8443,10000")).check_funnel(8444)
     assert "8444" in str(ei.value)
@@ -251,7 +251,7 @@ def test_funnel_port_in_use_looks_only_at_the_set_port(launcher, fake_tailscale)
 def test_funnel_left_on_looks_only_at_the_requests_port(launcher, fake_tailscale, caplog):
     fake_tailscale.seed({"Web": {"8443": {"/": "http://127.0.0.1:3101"}}, "AllowFunnel": {"8443": True}})
     h = launcher(fake_tailscale, funnel=True)
-    with caplog.at_level(logging.WARNING, logger="secure_input.launcher"):
+    with caplog.at_level(logging.WARNING, logger="browser_credentials.launcher"):
         h.cancel()
     assert h.funnel_left_on is False  # port 8443's Funnel is someone else's and is not this request's port
     assert fake_tailscale.serve_config()["AllowFunnel"] == {"8443": True}
@@ -262,10 +262,10 @@ def test_funnel_left_on_log_names_the_requests_port(launcher, fake_tailscale, ca
     cfg = fake_tailscale.serve_config()
     cfg["Web"]["443"]["/app"] = "http://127.0.0.1:3000"
     fake_tailscale.seed(cfg)
-    with caplog.at_level(logging.WARNING, logger="secure_input.launcher"):
+    with caplog.at_level(logging.WARNING, logger="browser_credentials.launcher"):
         h.cancel()
     assert h.funnel_left_on is True
-    assert any(r.getMessage().startswith("secure-input: port 443 still has Tailscale Funnel on")
+    assert any(r.getMessage().startswith("browser-credentials: port 443 still has Tailscale Funnel on")
                for r in caplog.records)
 
 
@@ -274,7 +274,7 @@ FUNNEL_PORTS_FACT = "Funnel은 보통 443, 8443, 10000번 포트만 열 수 있�
 
 @pytest.mark.parametrize("port", [8444, 10000])
 def test_start_error_notes_name_the_port(port):
-    from secure_input.plugin import _start_failure_text
+    from browser_credentials.plugin import _start_failure_text
     text = _start_failure_text(StartError("x", code="funnel_not_allowed", port=port))
     assert f"{port}번 포트" in text and FUNNEL_PORTS_FACT in text and "443번 포트" not in text.replace(
         FUNNEL_PORTS_FACT, "")
@@ -358,7 +358,7 @@ def test_serve_with_an_unreadable_serve_status_starts_nothing(launcher, tmp_path
 
 @pytest.mark.parametrize("code,reason", [("port_funnel_on", "Funnel"), ("port_in_use", "TCP")])
 def test_the_new_refusals_have_a_korean_note_with_port_reason_and_setting(code, reason):
-    from secure_input.plugin import START_ERROR_NOTES, _start_failure_text
+    from browser_credentials.plugin import START_ERROR_NOTES, _start_failure_text
     assert code in START_ERROR_NOTES
     text = _start_failure_text(StartError("x", code=code, port=8443))
     assert f"사유 {code}" in text and "8443번 포트" in text and reason in text and "https_port" in text
@@ -371,7 +371,7 @@ def test_the_new_refusals_have_a_korean_note_with_port_reason_and_setting(code, 
                                       (8444, "https://box.example.ts.net:8444/TOKEN123/"),
                                       (443, "https://box.example.ts.net/TOKEN123/")])
 def test_link_url_has_the_port_except_443(port, url):
-    from secure_input.serve import link_origin, link_url
+    from browser_credentials.serve import link_origin, link_url
     assert link_url("box.example.ts.net", port, "TOKEN123") == url
     assert url.startswith(link_origin("box.example.ts.net", port) + "/")
 
@@ -403,6 +403,6 @@ def test_the_slack_link_is_the_handles_url(hermes_root, monkeypatch):
 
     svc, note = _plugin(hermes_root, monkeypatch, {}, start)
     svc.tool_request(dict(ARGS))
-    from secure_input.notify import fallback_text
+    from browser_credentials.notify import fallback_text
     assert note.cards[0].url == f"https://{FAKE_DNS}:10000/TOKEN123/"
     assert f"https://{FAKE_DNS}:10000/TOKEN123/" in fallback_text(note.cards[0])

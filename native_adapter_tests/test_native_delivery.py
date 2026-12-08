@@ -15,7 +15,7 @@ import unittest
 import zlib
 from unittest.mock import patch
 
-from secure_input.native_ax_bridge import AXProbe
+from browser_credentials.native_ax_bridge import AXProbe
 
 PUBLIC = "PUBLIC-NONSECRET-ADAPTER-CONTROL"
 EXE = "/System/Library/Frameworks/LocalAuthentication.framework/Support/coreautha"
@@ -139,9 +139,9 @@ class DeliveryTests(unittest.TestCase):
         self.addCleanup(env.stop)
 
     def module(self):
-        self.assertIsNotNone(importlib.util.find_spec("secure_input.native_delivery"),
+        self.assertIsNotNone(importlib.util.find_spec("browser_credentials.native_delivery"),
                              "real native delivery adapter is missing")
-        return importlib.import_module("secure_input.native_delivery")
+        return importlib.import_module("browser_credentials.native_delivery")
 
     def prepare(self, probe=None, desc=None, clock=lambda: 11.0):
         module = self.module()
@@ -195,8 +195,8 @@ class DeliveryTests(unittest.TestCase):
         delivery, probe = self.prepare()
         code = '''from unittest.mock import patch
 from native_adapter_tests.test_native_delivery import PublicProbe, descriptor, REQUESTER
-from secure_input import native_delivery as m
-from secure_input.native_consumer import NativeDenied
+from browser_credentials import native_delivery as m
+from browser_credentials.native_consumer import NativeDenied
 d = descriptor(); d["request_id"] = "other-server-request"
 with patch.object(m, "AXProbe", return_value=PublicProbe()):
     try:

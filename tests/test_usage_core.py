@@ -9,9 +9,9 @@ import json
 
 import pytest
 
-from secure_input import plugin as plugin_mod
-from secure_input import usage
-from secure_input.plugin import SecureInput
+from browser_credentials import plugin as plugin_mod
+from browser_credentials import usage
+from browser_credentials.plugin import BrowserCredentials
 from test_login_flow_plugin import SITE, saved_login, vault_item
 from test_plugin import FakeCtx
 
@@ -24,7 +24,7 @@ def slack_session(monkeypatch):
 
 def make(hermes_root, settings=None):
     import tools.browser_vault_tool  # noqa: F401 - registers Hermes' browser_vault with the tool registry
-    return SecureInput(FakeCtx("default"), settings=lambda k, d: (settings or {}).get(k, d),
+    return BrowserCredentials(FakeCtx("default"), settings=lambda k, d: (settings or {}).get(k, d),
                        hermes_root=lambda: str(hermes_root))
 
 
@@ -135,9 +135,9 @@ def test_other_browser_vault_actions_leave_no_line(hermes_root, args):
 
 
 def test_other_tools_leave_no_line(hermes_root):
-    """secure_input_login and secure_input_enter_code write their own line: their post_tool_call adds none."""
+    """browser_credentials_login and browser_credentials_enter_code write their own line: their post_tool_call adds none."""
     svc = make(hermes_root)
-    for name in ("secure_input_login", "secure_input_enter_code", "browser_exec"):
+    for name in ("browser_credentials_login", "browser_credentials_enter_code", "browser_exec"):
         svc.post_tool_call(tool_name=name, args={"handle": "x"}, result="{}", status="ok")
     assert uses(hermes_root) == []
 
@@ -167,7 +167,7 @@ def test_the_post_hook_is_registered_and_listed():
 
     ctx = Ctx()
     plugin_mod.register(ctx)
-    assert ctx.hooks == ["pre_tool_call", "post_tool_call"]
+    assert ctx.hooks == ["pre_tool_call", "post_tool_call", "transform_terminal_output", "transform_tool_result"]
     text = (Path(plugin_mod.__file__).resolve().parent.parent / "plugin.yaml").read_text()
     assert "provides_hooks:\n  - pre_tool_call\n  - post_tool_call\n" in text
 

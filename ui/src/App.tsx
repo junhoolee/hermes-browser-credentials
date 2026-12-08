@@ -80,7 +80,7 @@ const FORMS: Record<OpenResponse['kind'], (p: FormProps) => React.JSX.Element> =
 /** Server error codes that close the page (everything except the retryable ones, types.ts RETRYABLE). */
 const TERMINAL = new Set(['bad_sid', 'replayed', 'deadline_passed', 'too_many_attempts', 'already_submitted', 'saving_in_progress'])
 
-const NO_SELECTION: StoreSelection = { env: false, hermes_vault: false, aside_vault: false, keychain: false }
+const NO_SELECTION: StoreSelection = { env: false, hermes_vault: false, aside_vault: false, bitwarden: false, keychain: false }
 
 /** Overwrite warnings and the reason the page cannot send, for right above the send button (protocol 화면이 보여 줄 것). */
 function sendNotes(
@@ -136,7 +136,7 @@ export default function App() {
   // For the rejected and submit time passed screens (R3-2, RC-1 to RC-3): whether the server answered a submit of
   // this page (sent), whether a value sent was refused or not saved and could be sent again (failedSave:
   // store_unavailable, masked_value or a storage_failed that is not result unknown, the answers on which the server
-  // ends window_passed_after_failed_save, secure_input/lifecycle.py), and what those answers' keychain lines said: the
+  // ends window_passed_after_failed_save, browser_credentials/lifecycle.py), and what those answers' keychain lines said: the
   // item was written (main_touched), made (main_created) or a temporary item may be left (tmpMayBeLeft). Once true,
   // each stays true.
   const answered = useRef({ sent: false, failedSave: false, touched: false, created: false, tmpLeft: false })
@@ -253,7 +253,7 @@ export default function App() {
         if (e instanceof ApiError && e.status < 500) {
           const a = answered.current
           a.sent = true
-          // The answers on which the server marks a failed save (secure_input/server.py: _apply_save after
+          // The answers on which the server marks a failed save (browser_credentials/server.py: _apply_save after
           // end_saving "retry", and _checked_submit's masked_value and profile error answers, which call
           // Lifecycle.note_failed_save): a value was sent and not saved. invalid_payload, decrypt_failed, bad_sid
           // and replayed are not: no usable value reached the server.
@@ -266,7 +266,7 @@ export default function App() {
         }
         if (saves && e instanceof ApiError && e.code === 'deadline_passed') {
           // The value reached the server: the submit window passed during the save and the save ended in a
-          // retryable result, so the request ended (secure_input/server.py _apply_save). A keychain item may
+          // retryable result, so the request ended (browser_credentials/server.py _apply_save). A keychain item may
           // have changed (main_touched), so the page cannot say the value was not sent (A.12, reader round 6, X1).
           end('result_unknown', undefined, open, keychainFacts())
         } else if (e instanceof ApiError && e.code === 'store_failed') {

@@ -2,9 +2,9 @@
 
 import json
 
-from secure_input.notify import (LinkCard, SlackNotifier, SlackTarget, TextNotifier, build_blocks, fallback_text,
+from browser_credentials.notify import (LinkCard, SlackNotifier, SlackTarget, TextNotifier, build_blocks, fallback_text,
                                  result_text)
-from secure_input.spec import build_store_rows
+from browser_credentials.spec import build_store_rows
 
 URL = "https://fake-host.example-tailnet.ts.net/TOKEN_abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG/"
 NEW_KC = {"id": "test-item", "service": "hermes-secure-input.test-item", "account": "hermes-secure-input",

@@ -7,9 +7,9 @@ import json
 import pytest
 
 from helpers.browser_client import BrowserClient
-from secure_input.launcher import StartError
-from secure_input.notify import LinkCard, build_blocks, fallback_text
-from secure_input.plugin import SecureInput
+from browser_credentials.launcher import StartError
+from browser_credentials.notify import LinkCard, build_blocks, fallback_text
+from browser_credentials.plugin import BrowserCredentials
 from test_plugin import FakeCtx, env, everything_sent, live_handle, run_bg  # noqa: F401  (env is a fixture)
 from test_spec_security import CYRILLIC_ORIGIN, CYRILLIC_PUNY
 from test_validation import LINE_BREAKERS, REFUSED_NAMES
@@ -31,7 +31,7 @@ class RecordingStart:
 @pytest.fixture
 def recorded(hermes_root):
     start = RecordingStart()
-    svc = SecureInput(FakeCtx(), start=start, hermes_root=lambda: str(hermes_root),
+    svc = BrowserCredentials(FakeCtx(), start=start, hermes_root=lambda: str(hermes_root),
                       notifier_factory=lambda c: pytest.fail("no link may be posted"))
     return svc, start
 

@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from secure_input import aside, store_policy, vault_unlock
+from browser_credentials import aside, store_policy, vault_unlock
 import test_aside_native_auth as native_fixture
 
 
@@ -66,11 +66,11 @@ class GeneratedNativeConsumerTests(unittest.TestCase):
         self.assertEqual((result['status'], result['reason']),
                          ('unavailable', 'native_input_unsupported'))
         self.assertEqual([v['state'] for v in result['vaults']], ['native_auth_required', 'locked'])
-        self.assertEqual(result['secure_input'], {'request_id': None})
+        self.assertEqual(result['browser_credentials'], {'request_id': None})
         self.assertNotIn('synthetic-master-canary', json.dumps(result))
 
     def test_post_link_native_transition_keeps_link_provenance_in_result_and_audit(self):
-        from secure_input import audit
+        from browser_credentials import audit
         for prior_keychain in (False, True):
             with self.subTest(prior_keychain=prior_keychain):
                 vaults = [aside.Vault(id=vid, profiles=('Synthetic',), account='fixture@example.invalid',
@@ -126,7 +126,7 @@ class GeneratedNativeConsumerTests(unittest.TestCase):
                 self.assertEqual(traces[-1]['opens'], 2, 'must recheck a fresh page after submit')
                 self.assertEqual(traces[-1]['closes'], 2)
                 self.assertEqual(result['via'], 'link')
-                self.assertEqual(result['secure_input'], {'request_id': 'synthetic-link-request'})
+                self.assertEqual(result['browser_credentials'], {'request_id': 'synthetic-link-request'})
                 self.assertEqual((result['status'], result['reason']),
                                  ('unavailable', 'native_input_unsupported'))
                 self.assertFalse(result['success'])

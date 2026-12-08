@@ -117,7 +117,7 @@ describe('RC-2: the submit window passes after a retryable failure', () => {
 
 describe('RC-3: the temporary keychain item sentence', () => {
   it('is the first sentence of the Slack text, letter for letter', () => {
-    const notify = readFileSync(new URL('../../../secure_input/notify.py', import.meta.url), 'utf8')
+    const notify = readFileSync(new URL('../../../browser_credentials/notify.py', import.meta.url), 'utf8')
     const first = TMP_LEFT.split('. ')[0] + '.'
     expect(first).toBe('임시 키체인 항목에 이번에 넣은 값이 남아 있을 수 있습니다.')
     expect(notify).toContain(`TMP_LEFT_TEXT = ("${first} "`)

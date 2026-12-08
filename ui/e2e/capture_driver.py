@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """Real-server driver for ``ui/e2e/screenshots.spec.ts`` (final captures).
 
-Starts ONE real secure-input request (``start_request``: real server process, real storage grandchild,
-built page from ``secure_input/static``) in a throwaway hermes_root with profiles default, worker and sage,
+Starts ONE real browser-credentials request (``start_request``: real server process, real storage grandchild,
+built page from ``browser_credentials/static``) in a throwaway hermes_root with profiles default, worker and sage,
 and a fake ``tailscale`` binary, so the page is reached on ``http://127.0.0.1:<port>/<token>/``.
 The server does not check the Tailscale account (parent card of the timeout settings), so any browser that
 reaches the address may open the link once.
@@ -38,13 +38,13 @@ sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(REPO / "tests"))
 sys.dont_write_bytecode = True
 # Like the gateway: RequestSpec checks env names with hermes_cli.config (appended: never shadows the repo).
-sys.path.append(os.environ.get("SECURE_INPUT_HERMES_AGENT_DIR") or str(Path.home() / ".hermes" / "hermes-agent"))
+sys.path.append(os.environ.get("BROWSER_CREDENTIALS_HERMES_AGENT_DIR") or str(Path.home() / ".hermes" / "hermes-agent"))
 
 from helpers.fake_tailscale import FakeTailscale  # noqa: E402
-from secure_input import storage  # noqa: E402
-from secure_input.launcher import start_request  # noqa: E402
-from secure_input.serve import ServeManager  # noqa: E402
-from secure_input.spec import RequestSpec  # noqa: E402
+from browser_credentials import storage  # noqa: E402
+from browser_credentials.launcher import start_request  # noqa: E402
+from browser_credentials.serve import ServeManager  # noqa: E402
+from browser_credentials.spec import RequestSpec  # noqa: E402
 
 SCENARIOS = {
     "A": dict(kind="api_key", purpose="Exa 웹 검색 도구를 쓰려면 API 키가 필요합니다", label="Exa API 키",

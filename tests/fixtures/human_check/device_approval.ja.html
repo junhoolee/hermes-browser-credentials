@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="ja"><head><meta charset="utf-8"><title>ログインの承認</title></head>
+<body><main>
+<h1>スマートフォンで承認してください</h1>
+<p>アプリに表示された次の番号を選んでください。</p>
+<div data-number>42</div>
+<p id="done" hidden>ログインしました</p>
+</main>
+<script>window.__approve = () => { document.getElementById('done').hidden = false; };</script>
+</body></html>

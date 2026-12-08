@@ -11,8 +11,8 @@ from dataclasses import dataclass
 
 import pytest
 
-from secure_input import otp_flow
-from secure_input.plugin import SecureInput
+from browser_credentials import otp_flow
+from browser_credentials.plugin import BrowserCredentials
 from test_login_flow_plugin import SITE, hermes_page, saved_login  # noqa: F401 - hermes_page is a fixture
 from test_plugin import FakeCtx
 
@@ -43,7 +43,7 @@ def slack_session(monkeypatch):
 
 def make_svc(hermes_root, page, clock, ctx=None, settings=None):
     ctx = ctx or FakeCtx("default")
-    svc = SecureInput(ctx, settings=lambda k, d: (settings or {}).get(k, d), hermes_root=lambda: str(hermes_root),
+    svc = BrowserCredentials(ctx, settings=lambda k, d: (settings or {}).get(k, d), hermes_root=lambda: str(hermes_root),
                       login_page=lambda _ctx, _task_id: page)
     svc.login_clock = (clock, clock.sleep)
     return svc

@@ -1,4 +1,4 @@
-"""``secure_input_login`` flow (criteria 2-1 to 2-3) against a scripted page and a fake Hermes vault.
+"""``browser_credentials_login`` flow (criteria 2-1 to 2-3) against a scripted page and a fake Hermes vault.
 
 The real page driver and Hermes' own browser_vault are exercised by ``scripts/live_login_flow.py``; here the
 decisions are fixed: which login, which step, which outcome. Once the password is submitted the tool stops with
@@ -12,7 +12,7 @@ import json
 import pytest
 
 from helpers.fake_login_page import FakeClock, FakePage, FakeVault, Screen, item
-from secure_input import login_flow
+from browser_credentials import login_flow
 
 SITE = "https://login.example.invalid"
 RESULT_KEYS = {"success", "outcome", "final_url", "human_check", "reason", "candidates"}
@@ -158,13 +158,27 @@ def test_password_screen_that_does_not_move_on_ends_submitted_after_one_wait():
     assert page.calls.count("wait_change") == 1 and clock.now - 1000.0 == login_flow.STEP_WAIT_S
 
 
-@pytest.mark.parametrize("flags", [{"captcha", "pw"}, {"approval"}, {"stay"}, {"error"}, {"chooser"}])
+@pytest.mark.parametrize("flags", [{"captcha", "pw"}, set(), {"error"}, {"chooser"}])
 def test_any_screen_after_the_password_ends_submitted_without_pressing_anything(flags):
-    out, page, vault = run(after_password(flags, on_stay="home", on_account="home"), "login", [item("v1", SITE)],
+    out, page, vault = run(after_password(flags, on_account="home"), "login", [item("v1", SITE)],
                            {"handle": "v1"})
     assert out == {"success": True, "outcome": "submitted", "final_url": SITE + "/login/next"}
     assert vault.fills == ["v1"] and vault.codes == []
     assert [c for c in page.clicks if c[0] == "next"] == [] and page.enters == 0
+
+
+def test_a_screen_without_any_field_before_the_password_is_for_a_human():
+    """An approval wait or a notice is known only by its words, which the tool does not read."""
+    screens = {"wait": Screen(SITE + "/login", set()), "home": Screen(SITE + "/home", set())}
+    out, page, vault = run(screens, "wait", [item("v1", SITE)], {"handle": "v1"})
+    assert out == {"success": False, "outcome": "needs_human", "human_check": "unknown", "final_url": SITE + "/login"}
+    assert vault.fills == [] and page.clicks == [] and page.enters == 0
+
+
+def test_fields_inside_a_frame_are_still_no_field():
+    screens = {"frame": Screen(SITE + "/login", {"iframe"})}
+    out, _page, vault = run(screens, "frame", [item("v1", SITE)], {"handle": "v1"})
+    assert out["outcome"] == "no_field" and vault.fills == []
 
 
 def test_account_chooser_tile_is_picked_then_the_password_screen():

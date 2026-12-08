@@ -1,4 +1,4 @@
-"""secure_input_keychain_unlock tells the auto-lock time the keychain file really has (docs/protocol.md 8.5, 11.5).
+"""browser_credentials_unlock (target keychain) tells the auto-lock time the keychain file really has (docs/protocol.md 8.5, 11.5).
 
 An already open file gets the current setting applied at the inspect step; the note and ``lock_after_seconds``
 come from ``show-keychain-info`` read afterwards, never from the setting alone. The real storage process runs with
@@ -11,10 +11,10 @@ import json
 
 import pytest
 
-from secure_input import storage
-from secure_input.launcher import Outcome
-from secure_input.plugin import SecureInput
-from secure_input.stores import keychain_file as kf
+from browser_credentials import storage
+from browser_credentials.launcher import Outcome
+from browser_credentials.plugin import BrowserCredentials
+from browser_credentials.stores import keychain_file as kf
 from test_keychain_requests_storage import ops_python
 from test_store_keychain import Fake
 
@@ -23,7 +23,7 @@ NO_TIME = "한동안 쓰지 않거나 잠자기에 들어가면 다시 잠깁니
 
 
 class Ctx:
-    plugin_id = "secure-input"
+    plugin_id = "browser-credentials"
     profile_name = PROFILE
 
     def get_config(self, key, default=None):
@@ -45,7 +45,7 @@ def service(hermes_root, python, lock_after, outcome=None):
     def start(spec, **kw):
         raise AssertionError("no link is needed for an open file")
 
-    return SecureInput(Ctx(), start=start, hermes_root=lambda: str(hermes_root), interrupted=lambda: False,
+    return BrowserCredentials(Ctx(), start=start, hermes_root=lambda: str(hermes_root), interrupted=lambda: False,
                        settings=lambda k, d: {"keychain_lock_after_seconds": lock_after}.get(k, d),
                        tool_deadline=lambda: None,
                        check_store=lambda home, req: storage.run_storage(str(python), home, req))
@@ -147,7 +147,7 @@ def _linked(hermes_root, meta_lock_after, setting):
     locked_line = {"preflight": {}, "stores": {}, "done": {"event": "done", "ok": True}, "timed_out": False,
                    "keychain_file": {"exists": True, "password_state": "changed", "locked": True, "opened": False,
                                      "error": "keychain_locked", "lock_after_seconds": None}}
-    svc = SecureInput(Ctx(), start=lambda spec, **kw: Handle(spec, kw), notifier_factory=lambda c: Notes(),
+    svc = BrowserCredentials(Ctx(), start=lambda spec, **kw: Handle(spec, kw), notifier_factory=lambda c: Notes(),
                       hermes_root=lambda: str(hermes_root), interrupted=lambda: False,
                       settings=lambda k, d: {"keychain_lock_after_seconds": setting}.get(k, d),
                       tool_deadline=lambda: None, check_store=lambda home, req: locked_line)

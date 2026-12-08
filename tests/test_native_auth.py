@@ -12,7 +12,7 @@ import unittest
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
-from secure_input import aside, store_policy, vault_unlock
+from browser_credentials import aside, store_policy, vault_unlock
 
 
 class NativeAuthTests(unittest.TestCase):
@@ -32,7 +32,7 @@ class NativeAuthTests(unittest.TestCase):
                          ("unavailable", "native_input_unsupported"))
         self.assertFalse(result["success"])
         self.assertEqual(result["vaults"][0]["state"], "native_auth_required")
-        self.assertEqual(result["secure_input"], {"request_id": None})
+        self.assertEqual(result["browser_credentials"], {"request_id": None})
         self.assertIsNone(result["via"])
         svc.setting.assert_not_called()
         svc.allow_list.assert_not_called()
@@ -63,7 +63,7 @@ class NativeAuthTests(unittest.TestCase):
         self.assertEqual(inject.call_count, 1)
         svc.aside_unlock_prompt.assert_not_called()
         self.assertEqual([v["state"] for v in result["vaults"]], ["native_auth_required", "locked"])
-        self.assertEqual(result["secure_input"], {"request_id": None})
+        self.assertEqual(result["browser_credentials"], {"request_id": None})
 
 
     def test_native_after_vault_submission_is_not_mislabeled_password_rejection(self):
@@ -82,21 +82,19 @@ class NativeAuthTests(unittest.TestCase):
             result = json.loads(vault_unlock.unlock_aside(svc, purpose="Test native after vault submission"))
         self.assertEqual((result["status"], result["reason"]),
                          ("unavailable", "native_input_unsupported"))
-        self.assertEqual(result["secure_input"], {"request_id": "fixture-request"})
+        self.assertEqual(result["browser_credentials"], {"request_id": "fixture-request"})
         self.assertIn("OS 비밀번호 입력 요청", result["note"])
         self.assertNotIn("PUBLIC-TEST-VAULT-PASSWORD", json.dumps(result))
 
 
     def test_agent_guidance_never_relabels_native_auth_as_a_vault_password(self):
-        from secure_input.plugin import VAULT_UNLOCK_SCHEMA
+        from browser_credentials.vault_tools import UNLOCK_SCHEMA
         from pathlib import Path
-        desc = VAULT_UNLOCK_SCHEMA["description"]
-        self.assertIn("native_auth_required", desc)
-        self.assertIn("native_input_unsupported", desc)
-        self.assertIn("macOS login password", desc)
-        self.assertIn("Do not request", desc)
-        self.assertNotIn("password", VAULT_UNLOCK_SCHEMA["parameters"]["properties"])
-        skill = (Path(__file__).resolve().parents[1] / "skills/human-check/SKILL.md").read_text()
+        desc = UNLOCK_SCHEMA["description"]
+        self.assertIn("The Aside native-authentication mode is not supported", desc)
+        self.assertIn("unavailable/native_input_unsupported", desc)
+        self.assertNotIn("password", UNLOCK_SCHEMA["parameters"]["properties"])
+        skill = (Path(__file__).resolve().parents[1] / "skills/vault-open-lock/SKILL.md").read_text()
         self.assertIn("native_auth_required", skill)
         self.assertIn("native_input_unsupported", skill)
         self.assertIn("macOS login password", skill)
@@ -128,7 +126,7 @@ class NativeAuthTests(unittest.TestCase):
 
     def test_native_boundary_has_no_consumer_even_with_forged_identity_or_permission(self):
         import inspect
-        from secure_input import native_auth
+        from browser_credentials import native_auth
         self.assertEqual(list(inspect.signature(native_auth.denial).parameters), [])
         # No capability is minted from untrusted app names, AX handles or permissions.
         # These calls must not silently enable a password consumer.
@@ -141,9 +139,9 @@ class NativeAuthTests(unittest.TestCase):
         self.assertEqual(native_auth.denial()["reason"], "native_input_unsupported")
 
     def test_no_native_password_request_kind_can_be_constructed(self):
-        from secure_input import config
-        from secure_input.spec import RequestSpec, SpecError
-        from secure_input.plugin import REQUEST_SCHEMA
+        from browser_credentials import config
+        from browser_credentials.spec import RequestSpec, SpecError
+        from browser_credentials.plugin import REQUEST_SCHEMA
         # macos_login_password is a request kind only for the private Python entry (docs/native-delivery.md):
         # the agent's request tool cannot name it, and a spec without the private captured capability is refused.
         self.assertNotIn("macos_login_password", REQUEST_SCHEMA["parameters"]["properties"]["kind"]["enum"])
@@ -161,7 +159,7 @@ class NativeAuthTests(unittest.TestCase):
                 self.assertEqual(exc.exception.field, "kind")
 
     def test_native_denial_has_no_shared_mutable_state(self):
-        from secure_input import native_auth
+        from browser_credentials import native_auth
         first = native_auth.denial()
         first.update(status="unlocked", password="PUBLIC-TEST-SENTINEL")
         second = native_auth.denial()
@@ -241,7 +239,7 @@ class NativeAuthTests(unittest.TestCase):
                 self.assertEqual(result["status"], expected)
 
     def test_native_tool_audit_has_no_input_values_or_identity(self):
-        from secure_input import audit
+        from browser_credentials import audit
         vault = aside.Vault(id="1234abcd", profiles=(), account="sensitive@example.invalid")
         svc = SimpleNamespace(policy=lambda: store_policy.read_policy(None),
                               hermes_root=lambda: "/never-written", session_profile=lambda: "default",

@@ -12,14 +12,14 @@ import json
 
 import pytest
 
-from secure_input.launcher import StartError
-from secure_input.plugin import SecureInput
+from browser_credentials.launcher import StartError
+from browser_credentials.plugin import BrowserCredentials
 from test_aside_vault_requests import ID_A, LOGIN, CheckStore, make_fake
 from test_plugin import FakeCtx
 
 
 def svc_of(hermes_root, settings=None, *, profile="default", store=None):
-    """A ``SecureInput`` for ``profile`` whose settings are the dict ``svc.settings`` (read on every call, so a
+    """A ``BrowserCredentials`` for ``profile`` whose settings are the dict ``svc.settings`` (read on every call, so a
     test changes it in place like an edited config). ``svc.started`` lists the specs a link was started for."""
     s = dict(settings or {})
     started = []
@@ -28,7 +28,7 @@ def svc_of(hermes_root, settings=None, *, profile="default", store=None):
         started.append(spec)
         raise StartError("no server in this test")
 
-    svc = SecureInput(FakeCtx(profile), hermes_root=lambda: str(hermes_root), settings=lambda k, d: s.get(k, d),
+    svc = BrowserCredentials(FakeCtx(profile), hermes_root=lambda: str(hermes_root), settings=lambda k, d: s.get(k, d),
                       check_store=store or CheckStore(), start=start)
     svc.started = started
     svc.settings = s
@@ -39,7 +39,7 @@ def rows_of(spec):
     return [(r["store"], r["selected"], r["fixed"]) for r in spec.stores]
 
 
-# --- 6-2: the `!secure-input login` command's page has the Aside vault row like the agent's request ----------
+# --- 6-2: the `!browser-credentials login` command's page has the Aside vault row like the agent's request ----------
 
 def test_agent_login_request_offers_the_aside_vault_row(hermes_root, tmp_path, monkeypatch):
     """Positive control: on a machine with the Aside vault the agent's login request has the row."""
@@ -169,7 +169,7 @@ def test_check_tool_lists_only_the_enabled_rows(hermes_root, tmp_path, monkeypat
 
 def _write_settings(home, settings_yaml):
     home.mkdir(parents=True, exist_ok=True)
-    text = "plugins:\n  entries:\n    secure-input:\n      settings:\n" + settings_yaml if settings_yaml else "{}\n"
+    text = "plugins:\n  entries:\n    browser-credentials:\n      settings:\n" + settings_yaml if settings_yaml else "{}\n"
     (home / "config.yaml").write_text(text, encoding="utf-8")
 
 
@@ -180,7 +180,7 @@ def _real_svc(hermes_root, profile):
         started.append(spec)
         raise StartError("no server in this test")
 
-    svc = SecureInput(FakeCtx(profile), hermes_root=lambda: str(hermes_root), check_store=CheckStore(), start=start)
+    svc = BrowserCredentials(FakeCtx(profile), hermes_root=lambda: str(hermes_root), check_store=CheckStore(), start=start)
     svc.started = started
     return svc
 

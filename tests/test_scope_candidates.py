@@ -7,7 +7,7 @@ import json
 
 import pytest
 
-from secure_input import scope, usage
+from browser_credentials import scope, usage
 from test_login_flow_plugin import SITE, hermes_page, login_svc  # noqa: F401 - fixture
 from test_scope_login import chat  # noqa: F401 - fixture
 

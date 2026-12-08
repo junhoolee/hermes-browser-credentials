@@ -5,7 +5,7 @@ import pytest
 
 from critical_tests.test_native_entry import plugin, captured
 from native_adapter_tests.test_native_delivery import REQUESTER
-from secure_input.spec import RequestSpec, SpecError
+from browser_credentials.spec import RequestSpec, SpecError
 
 
 def test_card_expiry_after_child_ready_cancels_and_forgets_handle(tmp_path, monkeypatch):

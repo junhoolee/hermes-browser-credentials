@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Run ``secure_input_login`` against the fake login pages in Hermes' real browser (docs/protocol.md 13.4).
+"""Run ``browser_credentials_login`` against the fake login pages in Hermes' real browser (docs/protocol.md 13.4).
 
     <hermes python with browser_harness> scripts/live_login_flow.py --out <folder> [--public]
 
@@ -11,7 +11,9 @@
 - Writes ``live_login_flow.json`` and ``live_login_flow.md`` to ``--out``: per case the outcome and the expected
   outcome, and how many times each fake password, fake key, code the server received and the full fake login id
   appears in the tool results, the home's Hermes logs and session records (for the login id also which log files and
-  loggers). Values themselves are never printed or written.
+  loggers). The same counts are taken in the browser's own folders (the throwaway Chromium profile under the home's
+  ``cache/browser``, ``~/.config/browser-harness``, ``/private/tmp/hbh-*``) while the browser runs and after it
+  stopped; a fake password or key there fails the run. Values themselves are never printed or written.
 - A case with ``then_click`` (16) does what the agent would do after the tool: it checks in the page that the login
   form's password field is not empty (a true/false computed in the page), presses that button and records whether the
   page reached the signed-in address.
@@ -79,6 +81,42 @@ def _home_texts(home: Path) -> dict:
     return out
 
 
+def _browser_roots(home: Path) -> dict:
+    """The folders outside logs/ and sessions/ that the browser and its harness write to: the throwaway Chromium
+    profiles under the home (``cache/browser``), the harness's own folder (``~/.config/browser-harness`` or
+    ``BH_HOME``/``BROWSER_HARNESS_HOME``/``XDG_CONFIG_HOME``) and its short socket folders (``/private/tmp/hbh-*``)."""
+    harness = os.environ.get("BH_HOME") or os.environ.get("BROWSER_HARNESS_HOME") or (
+        str(Path(os.environ["XDG_CONFIG_HOME"]) / "browser-harness") if os.environ.get("XDG_CONFIG_HOME")
+        else str(Path.home() / ".config" / "browser-harness"))
+    return {"browser_profile": [home / "cache" / "browser"], "browser_harness_home": [Path(harness).expanduser()],
+            "harness_tmp": sorted(Path("/private/tmp").glob("hbh-*"))}
+
+
+def _tree_counts(markers: dict, roots: list) -> dict:
+    """How many times each marker group occurs in the bytes of every regular file under ``roots`` (counts only; a
+    file that cannot be read is skipped and counted under ``unreadable``)."""
+    counts = {name: 0 for name in markers}
+    files = unreadable = 0
+    needles = {name: [m.encode("utf-8") for m in values] for name, values in markers.items()}
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for dirpath, _dirs, names in os.walk(root):
+            for leaf in names:
+                p = Path(dirpath) / leaf
+                try:
+                    if not p.is_file() or p.is_symlink():
+                        continue
+                    data = p.read_bytes()
+                except OSError:
+                    unreadable += 1
+                    continue
+                files += 1
+                for name, values in needles.items():
+                    counts[name] += sum(data.count(v) for v in values if v)
+    return dict(counts, files=files, unreadable=unreadable)
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", required=True)
@@ -94,7 +132,7 @@ def main() -> int:
         # Registered before Hermes is imported, so it runs after Hermes' own exit handlers (the browser lifecycle
         # writes a lock file under the home's cache/ at exit, which would bring the deleted home back).
         atexit.register(shutil.rmtree, home, True)
-    agent_dir = Path(os.environ.get("SECURE_INPUT_HERMES_AGENT_DIR") or Path.home() / ".hermes" / "hermes-agent")
+    agent_dir = Path(os.environ.get("BROWSER_CREDENTIALS_HERMES_AGENT_DIR") or Path.home() / ".hermes" / "hermes-agent")
     sys.path.insert(0, str(REPO))
     sys.path.insert(0, str(REPO / "tests" / "fixtures" / "login_pages"))
     sys.path.append(str(agent_dir))
@@ -111,8 +149,8 @@ def main() -> int:
     from agent.vault_store import get_vault_store, totp_now
     from tools.registry import registry
 
-    from secure_input import login_flow
-    from secure_input.plugin import SecureInput
+    from browser_credentials import login_flow
+    from browser_credentials.plugin import BrowserCredentials
     from server import CASES, LoginPageServer
 
     passwords: dict = {}
@@ -136,7 +174,7 @@ def main() -> int:
     settings: dict = {"login_hints": {srv.origin("main"): {"allow_new_password": True}}}
 
     class LiveCtx:
-        plugin_id = "secure-input"
+        plugin_id = "browser-credentials"
         profile_name = "default"
 
         def get_config(self, key, default=None):
@@ -146,7 +184,7 @@ def main() -> int:
             return registry.dispatch(name, args, **kw)
 
     ctx = LiveCtx()
-    svc = SecureInput(ctx, settings=lambda k, d: settings.get(k, d))
+    svc = BrowserCredentials(ctx, settings=lambda k, d: settings.get(k, d))
     store = get_vault_store()
     wanted = {int(c) for c in opts.cases.split(",") if c.strip()} if opts.cases else None
     handles: dict = {}
@@ -244,6 +282,10 @@ def main() -> int:
                 print(name, json.dumps(public[name]))
     finally:
         srv.stop()
+        # The browser's own folders while it still runs, then again after the harness stopped it.
+        browser_markers = {"fake_password": list(passwords.values()), "fake_key": list(seeds.values()),
+                           "code_received": sorted(codes_seen), "fake_identifier": [IDENTIFIER]}
+        browser_open = {k: _tree_counts(browser_markers, v) for k, v in _browser_roots(home).items()}
         try:
             from tools.browser_use_cli import stop_harness_daemons
             stop_harness_daemons()
@@ -256,7 +298,9 @@ def main() -> int:
     exposure = {"tool_results": _count(markers, results), "hermes_logs": _count(markers, texts["logs"]),
                 "session_records": _count(markers, texts["sessions"]),
                 "log_files": len(texts["logs"]), "session_files": len(texts["sessions"]),
-                "identifier_log_sources": _sources(IDENTIFIER, home)}
+                "identifier_log_sources": _sources(IDENTIFIER, home),
+                "browser_files_while_open": browser_open,
+                "browser_files_after_stop": {k: _tree_counts(markers, v) for k, v in _browser_roots(home).items()}}
     main_rows = [r for r in rows if isinstance(r["case"], int) and not CASES[str(r["case"])].get("extra")]
     summary = {"cases": len(main_rows), "matched": sum(1 for r in main_rows if r["match"]),
                "extra_matched": sum(1 for r in rows if r["match"]) - sum(1 for r in main_rows if r["match"]),
@@ -280,7 +324,9 @@ def main() -> int:
             logging.getLogger().removeHandler(h)
         shutil.rmtree(home, ignore_errors=True)
     ok = summary["matched"] == summary["cases"] and summary["extra_matched"] == summary["extra_cases"] and all(
-        v == 0 for part in ("tool_results", "hermes_logs", "session_records") for v in exposure[part].values())
+        v == 0 for part in ("tool_results", "hermes_logs", "session_records") for v in exposure[part].values()) and all(
+        counts[name] == 0 for when in ("browser_files_while_open", "browser_files_after_stop")
+        for counts in exposure[when].values() for name in ("fake_password", "fake_key"))
     return 0 if ok else 1
 
 

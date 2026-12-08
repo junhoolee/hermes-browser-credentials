@@ -9,10 +9,10 @@ import json
 
 import pytest
 
-from secure_input.launcher import Outcome
-from secure_input.notify import (LinkCard, SlackNotifier, SlackTarget, TextNotifier, attempt_line, attempts_text,
+from browser_credentials.launcher import Outcome
+from browser_credentials.notify import (LinkCard, SlackNotifier, SlackTarget, TextNotifier, attempt_line, attempts_text,
                                  result_text)
-from secure_input.plugin import SecureInput
+from browser_credentials.plugin import BrowserCredentials
 from test_plugin import FakeCtx, FakeHandle, FakeSlack
 
 VAULT = "1a2b3c4d"
@@ -75,12 +75,12 @@ def test_end_result_lists_the_failed_attempts_in_order():
 
 
 def svc():
-    return SecureInput(FakeCtx(), hermes_root=lambda: "/nonexistent", settings=lambda k, d: d)
+    return BrowserCredentials(FakeCtx(), hermes_root=lambda: "/nonexistent", settings=lambda k, d: d)
 
 
 @pytest.mark.parametrize("word, needles", [
-    ("vault_locked", ("`secure_input_vault_unlock`", "`aside`", "새 요청")),
-    ("vault_state_unknown", ("`secure_input_vault_unlock`", "새 요청")),
+    ("vault_locked", ("`browser_credentials_unlock`", "`aside`", "새 요청")),
+    ("vault_state_unknown", ("`browser_credentials_unlock`", "새 요청")),
     ("aside_not_running", ("Aside 앱", "새 요청")),
 ])
 def test_tool_note_of_a_request_a_store_side_failure_ended(word, needles):
@@ -101,18 +101,18 @@ def _slack_format(text: str) -> str:
 
 
 def test_new_texts_keep_vault_ids_tool_names_and_words_through_slack_formatting():
-    from secure_input import notify
+    from browser_credentials import notify
     texts = [attempt_line(ev(stores=[{"store": "aside_vault", "error": "vault_locked"}])),
              attempts_text([{"attempt": 1, "error_code": "store_failed",
                              "stores": [{"store": "aside_vault", "error": "vault_locked"}]}]),
              *[notify.end_note(w, vault=VAULT) for w in ("vault_locked", "vault_state_unknown", "aside_not_running",
                                                          "aside_not_found", "keychain_locked")]]
-    from secure_input.plugin import ASIDE_PRECHECK_COMMAND_TEXTS, ASIDE_PRECHECK_NOTES  # 7-3, 7-4
+    from browser_credentials.plugin import ASIDE_PRECHECK_COMMAND_TEXTS, ASIDE_PRECHECK_NOTES  # 7-3, 7-4
     texts += [*ASIDE_PRECHECK_NOTES.values(), *ASIDE_PRECHECK_COMMAND_TEXTS.values(),
               notify.ASIDE_EXCLUDED_TEXT.format(n=1)]
     for text in texts:
         out = _slack_format(text)
-        for needle in ("secure_input_vault_unlock", VAULT, "vault_locked", "aside_not_running", "`aside`",
+        for needle in ("browser_credentials_unlock", VAULT, "vault_locked", "aside_not_running", "`aside`",
                        "`target`", "`aside-unlock`", "Aside 금고 1개"):
             if needle in text:
                 assert needle in out, (needle, out)

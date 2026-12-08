@@ -14,9 +14,9 @@ from types import SimpleNamespace
 
 import pytest
 
-from secure_input import audit, command, usage
-from secure_input import plugin as plugin_mod
-from secure_input.plugin import SecureInput
+from browser_credentials import audit, command, usage
+from browser_credentials import plugin as plugin_mod
+from browser_credentials.plugin import BrowserCredentials
 from test_plugin import FakeCtx
 
 OWNER = SimpleNamespace(user_id="UOWNER")
@@ -27,7 +27,7 @@ QUIET = {"aside_cookie_logout": False}  # logout without Aside: nothing outside 
 def make(hermes_root, settings):
     import tools.browser_vault_tool  # noqa: F401 - registers Hermes' browser_vault with the tool registry
     s = dict(QUIET, **settings)
-    return SecureInput(FakeCtx("default"), hermes_root=lambda: str(hermes_root), settings=lambda k, d: s.get(k, d))
+    return BrowserCredentials(FakeCtx("default"), hermes_root=lambda: str(hermes_root), settings=lambda k, d: s.get(k, d))
 
 
 def lines(hermes_root, event):
@@ -109,7 +109,7 @@ def test_log_of_a_site_shows_uses_scope_changes_and_logouts(hermes_root):
 # -- 6 ------------------------------------------------------------------------------------------------------------
 @pytest.mark.parametrize("name", ["log", "scope", "approval", "logout"])
 def test_every_new_subcommand_is_in_the_help_the_hint_and_the_unknown_answer(name):
-    assert f"/secure-input {name}" in command.USAGE
+    assert f"/browser-credentials {name}" in command.USAGE
     assert f"| {name} " in plugin_mod.COMMAND_ARGS_HINT or plugin_mod.COMMAND_ARGS_HINT.startswith(name)
     with pytest.raises(command.CommandError) as err:
         command.parse_command("example-unknown")

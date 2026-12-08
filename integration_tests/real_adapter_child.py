@@ -7,7 +7,7 @@ import os
 import sys
 from unittest.mock import patch
 from native_adapter_tests.test_native_delivery import PublicProbe
-from secure_input import native_delivery, server
+from browser_credentials import native_delivery, server
 
 probes = []
 store_calls = []

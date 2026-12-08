@@ -1,4 +1,4 @@
-"""``/secure-input logout <site>`` (docs/protocol.md 11.15): the Aside statement, the rule it carries, the command.
+"""``/browser-credentials logout <site>`` (docs/protocol.md 11.15): the Aside statement, the rule it carries, the command.
 
 Fakes only: the fake ``aside`` (tests/helpers/fake_aside.py) removes rows of its Chromium-shaped ``Cookies`` file
 the way the real statement removes cookies in the browser; cookie files are temp files. Sites are
@@ -14,7 +14,7 @@ import subprocess
 
 import pytest
 
-from secure_input import aside, sessions
+from browser_credentials import aside, sessions
 
 from test_sessions import NOW, chrome_us
 
@@ -103,8 +103,8 @@ def test_a_statement_that_does_not_finish_cleanly_is_not_counted(fake, tmp_path,
 # --- 3. the command ------------------------------------------------------------------------------------------
 
 def test_logout_command_parses_a_site_and_confirm():
-    from secure_input.command import USAGE, CommandError, parse_command
-    assert "/secure-input logout <사이트> [--confirm]" in USAGE
+    from browser_credentials.command import USAGE, CommandError, parse_command
+    assert "/browser-credentials logout <사이트> [--confirm]" in USAGE
     cmd = parse_command("logout https://example.invalid/login")
     assert cmd.action == "logout" and cmd.site == "example.invalid" and cmd.confirm is False
     assert parse_command("logout 127.0.0.1:8443 --confirm").confirm is True
@@ -116,8 +116,8 @@ def test_logout_command_parses_a_site_and_confirm():
 
 @pytest.fixture
 def svc(fake, tmp_path, monkeypatch):
-    from secure_input import inventory
-    from secure_input import plugin as plugin_mod
+    from browser_credentials import inventory
+    from browser_credentials import plugin as plugin_mod
     from test_inventory import FakeBackend, meta
     from test_plugin import FakeCtx
     fake.add_item("example-v0", title="example item", user="example-user", password="x", host="example.invalid")
@@ -127,7 +127,7 @@ def svc(fake, tmp_path, monkeypatch):
     root = tmp_path / "hermes"
     root.mkdir()
     settings: dict = {}
-    s = plugin_mod.SecureInput(FakeCtx("default"), hermes_root=lambda: str(root),
+    s = plugin_mod.BrowserCredentials(FakeCtx("default"), hermes_root=lambda: str(root),
                                settings=lambda k, d: settings.get(k, d), check_store=lambda h, r: {})
     s.test_settings, s.test_root = settings, root
     return s
@@ -155,7 +155,7 @@ def test_logout_removes_the_listed_cookies_and_says_how_many(svc, fake):
     assert line["kind"] == "session_logout" and line["requester"]["type"] == "user"
     assert line["detail"] == {"site": "example.invalid", "aside_status": "ok", "aside_cookies": 5,
                               "session_files": 0}
-    from secure_input.audit import AUDIT_FIELDS
+    from browser_credentials.audit import AUDIT_FIELDS
     assert tuple(line) == AUDIT_FIELDS
 
 
@@ -180,7 +180,7 @@ def test_logout_of_a_site_with_a_cookie_file_only_shows_first_then_moves_it_to_t
     assert "- Aside 브라우저 쿠키 5개(`example-main` 4개, `example-work` 1개)" in text
     assert "- 쿠키 파일 `example_session.json`: 휴지통으로 옮깁니다. 이 파일을 쓰는 예약 작업 `example_job`이(가) " \
            "다시 로그인할 때까지 멈춥니다." in text
-    assert "!secure-input logout example.invalid --confirm" in text
+    assert "!browser-credentials logout example.invalid --confirm" in text
     assert kept.exists() and fake.cookie_hosts("Default") == before and fake.repl_calls() == []
     assert [ln for ln in audit(svc.test_root) if ln["event"] == "session_logout"] == []
     trash = tmp_path / "trash"
@@ -218,11 +218,11 @@ def test_logout_answer_survives_the_slack_adapter_formatting(svc, tmp_path):
 
 def test_no_agent_tool_can_log_out():
     """docs/protocol.md 11.15: logout is a user command only; no registered tool has a session or logout argument."""
-    from secure_input import plugin as plugin_mod
+    from browser_credentials import plugin as plugin_mod
 
     class Ctx:
         profile_name = "default"
-        plugin_id = "secure-input"
+        plugin_id = "browser-credentials"
         tools: list = []
 
         def register_tool(self, **kw):

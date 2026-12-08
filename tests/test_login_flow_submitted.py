@@ -13,7 +13,7 @@ import json
 import pytest
 
 from helpers.fake_login_page import FakeClock, FakePage, FakeVault, Screen, item
-from secure_input import login_flow
+from browser_credentials import login_flow
 from test_login_flow import SITE, FakeSvc, code_screens, one_screen, run
 
 

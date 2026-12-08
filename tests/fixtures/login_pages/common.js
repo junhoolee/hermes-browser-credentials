@@ -8,8 +8,10 @@ const $ = (s) => document.querySelector(s);
 const show = (s) => { $(s).hidden = false; };
 const hide = (s) => { $(s).hidden = true; };
 const home = () => { location.href = 'home'; };
+// The default error text is in the page's own language (the ja/ and de/ copies differ from the main pages in text only).
+const FAIL_TEXT = {ko: '비밀번호가 올바르지 않습니다.', ja: 'パスワードが正しくありません。', de: 'Das Passwort ist falsch.'};
 function fail(msg) {
   const e = $('#err');
-  e.textContent = msg || '비밀번호가 올바르지 않습니다.';
+  e.textContent = msg || FAIL_TEXT[document.documentElement.lang] || FAIL_TEXT.ko;
   e.hidden = false;
 }

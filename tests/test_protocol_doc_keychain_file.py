@@ -8,7 +8,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from secure_input.stores import keychain_file
+from browser_credentials.stores import keychain_file
 from test_protocol_doc import doc_constants, public_constants, same, section
 
 REPO = Path(__file__).resolve().parent.parent

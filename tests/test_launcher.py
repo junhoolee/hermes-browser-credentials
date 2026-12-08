@@ -17,11 +17,11 @@ import pytest
 
 from conftest import FAKE_DNS, HERMES_AGENT_DIR, REPO_ROOT
 from helpers.browser_client import BrowserClient
-from secure_input.audit import AUDIT_FIELDS
-from secure_input.launcher import (Outcome, TooManyActive, new_token, sweep_stale, start_request)
-from secure_input.serve import ServeManager
-from secure_input.spec import RequestSpec
-from secure_input.storage import hermes_agent_dir
+from browser_credentials.audit import AUDIT_FIELDS
+from browser_credentials.launcher import (Outcome, TooManyActive, new_token, sweep_stale, start_request)
+from browser_credentials.serve import ServeManager
+from browser_credentials.spec import RequestSpec
+from browser_credentials.storage import hermes_agent_dir
 
 
 @pytest.fixture
@@ -198,10 +198,10 @@ PARENT_SCRIPT = r"""
 import json, sys, time
 sys.path.insert(0, {repo!r})
 sys.path.append({agent!r})  # like the gateway: hermes_cli importable (RequestSpec checks env names with it)
-from secure_input.launcher import start_request
-from secure_input.serve import ServeManager
-from secure_input.spec import RequestSpec
-from secure_input import storage
+from browser_credentials.launcher import start_request
+from browser_credentials.serve import ServeManager
+from browser_credentials.spec import RequestSpec
+from browser_credentials import storage
 storage.KEYCHAIN_DIR = {keychain_dir!r}  # the test's temporary keychain folder (docs/protocol.md 8.2)
 spec = RequestSpec.from_dict(json.loads({spec!r}))
 h = start_request(spec, static_dir={static!r}, serve=ServeManager(bin={ts!r}), python={python!r})
@@ -214,7 +214,7 @@ def parent_script(spec_dict, static_dir, fake_tailscale, python=sys.executable) 
     """The code of a stand-in parent process that starts one request and then waits (the gateway's role). The
     process is not this pytest process, so conftest's entry guard cannot see its server: it is given this test's
     temporary keychain folder itself (``storage.KEYCHAIN_DIR``, set by conftest for every test)."""
-    from secure_input import storage
+    from browser_credentials import storage
     return PARENT_SCRIPT.format(repo=str(REPO_ROOT), spec=json.dumps(spec_dict()), static=str(static_dir),
                                 ts=str(fake_tailscale.bin), agent=str(HERMES_AGENT_DIR), python=str(python),
                                 keychain_dir=storage.KEYCHAIN_DIR)
@@ -322,7 +322,7 @@ def test_no_plaintext_canary_on_the_wire(launch, canary):
 
 
 def test_active_file_write_failure_kills_child(spec_dict, static_dir, fake_tailscale, hermes_root, monkeypatch):
-    from secure_input import launcher as L
+    from browser_credentials import launcher as L
     (hermes_root / "secure-input").mkdir(parents=True, exist_ok=True)
     (hermes_root / "secure-input" / "active").write_text("not a dir")
     procs = []

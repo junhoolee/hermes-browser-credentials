@@ -1,4 +1,4 @@
-"""The "남은 세션" block of ``/secure-input list`` and of ``secure_input_inventory`` (docs/protocol.md 11.15).
+"""The "남은 세션" block of ``/browser-credentials list`` and of ``browser_credentials_inventory`` (docs/protocol.md 11.15).
 
 Fakes only: fake Hermes login backends, a fake Aside folder with Chromium-shaped ``Cookies`` files, fake cookie
 files. Sites are ``example.invalid`` and ``127.0.0.1``.
@@ -10,7 +10,7 @@ import os
 
 import pytest
 
-from secure_input import inventory, sessions
+from browser_credentials import inventory, sessions
 
 from test_inventory import FakeBackend, meta
 from test_sessions import CANARY_VALUE, NOW, chrome_us
@@ -90,14 +90,14 @@ def test_slack_text_shows_the_sessions_block(world):
             + "), `example-work` 1개(만료 없는 세션 쿠키 1개)") in text
     assert "- `example_session.json`: 사이트 `example.invalid`, 저장 " + sessions.local_text(NOW) \
         + ", 쓰는 예약 작업 `example_job`" in text
-    assert "사이트의 세션을 지우려면 `!secure-input logout <사이트>`" in text
+    assert "사이트의 세션을 지우려면 `!browser-credentials logout <사이트>`" in text
     assert "보관되도록" not in text
 
 
 def test_slack_text_says_when_the_hermes_browser_keeps_cookies_and_when_aside_is_missing(world, monkeypatch, tmp_path):
     _f, deps = world
     deps.browser_kept = lambda: True
-    monkeypatch.setenv("SECURE_INPUT_ASIDE_HOME", str(tmp_path / "none"))
+    monkeypatch.setenv("BROWSER_CREDENTIALS_ASIDE_HOME", str(tmp_path / "none"))
     text = inventory.slack_text(inventory.build(deps), prefix="!")
     assert "[Hermes 브라우저] 고정 프로필 폴더를 쓰도록 설정되어 쿠키가 보관됩니다" in text
     assert "[Aside 브라우저] Aside가 없습니다" in text
@@ -105,7 +105,7 @@ def test_slack_text_says_when_the_hermes_browser_keeps_cookies_and_when_aside_is
 
 def test_plugin_reads_session_files_and_the_hermes_browser_setting(world, tmp_path, monkeypatch):
     import json
-    from secure_input import plugin as plugin_mod
+    from browser_credentials import plugin as plugin_mod
     from test_plugin import FakeCtx
     kept = tmp_path / "files" / "example_session.json"
     settings = {"session_files": [{"id": "example-a", "path": str(kept), "site": "example.invalid",
@@ -114,7 +114,7 @@ def test_plugin_reads_session_files_and_the_hermes_browser_setting(world, tmp_pa
     monkeypatch.setattr(sessions, "hermes_browser_kept", lambda: True)
     root = tmp_path / "hermes"
     root.mkdir()
-    svc = plugin_mod.SecureInput(FakeCtx("default"), hermes_root=lambda: str(root),
+    svc = plugin_mod.BrowserCredentials(FakeCtx("default"), hermes_root=lambda: str(root),
                                  settings=lambda k, d: settings.get(k, d), check_store=lambda h, r: {})
     out = json.loads(svc.tool_inventory({}))
     assert [f["id"] for f in out["sessions"]["files"]] == ["example-a"]
@@ -139,6 +139,6 @@ def test_sessions_text_survives_the_slack_adapter_formatting(world):
     text = inventory.slack_text(inventory.build(deps), prefix="!")
     sent = SlackAdapter.__new__(SlackAdapter).format_message(text)
     for shown in ("`127.0.0.1`", "`example_main`", "`example_session.json`", "`example.invalid`", "`example_job`",
-                  "`!secure-input logout <사이트>`"):
+                  "`!browser-credentials logout <사이트>`"):
         assert shown in sent, shown
     assert "&lt;" not in sent

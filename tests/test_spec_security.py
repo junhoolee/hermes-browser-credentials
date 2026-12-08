@@ -4,10 +4,10 @@ from __future__ import annotations
 
 import pytest
 
-from secure_input.spec import RequestSpec, SpecError
+from browser_credentials.spec import RequestSpec, SpecError
 from test_validation import LINE_BREAKERS, REFUSED_NAMES
 
-import secure_input.spec as spec_mod
+import browser_credentials.spec as spec_mod
 CYRILLIC_ORIGIN = "https://\u0430dmin.example.com"  # first letter is Cyrillic a (U+0430)
 CYRILLIC_PUNY = "https://xn--dmin-43d.example.com"
 

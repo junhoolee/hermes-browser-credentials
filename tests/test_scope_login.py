@@ -1,5 +1,5 @@
-"""Criteria 4-2 and 4-5 through the tools (no model): a tricked agent calls ``secure_input_login`` or
-``secure_input_enter_code`` from a place the login is not written for. The call is refused before Hermes is asked to
+"""Criteria 4-2 and 4-5 through the tools (no model): a tricked agent calls ``browser_credentials_login`` or
+``browser_credentials_enter_code`` from a place the login is not written for. The call is refused before Hermes is asked to
 fill anything, one ``login_use`` line is written, and a bound conversation gets one line.
 
 Hermes' real ``browser_vault`` and a real vault in the temp ``HERMES_HOME`` are used (as in
@@ -14,7 +14,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from secure_input import otp_flow, scope, usage
+from browser_credentials import otp_flow, scope, usage
 from test_login_flow_plugin import SITE, hermes_page, login_svc, saved_login  # noqa: F401 - fixture
 
 U1 = {"type": "user", "platform": "slack", "user_id": "UEXAMPLE1"}
@@ -118,7 +118,7 @@ def test_a_refusal_in_a_conversation_posts_one_line_with_the_site_and_no_login_i
     assert len(ctx.posts) == 1
     assert "`login.example.invalid`" in ctx.posts[0]
     assert "example-user" not in ctx.posts[0] and "ex***" not in ctx.posts[0]
-    assert "handle" not in ctx.posts[0] and "scope" not in ctx.posts[0].replace("secure-input scope", "")
+    assert "handle" not in ctx.posts[0] and "scope" not in ctx.posts[0].replace("browser-credentials scope", "")
 
 
 def test_a_refusal_of_a_job_posts_nothing(hermes_page, chat, canary):

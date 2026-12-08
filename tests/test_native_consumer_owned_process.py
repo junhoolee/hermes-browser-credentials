@@ -12,7 +12,7 @@ import time
 import unittest
 from unittest.mock import patch
 
-from secure_input.native_consumer import Scope
+from browser_credentials.native_consumer import Scope
 from test_native_consumer_owned_runner import runner
 
 

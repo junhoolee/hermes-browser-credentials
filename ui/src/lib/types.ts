@@ -30,7 +30,7 @@ export const isUnlockKind = (k: Kind): k is UnlockKind => (UNLOCK_KINDS as reado
 export const isDeliveredKind = (k: Kind) => k === 'otp_code' || k === 'macos_login_password' || isUnlockKind(k)
 
 /** Store names in STORE_NAMES order (A.1): the row order on screen and the order the server writes in. */
-export const STORE_NAMES = ['env', 'hermes_vault', 'aside_vault', 'keychain'] as const
+export const STORE_NAMES = ['env', 'hermes_vault', 'aside_vault', 'bitwarden', 'keychain'] as const
 export type StoreName = (typeof STORE_NAMES)[number]
 
 /** One row of target.stores in api/open (A.6). */
@@ -155,6 +155,8 @@ export type StoreResult = {
   otp_saved?: boolean | null
   /** Aside vault: the cache clean-up found nothing left (true) or could not remove every file (false). */
   cache_cleaned?: boolean | null
+  /** Bitwarden (contract 6-1): the `bw sync` after the write; `failed` is not a failed save. */
+  sync?: 'ok' | 'failed' | null
   /** Aside vault: a new value was found in the profile's Sessions folder (not removed). */
   residue?: boolean | null
 }

@@ -21,11 +21,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from secure_input import storage
+from browser_credentials import storage
 from helpers.storage_calls import save_one
-from secure_input.stores import hermes_vault
-from secure_input.stores.base import StoreError as StorageError
-from secure_input.stores.env import write_env
+from browser_credentials.stores import hermes_vault
+from browser_credentials.stores.base import StoreError as StorageError
+from browser_credentials.stores.env import write_env
 
 MASKS = {"three_stars": "***", "ellipsis_mask": "sk-abc...wxyz", "redacted_word": "[REDACTED]",
          "canary_shaped_mask": "SECR...9f3a"}
@@ -199,7 +199,7 @@ MASKED_MESSAGE = "가려진 값처럼 보여 저장하지 않았습니다. 원�
 
 
 def test_server_masked_value_is_422_with_message_and_env_unchanged(hermes_root, spec_dict, static_dir, canary):
-    from secure_input.spec import RequestSpec
+    from browser_credentials.spec import RequestSpec
     from test_server_app import Harness
 
     p = hermes_root / ".env"
@@ -223,7 +223,7 @@ def test_server_masked_value_is_422_with_message_and_env_unchanged(hermes_root, 
 
 
 def test_server_masked_value_counts_toward_the_five_failures(spec_dict, static_dir, canary):
-    from secure_input.spec import RequestSpec
+    from browser_credentials.spec import RequestSpec
     from test_server_app import Harness
 
     def masked(home, request):  # the storage process found the mask (the server could not check)
@@ -238,7 +238,7 @@ def test_server_masked_value_counts_toward_the_five_failures(spec_dict, static_d
 
 
 def test_other_storage_reasons_still_answer_storage_failed(spec_dict, static_dir, canary):
-    from secure_input.spec import RequestSpec
+    from browser_credentials.spec import RequestSpec
     from test_server_app import Harness
 
     def failing(home, request):
@@ -388,7 +388,7 @@ BAD_NAMES = {"trailing_lf": "REVIEW_KEY\n", "trailing_cr": "REVIEW_KEY\r", "trai
 
 @pytest.mark.parametrize("label", list(BAD_NAMES))
 def test_check_env_var_name_refuses_line_breaks(label):
-    from secure_input.validation import check_env_var_name
+    from browser_credentials.validation import check_env_var_name
 
     with pytest.raises(ValueError):
         check_env_var_name(BAD_NAMES[label])
@@ -396,7 +396,7 @@ def test_check_env_var_name_refuses_line_breaks(label):
 
 @pytest.mark.parametrize("label", list(BAD_NAMES))
 def test_spec_refuses_line_break_names(spec_dict, label):
-    from secure_input.spec import RequestSpec, SpecError
+    from browser_credentials.spec import RequestSpec, SpecError
 
     with pytest.raises(SpecError):
         RequestSpec.from_dict(spec_dict(env_var=BAD_NAMES[label]))
@@ -413,7 +413,7 @@ def test_write_env_refuses_line_break_names(home, canary, label):
 @pytest.mark.parametrize("own_texts", [False, True])
 @pytest.mark.parametrize("label", list(BAD_NAMES))
 def test_command_refuses_line_break_names(label, own_texts):
-    from secure_input.command import CommandError, parse_command
+    from browser_credentials.command import CommandError, parse_command
 
     raw = "key " + shlex.quote(BAD_NAMES[label]) + (" --purpose 재점검 --label 재점검" if own_texts else "")
     with pytest.raises(CommandError):
@@ -421,8 +421,8 @@ def test_command_refuses_line_break_names(label, own_texts):
 
 
 def _plugin(root: Path):
-    from secure_input.launcher import StartError
-    from secure_input.plugin import SecureInput
+    from browser_credentials.launcher import StartError
+    from browser_credentials.plugin import BrowserCredentials
 
     started: list = []
 
@@ -432,7 +432,7 @@ def _plugin(root: Path):
 
     class Ctx:
         profile_name = "default"
-        plugin_id = "secure-input"
+        plugin_id = "browser-credentials"
 
         def get_config(self, key, default=None):
             return default
@@ -440,7 +440,7 @@ def _plugin(root: Path):
     class Serve:
         bin = "/nonexistent/tailscale"
 
-    svc = SecureInput(Ctx(), start=start, hermes_root=lambda: str(root), start_kwargs={"serve": Serve()},
+    svc = BrowserCredentials(Ctx(), start=start, hermes_root=lambda: str(root), start_kwargs={"serve": Serve()},
                       settings=lambda k, d: d)
     return svc, started
 
@@ -463,7 +463,7 @@ def test_ordinary_names_still_reach_start(hermes_root, name):
 
 
 def test_profile_name_with_trailing_newline_is_refused(hermes_root):
-    from secure_input.profiles import ProfileError, list_profiles, resolve_profile_home
+    from browser_credentials.profiles import ProfileError, list_profiles, resolve_profile_home
 
     (hermes_root / "profiles" / "worker\n").mkdir()
     with pytest.raises(ProfileError):
@@ -473,8 +473,8 @@ def test_profile_name_with_trailing_newline_is_refused(hermes_root):
 
 
 def test_spec_and_command_refuse_profile_with_trailing_newline(spec_dict):
-    from secure_input.command import CommandError, parse_command
-    from secure_input.spec import RequestSpec, SpecError
+    from browser_credentials.command import CommandError, parse_command
+    from browser_credentials.spec import RequestSpec, SpecError
 
     with pytest.raises(SpecError):
         RequestSpec.from_dict(spec_dict(target_profile="worker\n"))
@@ -486,7 +486,7 @@ def test_spec_and_command_refuse_profile_with_trailing_newline(spec_dict):
 
 
 def test_serve_token_with_trailing_newline_is_refused():
-    from secure_input.serve import ServeError, ServeManager
+    from browser_credentials.serve import ServeError, ServeManager
 
     ServeManager._check_token("abcdefgh")
     with pytest.raises(ServeError):
@@ -494,7 +494,7 @@ def test_serve_token_with_trailing_newline_is_refused():
 
 
 def test_otp_site_with_trailing_newline_is_refused(spec_dict):
-    from secure_input.spec import RequestSpec, SpecError
+    from browser_credentials.spec import RequestSpec, SpecError
 
     RequestSpec.from_dict(spec_dict(kind="otp_code", site="example.com"))
     with pytest.raises(SpecError):
@@ -503,7 +503,7 @@ def test_otp_site_with_trailing_newline_is_refused(spec_dict):
 
 @pytest.mark.parametrize("text", ["AAA\n", "AAAA\n", "AAAAAAA\n"])
 def test_b64u_with_trailing_newline_is_refused(text):
-    from secure_input.crypto import CryptoFormatError, b64u_decode
+    from browser_credentials.crypto import CryptoFormatError, b64u_decode
 
     with pytest.raises(CryptoFormatError):
         b64u_decode(text)

@@ -36,8 +36,8 @@ sys.dont_write_bytecode = True
 import httpx  # noqa: E402
 
 import real_roundtrip_v2 as rt  # noqa: E402
-from secure_input.serve import ServeManager  # noqa: E402
-from secure_input.timeouts import HTTPS_PORT_DEFAULT  # noqa: E402
+from browser_credentials.serve import ServeManager  # noqa: E402
+from browser_credentials.timeouts import HTTPS_PORT_DEFAULT  # noqa: E402
 
 OUT_DEFAULT = rt.REPO / "docs" / "plans" / "storage-targets-impl-probes" / "live_tailscale_v2.json"
 OFF_LIMIT_S = 4.0

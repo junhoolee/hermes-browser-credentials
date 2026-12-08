@@ -6,7 +6,7 @@ channel. The ordinary protocol is unchanged.
 
 ## Trust and scope
 
-`SecureInput.native_auth_session(vault_id, capability=..., origin=...)` requires
+`BrowserCredentials.native_auth_session(vault_id, capability=..., origin=...)` requires
 nonempty current profile, platform, session key and requester ID. Their canonical
 JSON SHA-256 becomes the context ID. `Scope` fixes that profile/context/vault;
 the page cannot edit them. `NativeSession` mints a random operation ID and request
@@ -60,7 +60,7 @@ and uncompressed P-256 server public key.
 Submit outer object has EXACTLY `v`, `sid`, `client_public_key`, `iv`, `ciphertext`.
 The existing crypto implementation is reused:
 
-- ECDH P-256 → HKDF-SHA256, salt raw sid, info `hermes-secure-input/v1/submit`.
+- ECDH P-256 → HKDF-SHA256, salt raw sid, info `hermes-browser-credentials/v1/submit`.
 - AES-256-GCM, random 12-byte IV; AAD is `native-login-once:<request_id>`.
 - Decrypted object has EXACTLY `kind`, `operation_id`, `context_id`, `profile`,
   `vault_id`, `password`, matching every immutable request scope field.

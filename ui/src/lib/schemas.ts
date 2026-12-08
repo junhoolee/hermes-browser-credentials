@@ -18,7 +18,7 @@ export const apiKeySchema = z.object({
         .max(4096, 'API 키가 너무 깁니다. 4,096자 이하만 받습니다.')
         .refine((s) => !/[\r\n]/.test(s), 'API 키에 줄바꿈이 들어 있습니다. 한 줄로 붙여 넣으세요.')
         // The server takes printable ASCII only for an API key: no non-ASCII letter, control character or
-        // line separator such as U+2028 (secure_input/server.py validate_plain, secure_input/validation.py).
+        // line separator such as U+2028 (browser_credentials/server.py validate_plain, browser_credentials/validation.py).
         .refine(
           (s) => /^[\x20-\x7E]*$/.test(s),
           'API 키에는 영문, 숫자, 기호, 공백만 넣을 수 있습니다. 붙여 넣은 값에 다른 글자가 섞였는지 확인하세요.',

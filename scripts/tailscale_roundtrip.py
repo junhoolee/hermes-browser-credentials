@@ -27,14 +27,14 @@ REPO = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(REPO))
 sys.path.insert(0, str(REPO / "tests"))
 # Since fix 1 RequestSpec checks env names with Hermes' hermes_cli.config (appended, like the gateway), and
-# SECURE_INPUT_* names are refused, so the test variables are called ROUNDTRIP_CHECK_*.
-sys.path.append(os.environ.get("SECURE_INPUT_HERMES_AGENT_DIR") or str(Path.home() / ".hermes" / "hermes-agent"))
+# BROWSER_CREDENTIALS_* names are refused, so the test variables are called ROUNDTRIP_CHECK_*.
+sys.path.append(os.environ.get("BROWSER_CREDENTIALS_HERMES_AGENT_DIR") or str(Path.home() / ".hermes" / "hermes-agent"))
 sys.dont_write_bytecode = True
 
 from helpers.browser_client import BrowserClient  # noqa: E402
-from secure_input.launcher import start_request  # noqa: E402
-from secure_input.serve import ServeManager  # noqa: E402
-from secure_input.spec import RequestSpec  # noqa: E402
+from browser_credentials.launcher import start_request  # noqa: E402
+from browser_credentials.serve import ServeManager  # noqa: E402
+from browser_credentials.spec import RequestSpec  # noqa: E402
 
 failures: list[str] = []
 
@@ -66,7 +66,7 @@ def https_get(url: str, attempts: int = 10):
 
 def api_key_spec(root: Path, env_var: str) -> RequestSpec:
     return RequestSpec.from_dict({
-        "kind": "api_key", "purpose": "secure-input Tailscale round trip test", "label": "roundtrip test",
+        "kind": "api_key", "purpose": "browser-credentials Tailscale round trip test", "label": "roundtrip test",
         "requester": {"type": "user", "profile": "default", "platform": "cli", "session_key": "roundtrip",
                       "user_id": "local"},
         "target_profile": "default", "profile_editable": True, "env_var": env_var,
@@ -127,7 +127,7 @@ def stage_two_concurrent(root: Path, static: Path, serve: ServeManager, canary: 
 
 
 def main() -> int:
-    work = Path(tempfile.mkdtemp(prefix="secure-input-roundtrip-"))
+    work = Path(tempfile.mkdtemp(prefix="browser-credentials-roundtrip-"))
     root = work / "hermes"
     (root / "profiles" / "worker").mkdir(parents=True)
     static = work / "static"
@@ -139,7 +139,7 @@ def main() -> int:
     print(f"tailscale CLI: {serve.bin}")
     print(f"serve status before: {serve.status_text()!r}")
     spec = RequestSpec.from_dict({
-        "kind": "api_key", "purpose": "secure-input Tailscale round trip test", "label": "roundtrip test",
+        "kind": "api_key", "purpose": "browser-credentials Tailscale round trip test", "label": "roundtrip test",
         "requester": {"type": "user", "profile": "default", "platform": "cli", "session_key": "roundtrip",
                       "user_id": "local"},
         "target_profile": "default", "profile_editable": True, "env_var": "ROUNDTRIP_CHECK_TEST",

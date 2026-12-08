@@ -21,10 +21,10 @@ from pathlib import Path
 
 import pytest
 
-from secure_input.spec import RequestSpec
-from secure_input.storage import run_storage
-from secure_input.stores import keychain
-from secure_input.stores import keychain_file as kf
+from browser_credentials.spec import RequestSpec
+from browser_credentials.storage import run_storage
+from browser_credentials.stores import keychain
+from browser_credentials.stores import keychain_file as kf
 from test_server_app import Harness
 from test_server_stores import audit
 
@@ -39,12 +39,12 @@ _SEARCH: dict = {}
 
 BOOT = r"""
 import functools, sys
-from secure_input.stores import keychain, keychain_ops
+from browser_credentials.stores import keychain, keychain_ops
 kw = dict(security_path={sec!r}, keychain_dir={kc_dir!r})
 for mod, names in ((keychain_ops, ("inspect", "change_password", "unlock")), (keychain, ("preflight", "save"))):
     for n in names:
         setattr(mod, n, functools.partial(getattr(mod, n), **kw))
-from secure_input import storage
+from browser_credentials import storage
 sys.exit(storage.main())
 """
 

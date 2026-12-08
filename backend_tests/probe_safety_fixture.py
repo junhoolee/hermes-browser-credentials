@@ -8,7 +8,7 @@ import os
 import runpy
 from pathlib import Path
 
-os.environ["SECURE_INPUT_HERMES_AGENT_DIR"] = str(Path.cwd())
+os.environ["BROWSER_CREDENTIALS_HERMES_AGENT_DIR"] = str(Path.cwd())
 fixture = Path("tests/conftest.py")
 ns = runpy.run_path(str(fixture))
 probe = str(Path(os.environ["TMPDIR"]) / "backend-safety-probe-never-written")

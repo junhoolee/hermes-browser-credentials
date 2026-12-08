@@ -1,0 +1,7 @@
+<!doctype html><html lang=de><head><meta charset=utf-8><title>Beispiel-Anmeldung</title><script src="/common.js"></script></head><body>
+<div><label>Kennung <input id=u type=text name=userid autocomplete=username></label>
+<label>Passwort <input id=p type=password name=userpw></label>
+<div id=err role=alert hidden></div><div id=go role=button tabindex=0 style="display:inline-block;padding:4px;border:1px solid">Anmelden</div></div>
+<script>$('#go').onclick = async () => {
+  if (await post('login', {identifier: $('#u').value, password: $('#p').value})) home(); else fail(); };</script>
+</body></html>

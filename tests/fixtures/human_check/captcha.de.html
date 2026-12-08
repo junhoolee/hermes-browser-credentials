@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="de"><head><meta charset="utf-8"><title>Sicherheitsprüfung</title></head>
+<body><main>
+<h1>Geben Sie die Zeichen im Bild ein</h1>
+<div class="g-recaptcha">
+<img data-captcha src="data:image/svg+xml;utf8,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='50'%3E%3Ctext x='20' y='35' font-size='28'%3E7Kq2%3C/text%3E%3C/svg%3E" alt="Captcha-Bild" width="160" height="50">
+<form id="f" action="#"><input name="answer"><button type="submit">Senden</button></form>
+</div>
+<p id="done" hidden>Angemeldet</p>
+</main>
+<script>document.getElementById('f').addEventListener('submit', (e) => { e.preventDefault();
+  if (document.querySelector('input[name=answer]').value === '7Kq2') document.getElementById('done').hidden = false; });</script>
+</body></html>

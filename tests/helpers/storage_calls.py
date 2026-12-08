@@ -8,8 +8,8 @@ the server could not import Hermes' masked-value check, so the storage process r
 
 from __future__ import annotations
 
-from secure_input.storage import run_storage
-from secure_input.stores.base import StoreError
+from browser_credentials.storage import run_storage
+from browser_credentials.stores.base import StoreError
 
 
 def save_one(python: str, home, req: dict) -> dict:

@@ -1,8 +1,8 @@
-"""`/secure-input` argument parsing (card 5.2)."""
+"""`/browser-credentials` argument parsing (card 5.2)."""
 
 import pytest
 
-from secure_input.command import CommandError, parse_command, USAGE
+from browser_credentials.command import CommandError, parse_command, USAGE
 
 
 def test_key_with_defaults():
@@ -54,7 +54,7 @@ def test_usage_mentions_all_forms():
         assert form in USAGE
 
 
-# --- card 3: /secure-input secret <keychain_item> (plan 7.1) ------------------------------------------------------
+# --- card 3: /browser-credentials secret <keychain_item> (plan 7.1) ------------------------------------------------------
 
 def test_secret_with_defaults():
     c = parse_command("secret test-item")
@@ -81,9 +81,9 @@ def test_secret_bad_arguments(raw):
 
 
 def test_usage_mentions_secret_and_no_store_option():
-    assert "/secure-input secret <keychain_item>" in USAGE
+    assert "/browser-credentials secret <keychain_item>" in USAGE
     # the request commands pick no store (the page does); only the read-only list takes --store (11.10)
-    requests = [ln for ln in USAGE.splitlines() if ln.strip().startswith(("/secure-input key ", "/secure-input login ",
-                                                                          "/secure-input secret "))]
+    requests = [ln for ln in USAGE.splitlines() if ln.strip().startswith(("/browser-credentials key ", "/browser-credentials login ",
+                                                                          "/browser-credentials secret "))]
     assert len(requests) == 3 and not any("--store" in ln for ln in requests)
-    assert [ln for ln in USAGE.splitlines() if "--store" in ln][0].strip().startswith("/secure-input list")
+    assert [ln for ln in USAGE.splitlines() if "--store" in ln][0].strip().startswith("/browser-credentials list")

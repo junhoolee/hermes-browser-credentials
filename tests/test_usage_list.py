@@ -5,7 +5,7 @@ from __future__ import annotations
 
 import json
 
-from secure_input import inventory, usage
+from browser_credentials import inventory, usage
 from test_inventory import _slack_format
 from test_usage import NOW, SITE, use_line, write_log
 
@@ -79,7 +79,7 @@ def test_the_refused_attempts_are_on_top_and_only_when_there_are_some(hermes_roo
                                 prefix="!")
     lines = text.splitlines()
     assert lines[1] == ("거절된 시도 2건(최근 30일): 쓸 수 없는 곳에서 1건, 직접 채우려 해서 막음 1건. "
-                        "사이트별로는 !secure-input log <사이트>, 모든 사이트는 !secure-input log 로 봅니다.")
+                        "사이트별로는 !browser-credentials log <사이트>, 모든 사이트는 !browser-credentials log 로 봅니다.")
 
 
 def test_the_list_text_survives_the_slack_adapter(hermes_root):
@@ -93,11 +93,11 @@ def test_the_list_text_survives_the_slack_adapter(hermes_root):
 
 
 def test_the_plugin_list_and_the_agent_tool_carry_the_two_fields(hermes_root, monkeypatch):
-    from secure_input.plugin import SecureInput
+    from browser_credentials.plugin import BrowserCredentials
     from test_plugin import FakeCtx
 
     write_log(hermes_root, [use_line(3)])
-    svc = SecureInput(FakeCtx("default"), hermes_root=lambda: str(hermes_root))
+    svc = BrowserCredentials(FakeCtx("default"), hermes_root=lambda: str(hermes_root))
     monkeypatch.setattr(inventory, "build", lambda deps, stores=None, site=None: listed(ITEMS))
     monkeypatch.setattr(usage, "_now", lambda: NOW)
     tool = json.loads(svc.tool_inventory({}))

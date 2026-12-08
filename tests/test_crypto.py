@@ -3,7 +3,7 @@ import os
 import pytest
 
 from helpers.browser_client import encrypt_submission, unb64u
-from secure_input.crypto import CryptoFormatError, DecryptError, ServerKey, b64u_decode, b64u_encode
+from browser_credentials.crypto import CryptoFormatError, DecryptError, ServerKey, b64u_decode, b64u_encode
 
 
 def test_b64url_has_no_padding_and_roundtrips():

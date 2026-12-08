@@ -1,6 +1,6 @@
 """Python stand-in for the browser side of the protocol (docs/protocol.md 5.4).
 
-Written independently from ``secure_input.crypto`` so the round-trip tests check the
+Written independently from ``browser_credentials.crypto`` so the round-trip tests check the
 contract, not the server's own helper. Mirrors WebCrypto: ECDH P-256 -> shared x (32 bytes)
 -> HKDF-SHA256(salt=sid raw, info=HKDF_INFO, 32) -> AES-256-GCM(iv 12, aad=request_id).
 """
@@ -18,7 +18,7 @@ from cryptography.hazmat.primitives.asymmetric import ec
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-INFO = b"hermes-secure-input/v1/submit"
+INFO = b"hermes-browser-credentials/v1/submit"
 
 
 def b64u(data: bytes) -> str:

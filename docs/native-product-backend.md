@@ -2,7 +2,7 @@
 
 ## Private caller contract
 
-`SecureInput.native_password_prompt(descriptor, *, purpose, label)` is an internal Python service entry, not a registered tool, command, schema field or arbitrary PID/window selector. A trusted caller supplies the OS owner's nonsecret, pre-input capture descriptor as a JSON-compatible dict. This does not itself certify the descriptor: `secure_input.native_delivery.prepare_native_delivery` must validate its exact signed renderer/process/session/window capture and prepare the owned AX handles in the server child.
+`BrowserCredentials.native_password_prompt(descriptor, *, purpose, label)` is an internal Python service entry, not a registered tool, command, schema field or arbitrary PID/window selector. A trusted caller supplies the OS owner's nonsecret, pre-input capture descriptor as a JSON-compatible dict. This does not itself certify the descriptor: `browser_credentials.native_delivery.prepare_native_delivery` must validate its exact signed renderer/process/session/window capture and prepare the owned AX handles in the server child.
 
 The backend wraps the descriptor with the current requester (profile/platform/session_key/user_id), a one-shot capability and at most 60 seconds of same-host monotonic lifetime. This is the entire capture capability window, not a 300-second native submission promise: the server clamps api/open submit_deadline_s to the remaining capability lifetime and its supervisor expires it without waiting for another submit. Existing normal-mode TTL behavior is unchanged. `RequestSpec.for_native` freezes a JSON copy. `launcher.start_request` assigns its real UUID and calls `to_server_config(request_id)` once, before spawning. Only the existing inherited stdin configuration carries `native_request = {request_id, requester, expires_at, descriptor}`. Neither `RequestSpec.from_dict` nor `to_dict` accepts/emits the capability. `RequestSpec.from_server_config` checks the exact request ID/requester/lifetime and all the ordinary spec constraints. Native mode cannot change profile or choose any store. No descriptor/PNG is put into active JSON, audit, environment, argv, results or stdout.
 
@@ -10,7 +10,7 @@ This is a process-local trusted-caller boundary, not a cryptographic signature o
 
 ## Existing server/encryption path
 
-The implementation stays on `launcher.start_request` → existing `secure_input.server.main` / `ServerContext` → existing ASGI `api/open`, `api/submit`, `api/cancel`, existing serving helpers and v2 ECDH/HKDF/AES-GCM envelope. It does not call `NativeLink`, `native_http`, a prototype listener, new HTML or a second encryption implementation.
+The implementation stays on `launcher.start_request` → existing `browser_credentials.server.main` / `ServerContext` → existing ASGI `api/open`, `api/submit`, `api/cancel`, existing serving helpers and v2 ECDH/HKDF/AES-GCM envelope. It does not call `NativeLink`, `native_http`, a prototype listener, new HTML or a second encryption implementation.
 
 Inside the SAME server child, create preflight imports the actual `native_delivery.prepare_native_delivery` by default. `native_factory` may only be supplied by Python callers to `ServerContext` or `main` for tests; it is never loaded from JSON, environment, a module path argument or the web. After merge the default must reach the OS owner's real module; this backend tree alone does not contain that module.
 

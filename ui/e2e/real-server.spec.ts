@@ -1,4 +1,4 @@
-// Real round trips (integration card, criterion 3 and 5): a real secure-input server process and
+// Real round trips (integration card, criterion 3 and 5): a real browser-credentials server process and
 // storage grandchild (scripts/e2e_real_driver.py, Hermes' venv Python) serve the built page on
 // http://127.0.0.1. The browser fills canary values and submits; the driver compares what was stored
 // (.env line, vault read-back, delivered code) with what was typed and reports booleans only.

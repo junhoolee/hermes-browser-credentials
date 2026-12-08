@@ -1,4 +1,4 @@
-"""The saved-credential inventory (docs/protocol.md 11.10): ``secure_input_inventory`` and ``/secure-input list``.
+"""The saved-credential inventory (docs/protocol.md 11.10): ``browser_credentials_inventory`` and ``/browser-credentials list``.
 
 Everything runs on fakes: a temp ``HERMES_HOME`` tree, a fake ``security``, fake Hermes login backends, a fake Aside
 folder with its own sqlite index, and a fake storage process. Item, site and account names use only ``example-*`` and
@@ -11,8 +11,8 @@ import re
 
 import pytest
 
-from secure_input import inventory
-from secure_input.stores import keychain_file
+from browser_credentials import inventory
+from browser_credentials.stores import keychain_file
 
 from test_store_keychain import Fake
 
@@ -347,7 +347,7 @@ def write_env(home, text):
 
 
 def record_placement(root, env_var, profile):
-    from secure_input.stores import placements
+    from browser_credentials.stores import placements
     placements.record(root, f"api_key|{env_var}", [{"store": "env", "saved": True, "profile": profile,
                                                      "env_var": env_var}], when="2026-12-01T10:00:00+09:00")
 
@@ -484,7 +484,7 @@ def test_aside_vault_counts_live_items_and_their_sites_read_only(sec, aside, mon
     assert snapshot(aside.folder) == before
     assert len(rows) == 1
     row = rows[0]
-    from secure_input.aside import vault_id
+    from browser_credentials.aside import vault_id
     assert row["vault"] == vault_id("example-vault-a") and row["profiles"] == ["Example"]
     assert row["status"] == "ok" and row["count"] == 2 and row["identifier_visible"] is False
     assert sorted(i["site"] for i in row["items"]) == ["example-shop.com", "login.example.com"]
@@ -559,7 +559,7 @@ def test_aside_not_usable_is_one_not_set_up_row(sec, aside, monkeypatch):
     rows = inventory.collect_aside(deps_for(sec))
     assert rows == [{"store": "aside_vault", "vault": None, "profiles": [], "identifier_visible": False,
                      "status": "not_set_up", "reason": "no_vault_account", "count": 0, "items": []}]
-    monkeypatch.setenv("SECURE_INPUT_ASIDE_BIN", str(aside.folder / "missing-aside"))
+    monkeypatch.setenv("BROWSER_CREDENTIALS_ASIDE_BIN", str(aside.folder / "missing-aside"))
     assert inventory.collect_aside(deps_for(sec))[0]["reason"] == "aside_not_found"
     off = inventory.collect_aside(deps_for(sec, aside_enabled=False))[0]
     assert off["status"] == "not_set_up" and off["reason"] == "aside_vault_disabled" and off["count"] == 0
@@ -583,7 +583,7 @@ def test_aside_switched_off_is_zero_and_not_an_uncounted_store():
 
 def add_logins(home, *ids, origin="https://admin.example.com"):
     import sys
-    from secure_input.storage import hermes_agent_dir
+    from browser_credentials.storage import hermes_agent_dir
     if str(hermes_agent_dir()) not in sys.path:
         sys.path.append(str(hermes_agent_dir()))
     from agent.vault_store import VaultStore
@@ -598,15 +598,15 @@ def test_storage_count_phase_says_only_how_many_logins(hermes_root):
     import json
     import subprocess
     import sys
-    from secure_input.storage import PLUGIN_ROOT, _child_env, run_storage
+    from browser_credentials.storage import PLUGIN_ROOT, _child_env, run_storage
     home = hermes_root / "profiles" / "worker"
     add_logins(home, "example-a@example.com", "example-b@example.com", origin="https://example-shop.com")
     request = {"phase": "count", "kind": "inventory", "stores": [], "request_id": "0" * 32, "profile": "worker"}
     raw = run_storage(sys.executable, home, request)
     assert raw["count"] == {"hermes_vault": {"available": True, "reason": None, "count": 2}}
-    from secure_input import storage
+    from browser_credentials import storage
     request = dict(request, keychain_dir=storage.child_keychain_dir())  # never ~/Library/Keychains (conftest)
-    out = subprocess.run([sys.executable, "-P", "-m", "secure_input.storage"], input=json.dumps(request),
+    out = subprocess.run([sys.executable, "-P", "-m", "browser_credentials.storage"], input=json.dumps(request),
                          capture_output=True, text=True, env=_child_env(home), cwd=str(PLUGIN_ROOT), timeout=60).stdout
     assert "example-a" not in out and "example-shop" not in out and CANARY not in out
     empty = hermes_root / "profiles" / "example-empty"
@@ -622,7 +622,7 @@ def tree(folder):
 
 def test_other_profiles_give_counts_only_and_their_keychain_file_is_never_touched(sec, hermes_root):
     import sys
-    from secure_input.storage import run_storage
+    from browser_credentials.storage import run_storage
     other = hermes_root / "profiles" / "worker"
     add_logins(other, "example-a@example.com")
     write_env(other, f"EXAMPLE_API_KEY={CANARY}\nEXAMPLE_OTHER_TOKEN={CANARY}\nEXAMPLE_SETTING=x\n")
@@ -781,13 +781,13 @@ def test_slack_text_sums_up_first_then_each_store_then_other_profiles():
     lines = text.splitlines()
     assert lines[0].startswith("저장된 자격증명") and "합계 6개" in text
     assert "ex***@example.com" in text and "https://example-0.example.com" in text
-    assert "[Bitwarden] 잠김, 건수 모름" in text and "!secure-input bitwarden-unlock" in text
+    assert "[Bitwarden] 잠김, 건수 모름" in text and "!browser-credentials bitwarden-unlock" in text
     assert "- `EXAMPLE_API_KEY` (이 플러그인이 저장)" in lines and "hermes-secure-input.example-key" in text
     assert "다른 프로그램 항목 3개" in text and "0a1b2c3d" in text and "example-shop.com" in text
     other = [ln for ln in lines if ln.startswith("다른 프로필")]
     assert other and "example-other" in other[0] and lines.index(other[0]) > lines.index("[.env] 1개")
     # The result's note speaks to the agent ("사용자에게 ... 알리세요", tool names): the person gets NOTE only.
-    assert lines[-1] == inventory.NOTE and "example note" not in text and "secure_input_" not in text
+    assert lines[-1] == inventory.NOTE and "example note" not in text and "browser_credentials_" not in text
     for bad in (CANARY, "example-user@", "example-person", *FORBIDDEN, *VALUE_KEYS[:5]):
         assert bad not in text, bad
 
@@ -806,7 +806,7 @@ def test_slack_text_names_the_uncounted_stores_as_their_rows_do():
 def test_slack_text_says_what_the_total_leaves_out():
     text = inventory.slack_text(sample(), prefix="!")
     assert "다른 프로그램 항목 3개는 이름을 보이지 않고 합계에 넣지 않습니다" in text
-    assert "남은 임시 키체인 항목 1개(합계에 넣지 않음): secure-input README의" in text
+    assert "남은 임시 키체인 항목 1개(합계에 넣지 않음): browser-credentials README의" in text
     assert "다른 프로필(건수만, 합계에 넣지 않음): example-other" in text
 
 
@@ -815,7 +815,7 @@ def test_slack_text_says_to_list_again_after_opening_and_what_a_timeout_is():
     raw["stores"].append({"store": "aside_vault", "vault": "5e6f7a8b", "profiles": [], "status": "unavailable",
                           "reason": "store_timeout", "count": None, "identifier_visible": False, "items": []})
     text = inventory.slack_text(raw, prefix="!")
-    assert "[Bitwarden] 잠김, 건수 모름. !secure-input bitwarden-unlock으로 연 뒤 다시 조회하세요" in text
+    assert "[Bitwarden] 잠김, 건수 모름. !browser-credentials bitwarden-unlock으로 연 뒤 다시 조회하세요" in text
     assert "[Aside 금고 5e6f7a8b] 확인하지 못했습니다(사유 store_timeout, 20초 안에 답이 없음). 다시 조회해 보세요" in text
 
 
@@ -826,7 +826,7 @@ def test_slack_text_says_why_an_aside_count_differs_from_its_sites():
 
 
 def test_slack_text_uses_the_slash_prefix_outside_slack():
-    assert "/secure-input bitwarden-unlock" in inventory.slack_text(sample(), prefix="/")
+    assert "/browser-credentials bitwarden-unlock" in inventory.slack_text(sample(), prefix="/")
 
 
 def test_slack_text_folds_a_long_store():
@@ -884,13 +884,13 @@ def test_summary_line_has_short_states_and_the_open_command_only_in_the_block_he
     assert "Bitwarden 잠김" in summary and "열려면" not in summary and "건수 모름" not in summary
     assert "." not in summary.replace(".env", "")
     head = next(ln for ln in lines if ln.startswith("[Bitwarden]"))
-    assert "!secure-input bitwarden-unlock" in head
+    assert "!browser-credentials bitwarden-unlock" in head
     assert sum("bitwarden-unlock" in ln for ln in lines) == 1
 
 
 def test_text_limit_is_the_slack_adapter_message_length():
     import re
-    from secure_input.storage import hermes_agent_dir
+    from browser_credentials.storage import hermes_agent_dir
     src = (hermes_agent_dir() / "plugins" / "platforms" / "slack" / "adapter.py").read_text()
     assert int(re.search(r"MAX_MESSAGE_LENGTH = (\d+)", src).group(1)) == inventory.TEXT_LIMIT
 
@@ -898,8 +898,8 @@ def test_text_limit_is_the_slack_adapter_message_length():
 # --- 4.1 the command line -----------------------------------------------------------------------------------
 
 def test_list_command_parses_stores_and_site():
-    from secure_input.command import USAGE, parse_command
-    assert "/secure-input list [--store <이름>]... [--site <호스트>]" in USAGE
+    from browser_credentials.command import USAGE, parse_command
+    assert "/browser-credentials list [--store <이름>]... [--site <호스트>]" in USAGE
     cmd = parse_command("list")
     assert cmd.action == "list" and cmd.stores == () and cmd.site is None
     cmd = parse_command("list --store keychain --store env --site https://example.com/login")
@@ -909,7 +909,7 @@ def test_list_command_parses_stores_and_site():
 @pytest.mark.parametrize("raw", ["list example", "list --store", "list --site a --site b", "list --profile x",
                                  "list --purpose x"])
 def test_list_command_takes_only_store_and_site(raw):
-    from secure_input.command import CommandError, parse_command
+    from browser_credentials.command import CommandError, parse_command
     with pytest.raises(CommandError):
         parse_command(raw)
 
@@ -918,7 +918,7 @@ def test_list_command_takes_only_store_and_site(raw):
 
 @pytest.fixture
 def svc(sec, hermes_root, monkeypatch):
-    from secure_input import plugin as plugin_mod
+    from browser_credentials import plugin as plugin_mod
     from test_plugin import FakeCtx
     monkeypatch.setattr(plugin_mod, "KEYCHAIN_DIR", str(sec.kc_dir))
     monkeypatch.setattr(plugin_mod, "KEYCHAIN_SECURITY", str(sec.path))
@@ -926,7 +926,7 @@ def svc(sec, hermes_root, monkeypatch):
     backends = [FakeBackend("local", [meta("https://example-shop.com", "example-user@example.com")]),
                 FakeBackend("bitwarden", needs_unlock=True, unlocked=False)]
     monkeypatch.setattr(inventory, "core_backends", lambda: backends)
-    s = plugin_mod.SecureInput(FakeCtx("default"), hermes_root=lambda: str(hermes_root),
+    s = plugin_mod.BrowserCredentials(FakeCtx("default"), hermes_root=lambda: str(hermes_root),
                                check_store=lambda home, req: {"count": {"hermes_vault": {
                                    "available": True, "reason": None, "count": 1}}})
     s.backends = backends
@@ -990,8 +990,8 @@ def test_tool_refuses_unknown_arguments_and_logs_the_refusal(svc, hermes_root):
 
 def test_list_command_answers_with_the_slack_text(svc, hermes_root):
     text = svc.command("list", platform="slack")
-    assert text.startswith("저장된 자격증명 목록(프로필 default)") and "!secure-input bitwarden-unlock" in text
-    assert "/secure-input bitwarden-unlock" in svc.command("list --store bitwarden", platform="cli")
+    assert text.startswith("저장된 자격증명 목록(프로필 default)") and "!browser-credentials bitwarden-unlock" in text
+    assert "/browser-credentials bitwarden-unlock" in svc.command("list --store bitwarden", platform="cli")
     assert svc.command("list --store example-unknown", platform="slack") == inventory.ARGS_NOTE
     assert "ex***@example.com" in svc.command("list --site example-shop.com", platform="slack")
     assert [ln["requester"]["type"] for ln in audit_lines(hermes_root)] == ["user"] * 4
@@ -999,27 +999,29 @@ def test_list_command_answers_with_the_slack_text(svc, hermes_root):
 
 def test_inventory_schema_and_registration():
     from pathlib import Path
-    from secure_input import plugin as plugin_mod
+    from browser_credentials import plugin as plugin_mod
     schema = plugin_mod.INVENTORY_SCHEMA
-    assert schema["name"] == "secure_input_inventory"
+    assert schema["name"] == "browser_credentials_inventory"
     props = schema["parameters"]["properties"]
     assert set(props) == {"stores", "site"} and schema["parameters"].get("required", []) == []
     assert props["stores"]["type"] == "array" and props["stores"]["items"]["type"] == "string"
     d = schema["description"]
-    for phrase in ("how many", "never carries a value", "masked", "browser_vault", "action=list",
+    for phrase in ("how many", "never carries a value", "masked", "browser_credentials_login", "gives no handles",
                    "never asks anyone for a password", "never opens a store", "locked or not",
-                   "no site address or login id", "secure_input_vault_unlock",
+                   "no site address or login id", "browser_credentials_unlock (target bitwarden)",
                    "wrap each masked login id in backticks"):
         assert phrase in d, phrase
     # The list no longer opens the first-password keychain file: both keychain rows are read without opening.
-    for gone in ("while its password is still the first one", "opens by itself", "secure_input_keychain_unlock"):
+    # Signing in goes through browser_credentials_login, not core browser_vault list (skills/saved-credentials).
+    for gone in ("while its password is still the first one", "opens by itself", "target keychain",
+                 "browser_vault action=list"):
         assert gone not in d, gone
     root = Path(plugin_mod.__file__).resolve().parent.parent
     text = (root / "plugin.yaml").read_text()
-    assert "  - secure_input_inventory\n" in text and "version: 0.8.0" in text
-    assert "describes version 0.8.0 of the plugin" in (root / "README.md").read_text()
-    assert "플러그인 0.8.0판" in (root / "README.ko.md").read_text()
-    assert "secure_input_inventory" in (root / "scripts" / "plugin_load_check.py").read_text()
+    assert "  - browser_credentials_inventory\n" in text and "version: 0.9.0" in text
+    assert "describes version 0.9.0 of the plugin" in (root / "README.md").read_text()
+    assert "플러그인 0.9.0판" in (root / "README.ko.md").read_text()
+    assert "browser_credentials_inventory" in (root / "scripts" / "plugin_load_check.py").read_text()
 
 
 # --- 11. no path that reads a value -------------------------------------------------------------------------
@@ -1027,7 +1029,7 @@ def test_inventory_schema_and_registration():
 def test_the_collecting_code_has_no_value_reading_call():
     import ast
     from pathlib import Path
-    from secure_input import storage
+    from browser_credentials import storage
     src = Path(inventory.__file__).read_text()
     count_phase = ast.get_source_segment(Path(storage.__file__).read_text(), next(
         n for n in ast.parse(Path(storage.__file__).read_text()).body

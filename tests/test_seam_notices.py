@@ -6,9 +6,9 @@ The approval of branch 1 is the core's own prompt (``request_elicitation_consent
 
 from __future__ import annotations
 
-from secure_input import notify, scope
-from secure_input.notify import LinkCard, TextNotifier
-from secure_input.plugin import SecureInput
+from browser_credentials import notify, scope
+from browser_credentials.notify import LinkCard, TextNotifier
+from browser_credentials.plugin import BrowserCredentials
 from test_plugin import FakeCtx
 
 
@@ -16,7 +16,7 @@ def test_a_refusal_notice_and_a_failed_submit_line_each_keep_their_own_message(m
     monkeypatch.setenv("HERMES_SESSION_PLATFORM", "slack")
     monkeypatch.setenv("HERMES_SESSION_KEY", "agent:main:slack:thread:CEXAMPLE:1795.1")
     ctx = FakeCtx("default")
-    svc = SecureInput(ctx, settings=lambda k, d: d)
+    svc = BrowserCredentials(ctx, settings=lambda k, d: d)
     notifier = TextNotifier(ctx.post_message)
     card = LinkCard(url="https://example.invalid/si/x", purpose="관리 화면 로그인", kind="login", label="admin",
                     target_profile="default", open_s=60, submit_s=300)
@@ -30,7 +30,7 @@ def test_a_refusal_notice_and_a_failed_submit_line_each_keep_their_own_message(m
 
     assert len(ctx.posts) == 2  # the link card and the refusal: two messages
     refusal = ctx.posts[1]
-    assert refusal.startswith("secure-input: ") and "`login.example.invalid`" in refusal
+    assert refusal.startswith("browser-credentials: ") and "`login.example.invalid`" in refusal
     assert ctx.handles[1].edits == []  # nobody edits the refusal
     [edited] = ctx.handles[0].edits  # the failed submit edits the link message only ...
     assert edited.startswith(notify.fallback_text(card)) and edited.endswith(line)  # ... keeping the card

@@ -1,4 +1,4 @@
-"""The per-profile keychain file module (docs/protocol.md 8.4): ``secure_input.stores.keychain_file``.
+"""The per-profile keychain file module (docs/protocol.md 8.4): ``browser_credentials.stores.keychain_file``.
 
 Every test plugs the fake ``security`` (``test_store_keychain.Fake``) in through the ``security_path`` argument, the
 keychain folder through ``keychain_dir`` and the lock probe through ``lock_probe``; the real keychain is never
@@ -16,7 +16,7 @@ import sys
 
 import pytest
 
-from secure_input.stores import keychain_file as kf
+from browser_credentials.stores import keychain_file as kf
 
 from test_store_keychain import PROFILE, Fake
 

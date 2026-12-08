@@ -18,9 +18,9 @@ import pytest
 
 from helpers.fake_aside import make_fake_aside
 from helpers.fake_bw import make_fake_security
-from secure_input import aside, vault_unlock
-from secure_input.launcher import Outcome
-from secure_input.plugin import SecureInput
+from browser_credentials import aside, vault_unlock
+from browser_credentials.launcher import Outcome
+from browser_credentials.plugin import BrowserCredentials
 from test_plugin import FakeCtx
 
 PWM_A, PWM_B = "example-pwm-account-a-0001", "example-pwm-account-b-0002"
@@ -95,7 +95,7 @@ class World:
             self.started.append(spec)
             return DoneHandle(spec)
 
-        return SecureInput(FakeCtx(), start=start, notifier_factory=lambda c: self.note,
+        return BrowserCredentials(FakeCtx(), start=start, notifier_factory=lambda c: self.note,
                            hermes_root=lambda: str(self.root), settings=lambda k, d: values.get(k, d),
                            check_store=lambda home, req: {"preflight": {s: {"available": True, "reason": None,
                                                                             "exists": None} for s in req["stores"]},
@@ -150,7 +150,7 @@ def test_locked_vault_the_keychain_value_opens_makes_the_link(world, entry):
     assert world.pw_a not in world.everything(out)
 
 
-@pytest.mark.parametrize("entry, needle", [("tool", "`secure_input_vault_unlock`"), ("command", "aside-unlock")])
+@pytest.mark.parametrize("entry, needle", [("tool", "`browser_credentials_unlock`"), ("command", "aside-unlock")])
 def test_locked_vault_without_a_keychain_value_makes_no_link(world, entry, needle):
     world.vaults(a_locked=True)
     out = request(world, entry)
@@ -211,7 +211,7 @@ def test_two_accounts_one_locked_keeps_only_the_open_one_and_says_how_many_were_
     assert out["aside_excluded"] == 1
     (card,) = world.note.cards
     assert card.aside_excluded == 1
-    from secure_input.notify import fallback_text
+    from browser_credentials.notify import fallback_text
     assert "열려 있지 않은 Aside 금고 1개는 고를 수 없습니다" in fallback_text(card)
 
 
@@ -224,7 +224,7 @@ def test_an_account_whose_state_cannot_be_read_is_left_out_without_being_called_
     (spec,) = world.started
     assert [c["id"] for c in spec.aside["choices"]] == [ID_B]
     assert out["aside_excluded"] == 1
-    from secure_input.notify import fallback_text
+    from browser_credentials.notify import fallback_text
     text = fallback_text(world.note.cards[0])
     assert "열려 있지 않은 Aside 금고 1개는 고를 수 없습니다" in text
     assert "잠긴" not in text
@@ -233,7 +233,7 @@ def test_an_account_whose_state_cannot_be_read_is_left_out_without_being_called_
 def test_a_named_account_that_is_locked_makes_no_link(world):
     world.vaults(a_locked=True, b_locked=False)
     out = request(world, "tool", {"aside_vault": ID_A})
-    refused(world, out, "tool", "aside_vault_locked", "`secure_input_vault_unlock`")
+    refused(world, out, "tool", "aside_vault_locked", "`browser_credentials_unlock`")
     assert out["aside_vaults"] == [{"id": ID_A, "state": "locked"}]
 
 
@@ -285,7 +285,7 @@ def test_check_tool_reads_no_state_while_the_aside_row_is_off(world):
 @pytest.mark.parametrize("two", [False, True])
 def test_the_check_costs_one_state_read_per_account(world, two):
     world.vaults(a_locked=False, b_locked=False if two else None)
-    from secure_input import aside_precheck
+    from browser_credentials import aside_precheck
     svc = world.svc()
     spec, _note, _info = svc._spec_from_args(dict(LOGIN), purpose=LOGIN["purpose"], label=LOGIN["label"],
                                              request=True)

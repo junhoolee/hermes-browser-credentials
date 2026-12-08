@@ -1,0 +1,6 @@
+<!doctype html><html lang=ja><head><meta charset=utf-8><title>ログインの例</title><script src="/common.js"></script></head><body>
+<form id=s1><label>メールアドレス <input id=u type=email name=identifier autocomplete=username></label>
+<button type=submit>次へ</button></form>
+<script>$('#s1').onsubmit = async (e) => { e.preventDefault();
+  if (await post('id', {identifier: $('#u').value})) location.href = '__ALT__/ja/c/03/password'; };</script>
+</body></html>

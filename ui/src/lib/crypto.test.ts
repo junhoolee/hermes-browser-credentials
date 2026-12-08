@@ -38,7 +38,7 @@ async function makeServer() {
     const shared = await subtle.deriveBits({ name: 'ECDH', public: clientPub }, pair.privateKey, 256)
     const ikm = await subtle.importKey('raw', shared, 'HKDF', false, ['deriveKey'])
     const key = await subtle.deriveKey(
-      { name: 'HKDF', hash: 'SHA-256', salt: b64urlDecode(body.sid), info: enc.encode('hermes-secure-input/v1/submit') },
+      { name: 'HKDF', hash: 'SHA-256', salt: b64urlDecode(body.sid), info: enc.encode('hermes-browser-credentials/v1/submit') },
       ikm,
       { name: 'AES-GCM', length: 256 },
       false,
@@ -73,7 +73,7 @@ describe('base64url', () => {
 
 describe('encryptSubmission (contract 4.3)', () => {
   it('uses the agreed HKDF info string', () => {
-    expect(HKDF_INFO).toBe('hermes-secure-input/v1/submit')
+    expect(HKDF_INFO).toBe('hermes-browser-credentials/v1/submit')
   })
 
   it('produces a body the server role decrypts back to the same plaintext', async () => {

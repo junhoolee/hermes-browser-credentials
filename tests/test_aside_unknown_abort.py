@@ -13,7 +13,7 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
-from secure_input import aside, native_auth, store_policy, vault_unlock
+from browser_credentials import aside, native_auth, store_policy, vault_unlock
 import test_aside_native_auth as native_fixture
 
 
@@ -81,7 +81,7 @@ class UnknownAbortGeneratedTests(unittest.TestCase):
         self.assertNotIn('synthetic-master-canary', json.dumps(result) + json.dumps(records))
         self.assertNotIn('fixture@example.invalid', json.dumps(result) + json.dumps(records))
         self.assertEqual(len(records), 1)
-        self.assertEqual(records[0]['request_id'], result['secure_input']['request_id'])
+        self.assertEqual(records[0]['request_id'], result['browser_credentials']['request_id'])
         self.assertEqual(records[0]['detail']['via'], result['via'])
         self.assertTrue(all(t['opens'] == t['closes'] for t in traces))
         return observation
@@ -96,7 +96,7 @@ class UnknownAbortGeneratedTests(unittest.TestCase):
         self.assertEqual((result['status'], result['reason']), ('failed', 'aside_state_unknown'))
         self.assertFalse(result['success'])
         self.assertEqual(result['via'], via)
-        self.assertEqual(result['secure_input']['request_id'],
+        self.assertEqual(result['browser_credentials']['request_id'],
                          'synthetic-link-request' if requests else None)
         self.assertEqual(observation['audit'][0]['detail']['reason'], 'aside_state_unknown')
         self.assertEqual(counts['native_denials'], 0, 'unknown must not dispatch a native credential consumer')

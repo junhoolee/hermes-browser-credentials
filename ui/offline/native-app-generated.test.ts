@@ -9,10 +9,11 @@ import { nativePeer } from '../e2e/native-contract-peer'
 import { imageAllowed, imgSources } from './preview-policy'
 import { FORM } from '../src/lib/copy'
 
-const html = readFileSync('../secure_input/static/index.html', 'utf8')
+const STATIC_DIR = '../browser_credentials/static' // in a variable: see preview-policy.ts
+const html = readFileSync(`${STATIC_DIR}/index.html`, 'utf8')
 const entry = html.match(/<script\b[^>]*\bsrc="(\.\/assets\/[^"/]+\.js)"/)?.[1]
 if (!entry) throw new Error('full App entry missing: run npm run build')
-const bundle = readFileSync(`../secure_input/static/${entry}`, 'utf8')
+const bundle = readFileSync(`${STATIC_DIR}/${entry}`, 'utf8')
 
 type Mode = 'delivered' | 'cleanup_unknown' | 'replayed' | 'lost_reply' | 'wrong_storage' | 'retryable_error'
 type Preview = 'ok' | 'digest' | 'missing' | 'expired' | 'network' | 'mime' | 'non_png'

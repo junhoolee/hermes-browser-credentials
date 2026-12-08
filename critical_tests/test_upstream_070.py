@@ -9,9 +9,9 @@ import pytest
 from starlette.testclient import TestClient
 from native_adapter_tests.test_native_delivery import REQUESTER
 from integration_tests.test_joined_contract import encrypt
-from secure_input import store_policy
-from secure_input.server import ServerContext, create_app
-from secure_input.spec import RequestSpec, build_store_rows
+from browser_credentials import store_policy
+from browser_credentials.server import ServerContext, create_app
+from browser_credentials.spec import RequestSpec, build_store_rows
 
 
 @pytest.mark.parametrize('word,terminal',[('busy',False),('vault_locked',True)])

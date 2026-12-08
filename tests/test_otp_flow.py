@@ -1,4 +1,4 @@
-"""``secure_input_enter_code`` (card 5.4, criterion 6), against Hermes' real browser_vault handler.
+"""``browser_credentials_enter_code`` (card 5.4, criterion 6), against Hermes' real browser_vault handler.
 
 The browser page is faked at Hermes' two page primitives (``_eval_js`` for inspection/origin and
 ``_eval_js_secret`` for the write). The gateway's Slack code card is simulated by a previous
@@ -49,13 +49,18 @@ def page(monkeypatch):
     monkeypatch.setattr(bvt, "_eval_js_secret", fake_secret)
     monkeypatch.setattr(bvt, "_page_backend", lambda task_id: None)
     monkeypatch.setattr(bvt, "_ensure_supervisor", lambda task_id: None)
+    # The code link's screenshot (contract 6-4) asks browser_exec: no real browser in these tests.
+    from tools.registry import registry
+    real_dispatch = registry.dispatch
+    monkeypatch.setattr(registry, "dispatch", lambda name, args, **kw: (
+        json.dumps({"error": "no browser in tests"}) if name == "browser_exec" else real_dispatch(name, args, **kw)))
     return state
 
 
 def run_enter_code(svc, adapter, args=None):
     """Run the tool on its own thread, with the gateway's Slack code card installed first."""
     from agent.vault_backends import unlock
-    from secure_input import otp_flow
+    from browser_credentials import otp_flow
 
     box = {}
 
@@ -85,7 +90,7 @@ def test_code_goes_through_our_page_into_the_page_write(env, page, canary):  # n
     t.join(30)
     res = json.loads(box["result"])
     assert res["success"] is True and res["filled_fields"] == 1 and res["source"] == "user"
-    assert res["secure_input"]["request_id"] == h.request_id
+    assert res["browser_credentials"]["request_id"] == h.request_id
     assert adapter.code_prompts == 0  # the Slack modal never ran
     assert box["restored"] is True  # previous slot callback put back
     entered = canary.replace("-", "")  # Hermes strips spaces and dashes before writing
@@ -97,7 +102,7 @@ def test_code_goes_through_our_page_into_the_page_write(env, page, canary):  # n
 
 
 def test_expired_code_request_returns_code_declined(env, page):  # noqa: F811
-    from secure_input import plugin as plugin_mod
+    from browser_credentials import plugin as plugin_mod
     svc = env(start=lambda spec, **kw: plugin_mod.start_request(spec, _test_ttls={"open": 1.0, "submit": 2.0}, **kw))
     adapter = FakeAdapter()
     t, box = run_enter_code(svc, adapter)
@@ -121,7 +126,7 @@ def test_no_code_field_is_passed_through_with_korean_note(env, page):  # noqa: F
         "사용자에게는 이 사이트의 코드 칸은 자동 입력이 되지 않는다는 사실만 알리세요. "
         "일회용 코드가 필요 없는 다른 로그인 방법이 있으면 그것을 쓰고, 없으면 이 로그인을 멈추세요."
     )
-    assert res["secure_input"]["request_id"] is None and svc.fake_slack.calls == []
+    assert res["browser_credentials"]["request_id"] is None and svc.fake_slack.calls == []
 
 
 def test_no_code_field_note_forbids_asking_for_the_code_in_chat(env, page):  # noqa: F811
@@ -136,7 +141,7 @@ def test_no_code_field_note_forbids_asking_for_the_code_in_chat(env, page):  # n
     assert res["error_type"] == "no_code_field"
     assert "채팅으로 묻지 마세요" in res["note"]
     assert "직접 입력을 부탁" not in res["note"]
-    assert res["secure_input"]["request_id"] is None and svc.fake_slack.calls == []
+    assert res["browser_credentials"]["request_id"] is None and svc.fake_slack.calls == []
     assert adapter.code_prompts == 0
 
 
@@ -170,7 +175,7 @@ def test_handle_without_authenticator_key_goes_through_our_page(env, page, canar
     t.join(30)
     res = json.loads(box["result"])
     assert res["success"] is True and res["source"] == "user"
-    assert res["secure_input"]["request_id"] == h.request_id
+    assert res["browser_credentials"]["request_id"] == h.request_id
     assert adapter.code_prompts == 0  # the Slack modal never ran
     entered = canary.replace("-", "")
     assert len(page["secret_exprs"]) == 1 and entered in page["secret_exprs"][0]
@@ -185,5 +190,5 @@ def test_handle_with_authenticator_key_needs_no_page(env, page, saved_login):  #
     t.join(30)
     res = json.loads(box["result"])
     assert res["success"] is True and res["source"] != "user"
-    assert res["secure_input"]["request_id"] is None and svc.fake_slack.calls == []
+    assert res["browser_credentials"]["request_id"] is None and svc.fake_slack.calls == []
     assert adapter.code_prompts == 0 and len(page["secret_exprs"]) == 1

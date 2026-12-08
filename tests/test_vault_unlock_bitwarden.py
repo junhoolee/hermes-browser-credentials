@@ -1,4 +1,4 @@
-"""``bitwarden_unlock`` and ``secure_input_vault_unlock`` (docs/protocol.md 2, 4, 11.7, 13).
+"""``bitwarden_unlock`` and ``browser_credentials_unlock`` target bitwarden (docs/protocol.md 2, 4, 11.7, 13).
 
 The request kind is tested in process (spec, ASGI app with a fake clock). The tool runs against Hermes' real
 ``browser_vault`` handler and a fake ``bw`` (``helpers.fake_bw``) placed first on ``PATH``; the profile keychain
@@ -17,11 +17,11 @@ import pytest
 
 from helpers.browser_client import BrowserClient
 from helpers.fake_bw import make_fake_bw, make_fake_security
-from secure_input import config, vault_unlock
-from secure_input import plugin as plugin_mod
-from secure_input.plugin import BLOCK_UNLOCK_MESSAGE
-from secure_input.spec import RequestSpec, SpecError
-from secure_input.stores import keychain_file
+from browser_credentials import config, vault_unlock
+from browser_credentials import plugin as plugin_mod
+from browser_credentials.plugin import BLOCK_UNLOCK_MESSAGE
+from browser_credentials.spec import RequestSpec, SpecError
+from browser_credentials.stores import keychain_file
 from test_plugin import env, everything_sent, live_handle, make_plugin, run_bg  # noqa: F401  (fixture reuse)
 from test_plugin_stores import svc_factory  # noqa: F401  (fixture reuse)
 from test_server_app import Harness
@@ -81,7 +81,7 @@ def test_password_is_delivered_once_untrimmed(bw_harness):
 
 
 def _card(**over):
-    from secure_input.notify import LinkCard
+    from browser_credentials.notify import LinkCard
     base = dict(kind="bitwarden_unlock", label="Bitwarden 잠금 해제", purpose="Bitwarden 금고를 열어야 합니다",
                 target_profile="default", url="https://fake-host.example-tailnet.ts.net/T/", profile_editable=False)
     base.update(over)
@@ -89,7 +89,7 @@ def _card(**over):
 
 
 def test_link_message_names_the_kind_and_says_nothing_is_stored():
-    from secure_input.notify import fallback_text
+    from browser_credentials.notify import fallback_text
     text = fallback_text(_card())
     assert "자격증명 입력 요청: Bitwarden 잠금 해제" in text
     assert "저장: 하지 않음(비밀번호는 Bitwarden 잠금 해제에만 쓰입니다)" in text
@@ -108,7 +108,7 @@ def test_link_message_names_the_kind_and_says_nothing_is_stored():
     ("expired", {"reason": "open_window_passed"}, "만료: 60초 안에 열리지 않았습니다 (Bitwarden 잠금 해제 'Bitwarden 잠금 해제')"),
 ])
 def test_result_texts(status, meta, expected):
-    from secure_input.notify import result_text
+    from browser_credentials.notify import result_text
     assert result_text(_card(), status, meta) == expected
 
 
@@ -239,7 +239,7 @@ def test_guard_blocks_core_bitwarden_unlock(hermes_root, static_dir, fake_tailsc
     svc = make_plugin(hermes_root, static_dir, fake_tailscale)
     got = svc.pre_tool_call(tool_name="browser_vault", args={"action": "unlock", "backend": "bitwarden"})
     assert got == {"action": "block", "message": BLOCK_UNLOCK_MESSAGE}
-    assert "secure_input_vault_unlock" in got["message"] and 'target="bitwarden"' in got["message"]
+    assert "browser_credentials_unlock" in got["message"] and 'target="bitwarden"' in got["message"]
 
 
 def test_guard_off_by_setting(hermes_root, static_dir, fake_tailscale):
@@ -275,7 +275,7 @@ def test_first_login_then_unlock_and_no_value_anywhere(bw, hermes_root, caplog):
     h = submit_password(svc, world.password)
     res = finish(t, box)
     assert res == {"success": True, "target": "bitwarden", "status": "unlocked", "reason": None,
-                   "note": vault_unlock.UNLOCKED_NOTE, "secure_input": {"request_id": h.request_id}}
+                   "note": vault_unlock.UNLOCKED_NOTE, "browser_credentials": {"request_id": h.request_id}}
     assert box["restored"] is True and "previous_called" not in box
     # test 4: one login before the unlock, the two values only in the child's environment
     assert world.fake.commands() == ["status", "login", "unlock"]
@@ -326,7 +326,7 @@ def test_callback_restored_when_request_cannot_start(bw, caplog):
     t, box = run_tool(svc)
     res = finish(t, box)
     assert res["status"] == "declined" and res["reason"] == "start_failed"
-    assert res["secure_input"] == {"request_id": None}
+    assert res["browser_credentials"] == {"request_id": None}
     assert box["restored"] is True
     assert world.password not in caplog.text and "RuntimeError" in caplog.text
     assert world.fake.commands() == ["status"]  # the core never ran bw unlock
@@ -341,10 +341,10 @@ def test_no_api_key_items_needs_api_key_and_makes_no_link(bw):
     assert res == {"success": False, "target": "bitwarden", "status": "needs_api_key", "reason": None,
                    "missing": [{"env_var": "BW_CLIENTID", "keychain_item": "bitwarden-client-id"},
                                {"env_var": "BW_CLIENTSECRET", "keychain_item": "bitwarden-client-secret"}],
-                   "note": vault_unlock.NEEDS_API_KEY_NOTE, "secure_input": {"request_id": None}}
+                   "note": vault_unlock.NEEDS_API_KEY_NOTE, "browser_credentials": {"request_id": None}}
     assert svc.fake_slack.calls == [] and svc.ctx.posts == [] and svc._live == {}
     assert world.fake.commands() == ["status"]
-    for needle in ("계정 설정 > 보안 > 키", "secure_input_request", 'kind="api_key"', "env_var", "keychain_item",
+    for needle in ("계정 설정 > 보안 > 키", "browser_credentials_request", 'kind="api_key"', "env_var", "keychain_item",
                    'stores=[{"store": "keychain", "reason": "Bitwarden CLI 첫 로그인에 씁니다"}]', "다시 부르"):
         assert needle in res["note"]
 
@@ -377,7 +377,7 @@ def test_locked_profile_keychain_with_changed_password(bw):
     svc = world.svc()
     res = finish(*run_tool(svc))
     assert res["status"] == "keychain_locked" and res["note"] == vault_unlock.KEYCHAIN_LOCKED_NOTE
-    assert "secure_input_keychain_unlock" in res["note"]
+    assert "browser_credentials_unlock" in res["note"] and "target keychain" in res["note"]
     assert world.security.calls() == [] and svc.fake_slack.calls == []
 
 
@@ -389,7 +389,7 @@ def test_login_failure_says_login_failed_without_bw_text(bw, caplog):
     svc = world.svc()
     res = finish(*run_tool(svc))
     assert res == {"success": False, "target": "bitwarden", "status": "login_failed", "reason": "bw_login_failed",
-                   "note": vault_unlock.LOGIN_FAILED_NOTE, "secure_input": {"request_id": None}}
+                   "note": vault_unlock.LOGIN_FAILED_NOTE, "browser_credentials": {"request_id": None}}
     assert "incorrect" not in json.dumps(res) and "incorrect" not in caplog.text
     assert world.client_secret not in caplog.text
     assert world.fake.commands() == ["status", "login"] and svc.fake_slack.calls == []
@@ -406,7 +406,7 @@ def test_wrong_password_is_unlock_failed_without_core_text(bw):
     assert res["status"] == "unlock_failed" and res["reason"] == "bw_rejected"
     assert res["note"] == vault_unlock.BW_REJECTED_NOTE
     assert "Invalid master password" not in box["result"] and "Bitwarden unlock failed" not in box["result"]
-    assert world.fake.commands() == ["status", "unlock"]
+    assert world.fake.commands() == ["status", "unlock", "status"]  # the reason comes from bw status
 
 
 def test_user_rejects_the_page(bw):
@@ -419,7 +419,7 @@ def test_user_rejects_the_page(bw):
     res = finish(t, box)
     assert res["status"] == "declined" and res["reason"] == "cancelled"
     assert "같은 턴에 다시 요청하지 마세요." in res["note"]
-    assert res["secure_input"] == {"request_id": h.request_id}
+    assert res["browser_credentials"] == {"request_id": h.request_id}
     assert world.fake.commands() == ["status"]
 
 
@@ -481,15 +481,15 @@ def test_purpose_reaches_the_link(bw):
 
 
 def test_descriptions_point_at_the_tool():
-    from secure_input.plugin import REQUEST_DESCRIPTION, VAULT_UNLOCK_SCHEMA
-    d = VAULT_UNLOCK_SCHEMA["description"]
-    for needle in ("unlock_required", "unlock_unavailable", '"unlock": "unavailable_in_this_session"',
-                   "one-time", "not stored", "30 minutes", "never carries the password or the session token",
-                   "채팅으로 마스터 비밀번호를 물어보지 말고"):
+    from browser_credentials.plugin import REQUEST_DESCRIPTION
+    from browser_credentials.vault_tools import UNLOCK_SCHEMA
+    d = UNLOCK_SCHEMA["description"]
+    for needle in ("says Bitwarden is locked", "one-time page", "never stored", "30 minutes",
+                   "never carries a password, a value or a session token", "채팅으로 비밀번호를 묻지 말고"):
         assert needle in d
-    assert VAULT_UNLOCK_SCHEMA["parameters"]["properties"]["target"]["enum"] == ["bitwarden", "aside"]
-    assert VAULT_UNLOCK_SCHEMA["parameters"]["required"] == ["target"]
-    assert "secure_input_vault_unlock" in REQUEST_DESCRIPTION
+    assert UNLOCK_SCHEMA["parameters"]["properties"]["target"]["enum"] == ["keychain", "bitwarden", "aside"]
+    assert UNLOCK_SCHEMA["parameters"]["required"] == ["target"]
+    assert 'browser_credentials_unlock with target="bitwarden"' in REQUEST_DESCRIPTION
 
 
 # --- test 12: docs/protocol.md carries the words of the code -----------------------------------------
@@ -512,7 +512,7 @@ def test_protocol_doc_constants_spec_and_submit():
 def test_protocol_doc_tool_statuses_reasons_and_guard():
     from test_protocol_doc import section
     s = section("### 11.8")
-    assert "`secure_input_vault_unlock`" in s and '"target": "bitwarden"' in s
+    assert "`browser_credentials_unlock`" in s and '"target": "bitwarden"' in s
     for status in ("unlocked", "already_unlocked", "needs_api_key", "keychain_locked", "login_failed", "declined",
                    "unlock_failed", "unavailable", "failed"):
         assert f"| `{status}` |" in s, status
@@ -528,8 +528,8 @@ def test_protocol_doc_tool_statuses_reasons_and_guard():
 
 
 def test_protocol_doc_fixed_sentences_are_the_code_constants():
-    from secure_input import notify
-    from secure_input import plugin as p
+    from browser_credentials import notify
+    from browser_credentials import plugin as p
     from test_protocol_doc import section
     s13 = section("## 13.")
     for text in (notify.BITWARDEN_STORE_LINE, notify.BITWARDEN_DELIVERED_TEXT, notify.BITWARDEN_FAILED_TEXT,
@@ -579,3 +579,33 @@ def test_api_key_request_for_bw_clientid_creates_a_keychain_only_request(svc_fac
     assert c.cancel().status_code == 200
     t.join(30)
     assert json.loads(box["r"])["status"] == "cancelled"
+
+
+# --- the unlock failure's reason comes from `bw status`, not from bw's words ---------------------------------
+
+def _core_says(world, error, state):
+    """A core ``browser_vault`` unlock that failed with ``error`` and left the fake ``bw`` in ``state``."""
+    def dispatch(*a, **kw):
+        data = world.fake._state()
+        data["status"] = state
+        world.fake._write_state(data)
+        return json.dumps({"success": False, "error_type": "unlock_failed", "error": error})
+    return dispatch
+
+
+def test_unlock_failure_after_logout_is_not_logged_in_in_any_language(bw):
+    world = bw()
+    svc = world.svc()
+    svc.ctx.dispatch_tool = _core_says(world, "Bitwarden: Sie sind nicht angemeldet.", "unauthenticated")
+    res = finish(*run_tool(svc))
+    assert res["status"] == "unlock_failed" and res["reason"] == "not_logged_in"
+    assert res["note"] == vault_unlock.NOT_LOGGED_IN_NOTE
+
+
+def test_unlock_failure_while_logged_in_is_rejected_whatever_bw_said(bw):
+    world = bw()
+    svc = world.svc()
+    svc.ctx.dispatch_tool = _core_says(world, "Bitwarden unlock failed: You are not logged in.", "locked")
+    res = finish(*run_tool(svc))
+    assert res["status"] == "unlock_failed" and res["reason"] == "bw_rejected"
+    assert res["note"] == vault_unlock.BW_REJECTED_NOTE

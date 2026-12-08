@@ -1,5 +1,5 @@
 """The usage log of saved logins (criterion 3): one ``login_use`` line per attempt, read back for the list and
-``/secure-input log``."""
+``/browser-credentials log``."""
 
 from __future__ import annotations
 
@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from secure_input import audit, usage
+from browser_credentials import audit, usage
 
 SITE = "https://login.example.invalid"
 

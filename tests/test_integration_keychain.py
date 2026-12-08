@@ -1,4 +1,4 @@
-"""Integration (plan 7.3 "작업 5", 4.2 of the card): the real ``secure_input.stores.keychain`` module inside the real
+"""Integration (plan 7.3 "작업 5", 4.2 of the card): the real ``browser_credentials.stores.keychain`` module inside the real
 storage process, with only ``security`` replaced.
 
 The storage grandchild runs through a python wrapper that binds the real module's ``preflight`` and ``save`` to a
@@ -18,11 +18,11 @@ from pathlib import Path
 import pytest
 
 from helpers.browser_client import BrowserClient
-from secure_input import storage
-from secure_input.notify import SlackNotifier, SlackTarget, TextNotifier
-from secure_input.plugin import SecureInput
-from secure_input.serve import ServeManager
-from secure_input.stores import keychain
+from browser_credentials import storage
+from browser_credentials.notify import SlackNotifier, SlackTarget, TextNotifier
+from browser_credentials.plugin import BrowserCredentials
+from browser_credentials.serve import ServeManager
+from browser_credentials.stores import keychain
 
 from test_plugin import FakeCtx, FakeSlack, live_handle, run_bg
 from test_store_keychain import Fake
@@ -35,7 +35,7 @@ ROW_KEYS = {"saved", "replaced", "error", "service", "account", "listed", "new_i
 
 BOOT = r"""
 import functools, json, sys
-from secure_input.stores import keychain
+from browser_credentials.stores import keychain
 SEC = {sec!r}
 KC_DIR = {kc_dir!r}
 STATE = {state!r}
@@ -47,7 +47,7 @@ def lock_probe(path):  # the fake's lock state of a keychain file (the framework
 kw = dict(security_path=SEC, keychain_dir=KC_DIR, lock_probe=lock_probe)
 keychain.preflight = functools.partial(keychain.preflight, **kw)
 keychain.save = functools.partial(keychain.save, **kw)
-from secure_input import storage
+from browser_credentials import storage
 sys.exit(storage.main())
 """
 
@@ -63,7 +63,7 @@ def real_module_python(folder: Path, security: Path, fake: Fake | None = None) -
     wrapper = folder / "python-wrapper"
     wrapper.write_text("#!/bin/sh\n"
                        "case \"$*\" in\n"
-                       f"  *secure_input.storage*) exec '{sys.executable}' -P '{boot}' ;;\n"
+                       f"  *browser_credentials.storage*) exec '{sys.executable}' -P '{boot}' ;;\n"
                        "esac\n"
                        f"exec '{sys.executable}' \"$@\"\n")
     wrapper.chmod(wrapper.stat().st_mode | stat.S_IXUSR)
@@ -74,7 +74,7 @@ def real_module_python(folder: Path, security: Path, fake: Fake | None = None) -
 def sec(tmp_path, hermes_root):
     """The fake ``security`` with the ``default`` profile's keychain file already there and open, its password the
     first one (the state file is in the default profile's folder, ``hermes_root``)."""
-    from secure_input.stores import keychain_file
+    from browser_credentials.stores import keychain_file
 
     (tmp_path / "security").mkdir()
     f = Fake(tmp_path / "security")
@@ -135,7 +135,7 @@ def test_new_item_save_makes_three_security_calls_after_a_one_call_check(python,
 
 
 def test_new_profile_file_is_made_by_the_save_and_reported(python, sec, hermes_root, canary):
-    from secure_input.stores import keychain_file
+    from browser_credentials.stores import keychain_file
 
     sec.load()
     sec.state["files"].clear()
@@ -226,7 +226,7 @@ def svc(hermes_root, static_dir, fake_tailscale, python, monkeypatch):
     monkeypatch.setenv("HERMES_SESSION_USER_ID", "U123")
     ctx = FakeCtx("default")
     fake = FakeSlack()
-    s = SecureInput(ctx, notifier_factory=lambda c: SlackNotifier(SlackTarget("C1", "1795.1", fake),
+    s = BrowserCredentials(ctx, notifier_factory=lambda c: SlackNotifier(SlackTarget("C1", "1795.1", fake),
                                                                   TextNotifier(c.post_message)),
                     hermes_root=lambda: str(hermes_root), settings=settings_with([]),
                     start_kwargs={"static_dir": static_dir, "python": str(python),

@@ -1,5 +1,5 @@
-"""The ``vault_unlock`` audit line (docs/protocol.md 11.8, 11.9, 12): one line per ``secure_input_vault_unlock`` end,
-for both targets and the two commands, and ``unlocked_via`` on the Aside vault save line.
+"""The ``vault_unlock`` audit line (docs/protocol.md 11.8, 11.9, 12): one line per ``browser_credentials_unlock`` end
+(target bitwarden or aside), for both targets and the two commands, and ``unlocked_via`` on the Aside vault save line.
 
 Fakes only: the fake ``aside`` of ``helpers.fake_aside``, the fake ``bw`` of ``helpers.fake_bw`` and a fake
 ``security``. No test starts the real Aside, runs the real ``bw`` or reads the real keychain.
@@ -11,7 +11,7 @@ import json
 
 import pytest
 
-from secure_input import vault_unlock
+from browser_credentials import vault_unlock
 from test_aside_vault_store import PWM_A as PWM_STORE_A
 from test_aside_vault_store import fake  # noqa: F401  (fixture reuse)
 from test_plugin import env  # noqa: F401  (fixture reuse)
@@ -196,7 +196,7 @@ def test_aside_unlock_command_writes_one_line_with_the_user_requester(world, her
 # --- an audit write failure changes nothing ------------------------------------------------------------------
 
 def test_audit_write_failure_leaves_the_tool_result(world, hermes_root, monkeypatch):
-    from secure_input import audit
+    from browser_credentials import audit
     world.one_vault(locked=False)
     svc = world.svc()
     expected = finish(*run_tool(svc))
@@ -220,7 +220,7 @@ def test_unknown_target_writes_no_line(world, hermes_root):
 # --- (5) a save that opened the vault with the keychain value ------------------------------------------------
 
 def test_store_row_says_the_keychain_opened_the_vault(fake, tmp_path, monkeypatch):
-    from secure_input.stores import aside_vault
+    from browser_credentials.stores import aside_vault
     from test_aside_vault_store import req, row_of, values
     fake.set_locked(PWM_STORE_A, True)
     monkeypatch.setattr(aside_vault, "keychain_value", lambda item: "example-aside-unlock-pw")
@@ -231,7 +231,7 @@ def test_store_row_says_the_keychain_opened_the_vault(fake, tmp_path, monkeypatc
 
 @pytest.mark.parametrize("locked, value", [(False, None), (True, "wrong-aside-password")])
 def test_store_row_has_no_unlock_when_the_keychain_did_not_open_it(fake, tmp_path, monkeypatch, locked, value):
-    from secure_input.stores import aside_vault
+    from browser_credentials.stores import aside_vault
     from test_aside_vault_store import req, row_of, values
     fake.set_locked(PWM_STORE_A, locked)
     monkeypatch.setattr(aside_vault, "keychain_value", lambda item: value)
@@ -242,7 +242,7 @@ def test_store_row_has_no_unlock_when_the_keychain_did_not_open_it(fake, tmp_pat
 
 def test_save_audit_line_carries_unlocked_via_and_the_page_and_tool_do_not(spec_dict, static_dir, canary,
                                                                           hermes_root):
-    from secure_input.notify import result_text
+    from browser_credentials.notify import result_text
     from test_aside_vault_requests import ORIGIN, AsideStorage, harness, login_plain
     from test_aside_vault_requests import ID_A as RID_A
     row = {"saved": True, "replaced": False, "error": None, "origin": ORIGIN, "vault": RID_A,
@@ -280,7 +280,7 @@ def test_tool_result_rows_leave_out_unlocked_via(hermes_root):
 
 
 def _login_card():
-    from secure_input.notify import LinkCard
+    from browser_credentials.notify import LinkCard
     from test_aside_vault_requests import ORIGIN
     return LinkCard(kind="login", label="admin", purpose="example", target_profile="default",
                     url="https://fake-host.example-tailnet.ts.net/T/", origin=ORIGIN, profile_editable=False)

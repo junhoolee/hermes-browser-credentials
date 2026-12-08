@@ -2,13 +2,13 @@
 
 ``make_fake_aside(folder)`` writes an executable ``aside`` and three folders (the ``~/.aside``,
 ``~/Library/Caches/Aside`` and ``~/Library/Application Support/Aside`` stand-ins). :meth:`FakeAside.env` gives the
-``SECURE_INPUT_ASIDE_*`` variables that point the plugin at them. The fake answers:
+``BROWSER_CREDENTIALS_ASIDE_*`` variables that point the plugin at them. The fake answers:
 
 - ``aside --account uN host profiles --json``: ``{"host": "local", "profiles": [{"profileId", "label",
   "connected"}]}`` for the app account's first profile (``connected`` false while the app is "not running");
   ``Error: Account not found: uN`` and exit code 1 for an unknown account.
 - ``aside --account uN repl``: reads standard input to its end, takes the first line (one statement) and reads its
-  head ``/*hsi:{"op": ...}*/`` (``secure_input.aside.build_statement``). It acts on the vault account connected to
+  head ``/*hsi:{"op": ...}*/`` (``browser_credentials.aside.build_statement``). It acts on the vault account connected to
   ``uN`` through an operation table (:data:`_OPS`; a later card adds ``add``/``edit``/``list`` rows):
 
   - ``state``: ``M_STATE:locked|unlocked``;
@@ -142,54 +142,44 @@ def op_save():
     ma = re.search(r'const __a = JSON\.parse\(("(?:[^"\\]|\\.)*")\);', line)
     a = json.loads(json.loads(ma.group(1)))
     sm = acct
+    mi = re.search(r"const __IDS = (null|\[[^\]]*\]);", line)
+    ids = json.loads(mi.group(1)) if mi else None
     cache_file("http://127.0.0.1:21420/trpc/passwordManager.vault.getItem?input=%7B%22id%22%3A2%7D")
-    info = {{"search": a["host"] if head.get("search") else None, "overwrite": bool(head.get("overwrite")),
-             "deadline_ms": head.get("deadline_ms"), "otp_typed": bool(a.get("otp"))}}
+    info = {{"candidates": None if ids is None else len(ids), "overwrite": bool(head.get("overwrite")),
+             "deadline_ms": head.get("deadline_ms"), "otp_typed": bool(a.get("otp")), "opened": 0}}
     if vault["locked"]:
         print("M_STATE:locked"); print("M_STOP:not_unlocked"); return dict(info, action="none"), None
     print("M_STATE:unlocked")
-    items = vault.get("items", [])
+    by_id = {{it["id"]: it for it in vault.get("items", [])}}
     q = a["host"].lower()
-    # Aside's own list filter (AsidePasswordManager popup): the query is a substring of the title, the user name
-    # or any website address. So other sites' items are listed too.
-    rows = [it for it in items if q in it["title"].lower() or q in it["user"].lower() or q in it["url"].lower()]
-    cand = [it for it in rows if it["user"] == a["identifier"]] if head.get("search") else []
-    for it in rows:  # opening the list leaves each listed item's password in the cache (measured)
-        cache_file("http://127.0.0.1:21420/trpc/passwordManager.vault.getItem?input=%7B%7D", extra=it["pw"].encode())
-    if head.get("search"):
-        print("M_ROWS:%d" % len(rows))
-    info["opened"] = 0
-    if head.get("search") and "__hostsOnScreen" in line:
-        # The statement opens each candidate's item screen and keeps only those with a website whose host is the
-        # request's host (more than MAX_CANDIDATES, or an address it cannot read: it stops, writes nothing).
-        mc = re.search(r"const __MAXC = (\d+);", line)
-        print("M_CAND:%d" % len(cand))
-        if len(cand) > int(mc.group(1)) or any(not it.get("url_readable", True) for it in cand):
-            info["opened"] = len(cand) if len(cand) <= int(mc.group(1)) else 0
+    # The statement gets the host's item ids from the vault account's index (no list search) and opens each one's
+    # edit form by address: it counts when its user name is the request's id and an address has exactly the host
+    # (more than MAX_CANDIDATES, an unknown id or an address it cannot read: it stops, writes nothing).
+    mc = re.search(r"const __MAXC = (\d+);", line)
+    if ids is not None:
+        print("M_CAND:%d" % len(ids))
+    if ids is None or len(ids) > int(mc.group(1)):
+        print("M_STOP:unverified"); return dict(info, action="none"), None
+    same = []
+    for iid in ids:
+        it = by_id.get(iid)
+        info["opened"] += 1
+        if it is None or not it.get("url_readable", True):
             print("M_STOP:unverified"); return dict(info, action="none"), None
-        for it in cand:  # an opened item screen caches that item's answer (its password) too
-            cache_file("http://127.0.0.1:21420/trpc/passwordManager.vault.getItem?input=%7B%7D", extra=it["pw"].encode())
-        info["opened"] = len(cand)
-        same = [it for it in cand if urllib.parse.urlsplit(it["url"]).hostname == q]
-    else:
-        same = cand
-    if head.get("search"):
-        print("M_SAME:%d" % len(same))
+        # an opened edit form caches that item's answer (its password) too
+        cache_file("http://127.0.0.1:21420/trpc/passwordManager.vault.getItem?input=%7B%7D", extra=it["pw"].encode())
+        if it["user"] == a["identifier"] and urllib.parse.urlsplit(it["url"]).hostname == q:
+            same.append(it)
+    print("M_SAME:%d" % len(same))
     if len(same) >= 2:
         print("M_STOP:ambiguous"); return dict(info, action="none"), None
     if len(same) == 1 and not head.get("overwrite"):
         print("M_STOP:exists"); return dict(info, action="none"), None
     action, target = ("edit", same[0]["id"]) if same else ("add", None)
     print("M_ACTION:" + action)
-    if action == "edit" and "getByRole('link'" in line:
-        # Measured on the real vault screen: a pattern of the whole row text anchored with ^ or $ finds no row;
-        # unanchored it does not find exactly one (the statement then stops). Only the row's snapshot ref works.
-        if re.search(r"new RegExp\('\^'|\+ '\$'\)", line):
-            print("M_ERR:Role selector not found: role:link[name-regex=^<row>$]")
-            return dict(info, action=action), None
-        print("M_STOP:ambiguous")
-        return dict(info, action="none"), None
     mode = sm.get("save_mode", "ok")
+    if mode == "screen_changed":  # the edit form is not the expected structure: nothing typed, nothing saved
+        print("M_STOP:screen_changed"); return dict(info, action="none"), None
     if mode == "deadline":
         print("M_STOP:deadline"); return dict(info, action=action), None
     cache_file("http://127.0.0.1:21420/trpc/passwordManager.search.checkPasswordExposure?input="
@@ -210,12 +200,12 @@ def op_save():
     print("M_CLICKED:save")
     return dict(info, action=action), None
 def op_cookies_delete():
-    # The browser side of secure_input.sessions.logout_statement: remove the live rows of this profile's Cookies
+    # The browser side of browser_credentials.sessions.logout_statement: remove the live rows of this profile's Cookies
     # file whose host_key matches the head's host by the plugin's own rule (the statement's JavaScript copy of that
     # rule is checked against the same table in tests/test_sessions_logout.py).
     import sqlite3
     sys.path.insert(0, {repo!r})
-    from secure_input.sessions import cookie_matches, parent_domains, parent_of
+    from browser_credentials.sessions import cookie_matches, parent_domains, parent_of
     host = head.get("host")
     db = os.path.join(SUPPORT, acct["profile_path"], "Cookies")
     deleted = 0
@@ -341,7 +331,8 @@ class FakeAside:
         """How the ``save`` op of app account ``uN`` ends: ``ok``, ``deadline`` (stops before Save), ``late`` (the
         CLI hangs, a detached child saves ``late_s`` later), ``nosave`` (hangs, never saves), ``wrong_vault`` (the
         audit line goes to another vault account's folder), ``midnight`` (the audit line goes to tomorrow's file),
-        ``session_residue`` (the new password also lands in the profile's ``Sessions`` folder), ``no_otp_field``."""
+        ``session_residue`` (the new password also lands in the profile's ``Sessions`` folder), ``no_otp_field``,
+        ``screen_changed`` (the edit form is not the expected structure: stops before typing)."""
         self._reload()
         a = self._state["accounts"][f"u{n}"]
         a.update(save_mode=save_mode, late_s=late_s)
@@ -449,8 +440,8 @@ class FakeAside:
 
     # -- reading ------------------------------------------------------------------------------------------
     def env(self) -> dict:
-        return {"SECURE_INPUT_ASIDE_BIN": str(self.bin), "SECURE_INPUT_ASIDE_HOME": str(self.home),
-                "SECURE_INPUT_ASIDE_CACHE_DIR": str(self.caches), "SECURE_INPUT_ASIDE_SUPPORT_DIR": str(self.support)}
+        return {"BROWSER_CREDENTIALS_ASIDE_BIN": str(self.bin), "BROWSER_CREDENTIALS_ASIDE_HOME": str(self.home),
+                "BROWSER_CREDENTIALS_ASIDE_CACHE_DIR": str(self.caches), "BROWSER_CREDENTIALS_ASIDE_SUPPORT_DIR": str(self.support)}
 
     def calls(self) -> list[dict]:
         path = self.folder / "calls.jsonl"

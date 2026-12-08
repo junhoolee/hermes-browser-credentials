@@ -524,6 +524,19 @@ for (const scheme of ['light', 'dark'] as const) {
       })
     })
 
+    // ---- The login page with the Bitwarden row (0.9.0 contract 6-1; CAPTURE_ONLY=bitwarden takes only these) ----
+    test.describe('bitwarden', () => {
+      test.skip(ONLY !== 'all' && ONLY !== 'bitwarden', 'only other screens were asked for')
+
+      test('login: the Hermes vault row and the Bitwarden row turned on', async ({ page }) => {
+        await open(page, 'B10')
+        await page.getByLabel('이메일 주소').fill('tester@example.invalid')
+        await page.getByLabel('비밀번호', { exact: true }).fill('SECRET-CANARY-password')
+        await page.getByRole('checkbox', { name: 'Bitwarden' }).click()
+        await capture(page, scheme, 'login-bitwarden')
+      })
+    })
+
     // ---- A submit a store-side failure ended (requirement 7-8; CAPTURE_ONLY=storefailed takes only these) ----
     // "after": the server's new answer 422 store_failed. "before": the answer the same submit got until then
     // (422 storage_failed with the Aside row's vault_locked), for the side-by-side with the parent bundle.

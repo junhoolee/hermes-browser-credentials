@@ -13,12 +13,12 @@ import json
 import pytest
 
 from helpers.browser_client import BrowserClient
-from secure_input import notify as notify_mod
-from secure_input import plugin as plugin_mod
-from secure_input import config as config_mod
-from secure_input.launcher import Outcome
-from secure_input.notify import LinkCard, result_text
-from secure_input.spec import parse_keychain_items
+from browser_credentials import notify as notify_mod
+from browser_credentials import plugin as plugin_mod
+from browser_credentials import config as config_mod
+from browser_credentials.launcher import Outcome
+from browser_credentials.notify import LinkCard, result_text
+from browser_credentials.spec import parse_keychain_items
 
 from test_plugin import live_handle, run_bg
 from test_plugin_stores import SECRET, finish, svc_factory  # noqa: F401 - fixture
@@ -138,7 +138,7 @@ def test_slack_row_failure_glosses_keychain_acl_denied():
     assert f"(사유 keychain_acl_denied: {ACL_GLOSS})" in notify_mod._row_failure(row, card, "default")
     assert notify_mod.ERROR_WORD_GLOSS["keychain_acl_denied"] == ACL_GLOSS
     assert set(notify_mod.ERROR_WORD_GLOSS) == {"keychain_acl_denied", "would_overwrite", "otp_keep_failed",
-                                                "keychain_locked"}
+                                                "keychain_locked", "bitwarden_locked"}
     other = notify_mod._row_failure(kc_row(saved=False, error="keychain_write_failed"), card, "default")
     assert other.endswith("(사유 keychain_write_failed)")
 

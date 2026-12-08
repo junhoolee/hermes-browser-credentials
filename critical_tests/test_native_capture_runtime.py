@@ -1,7 +1,7 @@
 """Preflight is source/shape-only: never invoke a real desktop provider."""
 import pytest
-from secure_input import native_capture_worker as worker
-from secure_input.native_consumer import NativeDenied
+from browser_credentials import native_capture_worker as worker
+from browser_credentials.native_consumer import NativeDenied
 
 @pytest.mark.parametrize('backend', ['noop','missing',None])
 def test_worker_rejects_non_cua_before_tool_call(backend):
@@ -18,14 +18,14 @@ def test_worker_requires_both_exact_target_fields():
 
 
 def test_spawn_does_not_forward_credentials_or_overrides(monkeypatch):
-    from secure_input import native_capture_adapter as adapter
+    from browser_credentials import native_capture_adapter as adapter
     monkeypatch.setenv('PUBLIC_SECRET_SENTINEL','PUBLIC-not-a-secret')
     monkeypatch.setenv('HERMES_CUA_DRIVER_CMD','arbitrary command')
     calls=[]
     monkeypatch.setattr(adapter.subprocess,'Popen',lambda argv,**kw:calls.append((argv,kw)))
     adapter._spawn()
     argv,kw=calls[0]
-    assert argv[1:] == ['-m','secure_input.native_capture_worker']
+    assert argv[1:] == ['-m','browser_credentials.native_capture_worker']
     assert not kw.get('shell')
     assert 'PUBLIC_SECRET_SENTINEL' not in kw['env'] and 'HERMES_CUA_DRIVER_CMD' not in kw['env']
     assert kw['env']['HERMES_DISABLE_LAZY_INSTALLS'] == '1'
@@ -39,7 +39,7 @@ def test_real_fixed_worker_transport_to_private_prompt_with_public_fake_provider
     from critical_tests.test_native_entry import plugin
     from critical_tests.test_native_path import CaptureProbe
     from native_adapter_tests.test_native_delivery import png
-    from secure_input import native_capture
+    from browser_credentials import native_capture
     fixture = tmp_path/'provider'
     for pkg in ('tools','tools/computer_use','plugins','plugins/computer_use'):
         folder = fixture/pkg

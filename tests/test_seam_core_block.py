@@ -14,8 +14,8 @@ import json
 
 import pytest
 
-from secure_input import usage
-from secure_input.plugin import SecureInput
+from browser_credentials import usage
+from browser_credentials.plugin import BrowserCredentials
 from test_login_flow_plugin import saved_login
 from test_plugin import FakeCtx
 
@@ -30,7 +30,7 @@ TABLE = {(p, a): p != "with_hermes_vault" for p in PROFILES for a in ACTIONS}
 
 def make(hermes_root, settings):
     import tools.browser_vault_tool  # noqa: F401 - registers Hermes' browser_vault with the tool registry
-    return SecureInput(FakeCtx("default"), settings=lambda k, d: settings.get(k, d),
+    return BrowserCredentials(FakeCtx("default"), settings=lambda k, d: settings.get(k, d),
                        hermes_root=lambda: str(hermes_root))
 
 
@@ -51,7 +51,7 @@ def test_the_twelve_cells_with_every_intercept_setting_off(hermes_root, profile,
 def test_an_app_left_points_to_the_login_and_list_tools(hermes_root, action):
     svc = make(hermes_root, {"enabled_stores": PROFILES["aside_and_app"]})
     message = svc.pre_tool_call("browser_vault", {"action": action})["message"]
-    assert "secure_input_login" in message and "secure_input_inventory" in message
+    assert "browser_credentials_login" in message and "browser_credentials_inventory" in message
     assert "Aside 브라우저" not in message and "`bitwarden`" in message
 
 
@@ -59,7 +59,7 @@ def test_an_app_left_points_to_the_login_and_list_tools(hermes_root, action):
 def test_no_core_login_store_points_to_the_aside_browser(hermes_root, action):
     message = make(hermes_root, {"enabled_stores": PROFILES["aside_only"]}).pre_tool_call(
         "browser_vault", {"action": action})["message"]
-    assert "Aside 브라우저" in message and "secure_input_login" not in message
+    assert "Aside 브라우저" in message and "browser_credentials_login" not in message
 
 
 def hermes_post(svc, args, block):
@@ -81,7 +81,7 @@ def test_a_blocked_fill_or_code_leaves_one_line_whichever_check_blocked_it(herme
     svc = make(hermes_root, settings)
     args = {"action": action, "handle": meta.id}
     block = svc.pre_tool_call("browser_vault", args, task_id="t1")
-    assert block["action"] == "block" and block["message"].startswith("secure-input:")
+    assert block["action"] == "block" and block["message"].startswith("browser-credentials:")
     hermes_post(svc, args, block)
     [line] = uses(hermes_root)
     d = line["detail"]

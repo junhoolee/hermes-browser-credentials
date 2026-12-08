@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import pytest
 
-from secure_input import config
-from secure_input.spec import (KeychainItemError, RequestSpec, SpecError, build_store_rows, parse_keychain_items,
+from browser_credentials import config
+from browser_credentials.spec import (KeychainItemError, RequestSpec, SpecError, build_store_rows, parse_keychain_items,
                                resolve_keychain)
 
 ALLOW = [{"id": "example-vault-password", "service": "example-unlock-item", "account": "example-unlock-item",
@@ -16,12 +16,12 @@ ALLOW = [{"id": "example-vault-password", "service": "example-unlock-item", "acc
 
 def test_config_constants_are_appendix_a1():
     assert config.PROTOCOL_VERSION == 2
-    assert config.HKDF_INFO == b"hermes-secure-input/v1/submit"
+    assert config.HKDF_INFO == b"hermes-browser-credentials/v1/submit"
     assert config.KINDS == ("api_key", "login", "otp_code", "secret", "keychain_password", "keychain_unlock",
                             "bitwarden_unlock", "aside_unlock", "macos_login_password")
-    assert config.STORE_NAMES == ("env", "hermes_vault", "aside_vault", "keychain")
-    assert config.OPTIONAL_STORES == ("aside_vault",)
-    assert config.KIND_STORES == {"api_key": ("env", "keychain"), "login": ("hermes_vault", "aside_vault"),
+    assert config.STORE_NAMES == ("env", "hermes_vault", "aside_vault", "bitwarden", "keychain")
+    assert config.OPTIONAL_STORES == ("aside_vault", "bitwarden")
+    assert config.KIND_STORES == {"api_key": ("env", "keychain"), "login": ("hermes_vault", "aside_vault", "bitwarden"),
                                   "secret": ("keychain",), "otp_code": (), "keychain_password": (),
                                   "keychain_unlock": (), "bitwarden_unlock": (), "aside_unlock": (),
                                   "macos_login_password": ()}
@@ -29,7 +29,8 @@ def test_config_constants_are_appendix_a1():
                                           "secret": ("keychain",), "otp_code": (), "keychain_password": (),
                                           "keychain_unlock": (), "bitwarden_unlock": (), "aside_unlock": (),
                                   "macos_login_password": ()}
-    assert config.STORE_TIMEOUT_S == {"env": 10.0, "hermes_vault": 30.0, "aside_vault": 120.0, "keychain": 20.0}
+    assert config.STORE_TIMEOUT_S == {"env": 10.0, "hermes_vault": 30.0, "aside_vault": 120.0, "bitwarden": 90.0,
+                                      "keychain": 20.0}
     assert config.PREFLIGHT_AT_CREATE_TIMEOUT_S == 10.0
     assert config.WAIT_MARGIN_S == 10.0
     assert config.CANCEL_MARGIN_S == 5.0
@@ -286,7 +287,7 @@ import sys  # noqa: E402
 import time  # noqa: E402
 
 from helpers import fake_keychain  # noqa: E402
-from secure_input import storage  # noqa: E402
+from browser_credentials import storage  # noqa: E402
 
 RID = "0123456789abcdef0123456789abcdef"
 KC_NEW = {"service": "hermes-secure-input.exa-api-key", "account": "hermes-secure-input", "listed": False}
@@ -328,7 +329,7 @@ def raw_run(python, home, request):
     env = dict(os.environ, HERMES_HOME=str(home), PYTHONDONTWRITEBYTECODE="1",
                PYTHONPATH=os.pathsep.join([str(storage.PLUGIN_ROOT), str(storage.hermes_agent_dir())]))
     request = dict(request, keychain_dir=storage.child_keychain_dir())  # never ~/Library/Keychains (conftest)
-    p = subprocess.run([str(python), "-P", "-m", "secure_input.storage"], input=json.dumps(request).encode(),
+    p = subprocess.run([str(python), "-P", "-m", "browser_credentials.storage"], input=json.dumps(request).encode(),
                        capture_output=True, env=env, cwd=str(storage.PLUGIN_ROOT), timeout=60)
     return p.returncode, p.stdout.decode(), p.stderr.decode()
 
@@ -437,7 +438,7 @@ def test_unsupported_kind_is_unavailable(hermes_root, kc):
 
 def run_in_process(request, monkeypatch, cfg=None):
     mod = fake_keychain.make_module(cfg or {})
-    monkeypatch.setitem(sys.modules, "secure_input.stores.keychain", mod)
+    monkeypatch.setitem(sys.modules, "browser_credentials.stores.keychain", mod)
     monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(request)))
     out = io.StringIO()
     monkeypatch.setattr(sys, "stdout", out)
@@ -472,7 +473,7 @@ def test_keychain_module_gets_profile_lock_setting_and_its_own_home(hermes_root,
     seen = []
     mod = fake_keychain.make_module({})
     mod.preflight = lambda r, **kw: seen.append(dict(r)) or {"available": True, "reason": None, "exists": False}
-    monkeypatch.setitem(sys.modules, "secure_input.stores.keychain", mod)
+    monkeypatch.setitem(sys.modules, "browser_credentials.stores.keychain", mod)
     request = req("preflight", kind="secret", stores=("keychain",))
     request.update(profile="work", keychain_lock_after_seconds=60, home=str(tmp_path))
     monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(request)))
@@ -492,7 +493,7 @@ def test_null_keychain_name_reaches_the_module_as_none(hermes_root, monkeypatch,
         return {"available": False, "reason": "keychain_name_invalid", "exists": None}
 
     mod.preflight = capture
-    monkeypatch.setitem(sys.modules, "secure_input.stores.keychain", mod)
+    monkeypatch.setitem(sys.modules, "browser_credentials.stores.keychain", mod)
     monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps(req("preflight", keychain=None))))
     out = io.StringIO()
     monkeypatch.setattr(sys, "stdout", out)
@@ -570,7 +571,7 @@ def test_save_timeout_is_the_sum_of_the_chosen_stores():
 
 import stat as _stat  # noqa: E402
 
-from secure_input.stores import placements  # noqa: E402
+from browser_credentials.stores import placements  # noqa: E402
 
 
 def test_placements_record_and_previous_stores(hermes_root):

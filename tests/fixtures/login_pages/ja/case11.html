@@ -1,0 +1,8 @@
+<!doctype html><html lang=ja><head><meta charset=utf-8><title>ログインの例</title><script src="/common.js"></script></head><body>
+<form id=f><label>メールアドレス <input id=u type=email name=username autocomplete=username></label>
+<label>パスワード <input id=p type=password name=password autocomplete=current-password></label>
+<div id=err role=alert hidden></div><button type=submit>ログイン</button></form>
+<div id=wait hidden><h2>ログイン要求の承認</h2><p>携帯電話のアプリでログイン要求を承認してください。画面の数字: 42</p></div>
+<script>$('#f').onsubmit = async (e) => { e.preventDefault();
+  if (await post('login', {identifier: $('#u').value, password: $('#p').value})) { hide('#f'); show('#wait'); } else fail(); };</script>
+</body></html>

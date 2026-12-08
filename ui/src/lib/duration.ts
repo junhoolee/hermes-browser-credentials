@@ -1,4 +1,4 @@
-// Korean durations for the screen. Same rule as the Python side (secure_input/timeouts.py duration_ko);
+// Korean durations for the screen. Same rule as the Python side (browser_credentials/timeouts.py duration_ko);
 // both are checked against tests/fixtures/duration_ko_cases.json.
 
 /** Whole seconds as Korean text: up to 60 s in seconds, whole minutes in minutes, else minutes and seconds. */

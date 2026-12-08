@@ -4,11 +4,11 @@
 
 ## 1. 도구 대기 방식: 동기 대기(도구 1건이 끝까지 기다림)
 
-`secure_input_request`는 링크를 보낸 뒤 결과가 날 때까지 같은 도구 호출 안에서 기다린다. 최대 대기는
-여는 시한 + 제출 시한 + 10초(여유) + 그 요청 종류가 쓸 수 있는 저장 위치의 저장 시한 합이다(`secure_input/plugin.py`
+`browser_credentials_request`는 링크를 보낸 뒤 결과가 날 때까지 같은 도구 호출 안에서 기다린다. 최대 대기는
+여는 시한 + 제출 시한 + 10초(여유) + 그 요청 종류가 쓸 수 있는 저장 위치의 저장 시한 합이다(`browser_credentials/plugin.py`
 `parent_wait_s`). 0.3.0의 기본 시한에서 API 키와 사이트 로그인은 60 + 300 + 10 + 30 = 400초다. 두 시한은 설정
 `open_timeout_seconds`, `submit_timeout_seconds`로 바꿀 수 있다(README "시간 제한 바꾸기").
-두 번째 도구(`secure_input_status`)를 쓰는 대체 방식은 필요하지 않아 만들지 않았다.
+두 번째 도구(`browser_credentials_status`)를 쓰는 대체 방식은 필요하지 않아 만들지 않았다.
 
 근거:
 
@@ -22,16 +22,16 @@
   (`tools/approval_human_wait.py` `human_wait_ceiling`). 그래서 사용자가 `timeouts.tools.*`를 대기보다 짧게
   줄여도 사람 대기 시간만큼 마감이 늘어난다.
 - 게이트웨이의 무응답 감시(`agent.inactivity_timeout`, 실제 설정 120초, `~/.hermes/config.yaml:72`)는
-  `activity_heartbeat("waiting for the user on a secure-input page")`를 약 1초마다 불러 막는다(본체 쪽에서 10초 간격으로
+  `activity_heartbeat("waiting for the user on a browser-credentials page")`를 약 1초마다 불러 막는다(본체 쪽에서 10초 간격으로
   묶어 기록). 사용 예와 같은 방식이다(`gateway/session_vault_code_card.py:114-118`).
 - 턴 중단(`/stop`): 대기 루프가 1초마다 `tools.interrupt.is_interrupted()`를 보고, 참이면 `handle.cancel()`로 요청을
   끝낸다. 결과는 `cancelled`다(테스트 `tests/test_plugin.py::test_interrupt_cancels_request`).
-- 사용자 명령(`/secure-input`)은 기다리지 않는다. 링크를 보낸 뒤 바로 답하고, 결과는 백그라운드 스레드가 기다렸다가
+- 사용자 명령(`/browser-credentials`)은 기다리지 않는다. 링크를 보낸 뒤 바로 답하고, 결과는 백그라운드 스레드가 기다렸다가
   링크 메시지를 고친다.
 
 ## 2. Slack 전송 경로: (1) 게이트웨이 Slack 어댑터의 클라이언트
 
-`secure_input/notify.py` `resolve_slack_target`이 경로를 정한다.
+`browser_credentials/notify.py` `resolve_slack_target`이 경로를 정한다.
 
 1. 호출 문맥의 세션 키(`gateway.session_context.bound_session_key()`)와 라이브 소스(`gateway.plugin_messages.bound_route()`)를 읽는다.
    `ctx.post_message`가 쓰는 것과 같은 값이다(`hermes_cli/plugin_messages.py` `post()`).
@@ -54,7 +54,7 @@
 (2) 프로필 봇 토큰으로 직접 보내는 경로는 쓰지 않는다. 실제 Slack 게시 확인 스크립트(`scripts/live_slack_post.py`)만
 같은 payload 생성기(`SlackNotifier`)에 봇 토큰 WebClient를 붙여 쓴다.
 
-버튼 클릭: `ctx.register_slack_action_handler("secure_input_open", ...)`로 받은 클릭은 `await ack()`만 한다. 본체는
+버튼 클릭: `ctx.register_slack_action_handler("browser_credentials_open", ...)`로 받은 클릭은 `await ack()`만 한다. 본체는
 연결 시 이 처리기를 `self._app.action(action_id)`에 붙인다(`plugins/platforms/slack/adapter.py:1708`).
 
 Slack으로 나가는 내용: 링크, 목적 문구, 종류, 이름표, 대상 프로필, 변수 이름 또는 사이트 주소, 결과 상태. 값과 로그인
@@ -68,16 +68,16 @@ Slack으로 나가는 내용: 링크, 목적 문구, 종류, 이름표, 대상 �
 - 새 플러그인 toolset은 플랫폼 목록에 이름이 없어도 기본으로 켜진다. 예외는 기본 끔 목록(`_DEFAULT_OFF_TOOLSETS`)과
   `known_plugin_toolsets.<platform>`에 이미 기록된(=사용자가 한 번 본 뒤 끈) 이름이다(`hermes_cli/tools_config.py:521-528`
   `_enabled_plugin_toolsets`).
-- 실제 `~/.hermes/config.yaml`의 `known_plugin_toolsets.slack`은 `a2a`, `spotify`뿐이라 `secure_input`은 Slack에서 켜진다.
+- 실제 `~/.hermes/config.yaml`의 `known_plugin_toolsets.slack`은 `a2a`, `spotify`뿐이라 `browser_credentials`은 Slack에서 켜진다.
 - 필요한 설정(실제 파일은 고치지 않았다):
-  1. 플러그인 설치: `~/.hermes/plugins/secure-input` (이 저장소를 두거나 심볼릭 링크).
-  2. `hermes plugins enable secure-input` (= `plugins.enabled`에 `secure-input` 추가). 사용자 플러그인은 켜야 로드된다.
+  1. 플러그인 설치: `~/.hermes/plugins/browser-credentials` (이 저장소를 두거나 심볼릭 링크).
+  2. `hermes plugins enable browser-credentials` (= `plugins.enabled`에 `browser-credentials` 추가). 사용자 플러그인은 켜야 로드된다.
   3. 게이트웨이 재시작. 게이트웨이는 시작할 때 플러그인을 읽는다. kanban worker의 toolset 고정도 게이트웨이의 플러그인
      목록을 따른다(`~/.hermes/plugins/kanban-bgwait/__init__.py:108-112` 주석).
   4. 다른 프로필(예: worker)에서도 쓰려면 그 프로필 설정에서도 2를 한다.
-- 선택 설정(기본 true): `plugins.entries.secure-input.settings.intercept_core_code_prompt`,
-  `plugins.entries.secure-input.settings.intercept_core_save_login`, `plugins.entries.secure-input.settings.intercept_core_unlock`. `ctx.get_config`가 `settings` 아래를 읽고
-  (`hermes_cli/plugins_context.py:75`), 같은 이름을 `plugins.entries.secure-input.<key>`에 직접 써도 읽는다.
+- 선택 설정(기본 true): `plugins.entries.browser-credentials.settings.intercept_core_code_prompt`,
+  `plugins.entries.browser-credentials.settings.intercept_core_save_login`, `plugins.entries.browser-credentials.settings.intercept_core_unlock`. `ctx.get_config`가 `settings` 아래를 읽고
+  (`hermes_cli/plugins_context.py:75`), 같은 이름을 `plugins.entries.browser-credentials.<key>`에 직접 써도 읽는다.
 
 로드 확인: `scripts/plugin_load_check.py`(임시 HOME/HERMES_HOME, 본체 로더 `discover_plugins`)가 도구 2개, 명령,
 훅, Slack 액션 등록과, 본체 `_get_pre_tool_call_directive_details`(`hermes_cli/plugins.py:1132`)의 차단 결과를 출력한다.
@@ -92,25 +92,25 @@ Slack으로 나가는 내용: 링크, 목적 문구, 종류, 이름표, 대상 �
   2. 슬롯은 스레드별이다(`agent/vault_backends/unlock.py:31, 52-66`). 본체 도구는 에이전트의 도구 스레드에서 돌고,
      `pre_tool_call` 훅은 시간 제한 작업 스레드로 옮겨져 돈다(`website/docs/user-guide/features/hooks.md:396`).
      훅에서 슬롯을 바꿔도 본체 도구 스레드에는 보이지 않는다.
-- (b) `pre_tool_call` 훅이 `browser_vault`의 `save_login`을 막고, `secure_input_request(kind='login', origin=<페이지 origin>)`
-  뒤 결과의 메모를 따르라는 메시지를 돌려준다. 메모가 `secure_input_login handle=<storage.item_id>`를 쓸지 알려 준다(`secure_input/plugin.py`
-  `BLOCK_SAVE_LOGIN_MESSAGE`). 같은 훅이 본체 `enter_code`를 핸들이 있든 없든 막고 `secure_input_enter_code`(같은 핸들을 넘김)로 보낸다.
+- (b) `pre_tool_call` 훅이 `browser_vault`의 `save_login`을 막고, `browser_credentials_request(kind='login', origin=<페이지 origin>)`
+  뒤 결과의 메모를 따르라는 메시지를 돌려준다. 메모가 `browser_credentials_login handle=<storage.item_id>`를 쓸지 알려 준다(`browser_credentials/plugin.py`
+  `BLOCK_SAVE_LOGIN_MESSAGE`). 같은 훅이 본체 `enter_code`를 핸들이 있든 없든 막고 `browser_credentials_enter_code`(같은 핸들을 넘김)로 보낸다.
   핸들이 있어도 인증 앱 키가 없으면 본체가 Slack 모달로 코드를 묻기 때문이다(`docs/otp-code-feasibility.md` 3절).
-  `secure_input_enter_code`는 `ctx.dispatch_tool`로 본체를 부르므로 훅에 걸리지 않는다.
+  `browser_credentials_enter_code`는 `ctx.dispatch_tool`로 본체를 부르므로 훅에 걸리지 않는다.
   훅은 기다리지 않는다(훅 제한 30초, `hooks.md:396`).
 - 차단은 플랫폼과 무관하게 설정이 켜져 있으면 늘 한다. Desktop/CLI에서도 우리 페이지가 같은 일을 하기 때문이다.
-- (c) `secure_input_request` 설명에 세 경우(로그인 없음, 일회용 코드, API 키 없음)와 "채팅 질문이나 SSH 안내 대신 이 도구"를
+- (c) `browser_credentials_request` 설명에 세 경우(로그인 없음, 일회용 코드, API 키 없음)와 "채팅 질문이나 SSH 안내 대신 이 도구"를
   적었다(`tests/test_plugin.py::test_request_description_names_three_blocked_cases_and_no_chat`).
 - 테스트: `tests/test_blocked_path.py`(Slack 턴 조건에서 본체 `save_login`은 `prompt_unavailable`과 `hermes vault add`
   안내를 돌려주고, 우리 훅은 막고 안내하며, 설정을 끄면 개입하지 않는다), `tests/test_plugin_load.py`(본체 지시 경로).
 
-## 4.1 Bitwarden 잠금 해제 (`secure_input_vault_unlock`, 2026-12-03, hermes-agent HEAD `2f989f1336f`)
+## 4.1 Bitwarden 잠금 해제 (`browser_credentials_unlock` `target` `bitwarden`, 2026-12-03, hermes-agent HEAD `2f989f1336f`)
 
 본체 `tools/browser_vault_tool.py:312` `browser_vault_unlock`은 물음 콜백(`agent/vault_backends/unlock.py:39-45`의
 `set_unlock_prompt_callback`, `get_unlock_prompt_callback`, 스레드별 자리)으로 마스터 비밀번호를 받는다. 메시징 대화에는
 이 콜백이 설치되지 않는다(`gateway/session_vault_prompt.py`는 일회용 코드 물음만 설치한다). 그래서 Slack에서는
-`unlock_unavailable`로 끝난다. 플러그인은 `secure_input_enter_code`와 같은 방식으로 그 자리에 자기 링크 물음을 끼운다
-(`secure_input/vault_unlock.py`, `docs/protocol.md` 11.8절).
+`unlock_unavailable`로 끝난다. 플러그인은 `browser_credentials_enter_code`와 같은 방식으로 그 자리에 자기 링크 물음을 끼운다
+(`browser_credentials/vault_unlock.py`, `docs/protocol.md` 11.8절).
 
 - 공개 이름: `agent.vault_backends.base.enabled_backends`(`base.py:138`), `agent.vault_backends.unlock.is_unlocked`(`:243`),
   `set_unlock_prompt_callback`, `get_unlock_prompt_callback`, `ctx.dispatch_tool`(`hermes_cli/plugins_context.py:485`).
@@ -120,7 +120,7 @@ Slack으로 나가는 내용: 링크, 목적 문구, 종류, 이름표, 대상 �
   - `agent/vault_backends/bitwarden.py:41` `BitwardenLoginBackend._bw()`: 플러그인이 `bw status`, `bw login`에 쓰는
     실행 파일. 없거나 깨지면 같은 규칙(설정 `vault.bitwarden.binary_path`, 없으면 PATH의 `bw`)의 복사본을 쓴다.
   - `agent/vault_backends/bitwarden.py:48` `BitwardenLoginBackend._env(None)`: 플러그인의 `bw` 자식 환경. 깨지면 복사본
-    `secure_input.vault_unlock.BW_ENV_KEEP`을 쓴다. 본체와 같은 데이터 폴더(`BITWARDENCLI_APPDATA_DIR`, `HOME`)를 봐야
+    `browser_credentials.vault_unlock.BW_ENV_KEEP`을 쓴다. 본체와 같은 데이터 폴더(`BITWARDENCLI_APPDATA_DIR`, `HOME`)를 봐야
     본체의 `bw unlock`이 플러그인이 로그인시킨 상태를 쓴다.
   - `agent/vault_backends/bitwarden.py:28` `_ENV_KEEP`: 시험만 읽는다(복사본과 같은지 비교,
     `test_env_keep_copy_matches_core`).
@@ -137,21 +137,21 @@ Slack으로 나가는 내용: 링크, 목적 문구, 종류, 이름표, 대상 �
 ## 5. 그 밖의 결정
 
 - `hermes_root`: `hermes_constants.get_default_hermes_root()`. 프로필 존재 확인과 목록은 서버 코어의
-  `secure_input.profiles`(같은 루트 기준, 계약 8절)로 한다. 요청 세션 프로필은 `ctx.profile_name`
+  `browser_credentials.profiles`(같은 루트 기준, 계약 8절)로 한다. 요청 세션 프로필은 `ctx.profile_name`
   (`hermes_cli/plugins_context.py:210`)이다. 이름이 `custom`이면 프로필을 찾지 못해 요청을 만들지 않는다.
 - 요청자 정보: `get_session_env("HERMES_SESSION_PLATFORM" | "HERMES_SESSION_KEY" | "HERMES_SESSION_USER_ID")`.
   명령은 디스패처가 주는 `platform`, `session_key`, `source.user_id`를 쓴다(`gateway/run_inbound_hooks.py:302-310`).
 - 로드할 때 `sweep_stale(hermes_root)`를 부르고, 요청마다 `start_request`가 다시 부른다. `on_unload`는 살아 있는 요청을 모두 취소한다.
 - `api_key` 저장 뒤 `note`: 실행 중인 Hermes는 게이트웨이를 다시 시작한 뒤에 새 값을 읽는다고 알린다. 그리고 에이전트에게
   이 값이 필요한 일을 지금 이어서 하지 말고, 사용자에게 게이트웨이를 다시 시작한 뒤(Slack에서는 `!restart`) 같은 일을 다시
-  요청해 달라고 알리게 한다(`secure_input/plugin.py` `ENV_NOTE`). 근거: 다중 프로필 게이트웨이는 다음 턴에 프로필 `.env`를
+  요청해 달라고 알리게 한다(`browser_credentials/plugin.py` `ENV_NOTE`). 근거: 다중 프로필 게이트웨이는 다음 턴에 프로필 `.env`를
   다시 읽을 수 있지만(`website/docs/developer-guide/multiplexing-gateway.md:199-201`), 이미 만들어진 에이전트는 자격증명
   묶음을 유지한다(`gateway/session_tui_ops.py:147-148`). 그래서 모든 경우에 충분한 절차는 게이트웨이 재시작 뒤 다시 요청하는
   것이다. CLI `/reload`(`hermes_cli/cli_loops_mixin.py:277-279`)는 안내하지 않는다.
 - 로그인 아이디: Hermes vault는 아이디를 암호화 본문이 아닌 항목 메타데이터에 둔다(`agent/vault_store.py:547-605`).
   우리 도구 결과에는 그래도 넣지 않는다.
 
-## 6. 저장된 로그인으로 로그인 (`secure_input_login`)
+## 6. 저장된 로그인으로 로그인 (`browser_credentials_login`)
 
 기준: hermes-agent HEAD `2f989f1336f`, 2026-12-06. 아래 파일:줄은 이 시점 기준이다. 본체는 고치지 않았다.
 
@@ -176,7 +176,7 @@ Slack으로 나가는 내용: 링크, 목적 문구, 종류, 이름표, 대상 �
 | `browser_vault` `list` | `tools/browser_vault_tool.py:270` `browser_vault_list` | 로그인 고르기. 항목의 `handle`, `kind`, `origin`, `allowed_origins`, `identifier`, `two_factor`(`"automatic"`이면 2차 인증 키 있음)를 읽는다 | 고를 로그인이 없어 `no_login` |
 | `browser_vault` `fill` | `tools/browser_vault_tool.py:470` `browser_vault_fill`, 주소 확인 `:242` `_bound_page_origin` | 비밀번호 채우기. 결과의 `success`와 `error_type`(`origin_mismatch`, `origin_changed`, `no_origin`)만 읽는다 | 채우기 실패는 `no_field` 또는 `origin_mismatch` |
 | `browser_vault` `enter_code` | `tools/browser_vault_tool.py:400` `browser_vault_enter_code` | 2차 인증 키가 있는 로그인의 코드 입력 | `no_field` |
-| `agent.vault_backends.unlock` `set_code_prompt_callback`, `get_code_prompt_callback` | `agent/vault_backends/unlock.py:52`, `:57` | 코드 입력 동안 물음 콜백을 빈 답으로 바꿔 채팅으로 코드를 묻지 않게 한다(`secure_input_enter_code`도 같은 함수를 쓴다) | import 오류는 도구 안의 오류(`needs_human`/`unknown`) |
+| `agent.vault_backends.unlock` `set_code_prompt_callback`, `get_code_prompt_callback` | `agent/vault_backends/unlock.py:52`, `:57` | 코드 입력 동안 물음 콜백을 빈 답으로 바꿔 채팅으로 코드를 묻지 않게 한다(`browser_credentials_enter_code`도 같은 함수를 쓴다) | import 오류는 도구 안의 오류(`needs_human`/`unknown`) |
 | 하네스 도우미 `js`, `press_key`, `goto_url` | `browser_harness/helpers.py` `js`, `press_key`(운영 venv의 `site-packages`) | 화면 읽기, 단추 누르기, Enter | `browser_exec` 실패는 `PageError`, 끝은 비밀번호 전이면 `needs_human`/`unknown`, 뒤면 `submitted` |
 | `pre_tool_call` 지시 | `hermes_cli/plugins.py`(`_get_pre_tool_call_directive_details`) | 에이전트의 직접 `browser_vault fill`을 저장된 로그인일 때만 막는다(`intercept_core_fill`). 종류는 훅 안에서 본체 `browser_vault list`의 `kind`(`tools/browser_vault_tool.py`의 `browser_vault_list`)로 읽고, 읽지 못하면 막는다. 이 훅은 본체의 시간 제한 작업 스레드(`hermes_cli/plugins_dispatch.py`, 기본 30초, 넘으면 막힘)에서 돈다. 임시 홈의 본체 vault에서 잰 훅 시간은 0.03초였다 | `scripts/plugin_load_check.py`가 로그인 막힘, 카드와 주소 통과, 플러그인 호출의 통과, 훅 시간(`fill_check_seconds`)을 함께 확인한다 |
 | `cron.execution_identity.current_cron_execution` | `hermes_cli/plugins_context.py:220` `current_cron_execution` | 예약 작업이 부르면 `requester["cron"]`에 작업 id와 이름 | 없는 본체에서는 `getattr`로 건너뛴다 |

@@ -18,10 +18,10 @@ import pytest
 
 from conftest import HERMES_AGENT_DIR, REPO_ROOT
 from helpers.browser_client import BrowserClient
-from secure_input.server import PayloadError, ServerContext
-from secure_input.spec import RequestSpec
-from secure_input.stores.base import StoreError as StorageError
-from secure_input.stores.env import write_env
+from browser_credentials.server import PayloadError, ServerContext
+from browser_credentials.spec import RequestSpec
+from browser_credentials.stores.base import StoreError as StorageError
+from browser_credentials.stores.env import write_env
 from test_validation import LINE_BREAKERS, REFUSED_NAMES
 
 
@@ -180,12 +180,12 @@ def test_write_env_bad_home_changes_no_file(home, tmp_path, canary):
 # --- storage grandchild: one JSON line on stdout -----------------------------------------------------------
 
 def test_storage_grandchild_prints_only_json_lines_without_the_value(hermes_root, canary):
-    from secure_input.storage import PLUGIN_ROOT, child_keychain_dir, hermes_agent_dir
+    from browser_credentials.storage import PLUGIN_ROOT, child_keychain_dir, hermes_agent_dir
 
     folder = child_keychain_dir()  # never ~/Library/Keychains (conftest)
     env = dict(os.environ, HERMES_HOME=str(hermes_root),
                PYTHONPATH=os.pathsep.join([str(PLUGIN_ROOT), str(hermes_agent_dir())]))
-    proc = subprocess.run([sys.executable, "-P", "-m", "secure_input.storage"], cwd=str(PLUGIN_ROOT), env=env,
+    proc = subprocess.run([sys.executable, "-P", "-m", "browser_credentials.storage"], cwd=str(PLUGIN_ROOT), env=env,
                           input=json.dumps({"phase": "save", "kind": "api_key", "stores": ["env"],
                                             "request_id": "0" * 32, "env_var": "EXA_API_KEY", "value": canary,
                                             "masked_check": True, "keychain_dir": folder}).encode(),
@@ -250,8 +250,8 @@ def test_validate_plain_accepts_ordinary_api_key(spec_dict, static_dir, canary):
 
 def test_u2028_submit_through_real_server_is_refused_and_env_unchanged(hermes_root, static_dir, fake_tailscale,
                                                                        spec_dict, canary):
-    from secure_input.launcher import start_request
-    from secure_input.serve import ServeManager
+    from browser_credentials.launcher import start_request
+    from browser_credentials.serve import ServeManager
 
     (hermes_root / ".env").write_text("KEEP=1\n")
     before = (hermes_root / ".env").read_bytes()

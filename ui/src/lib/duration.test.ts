@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest'
 
 import { formatDurationKo, warnAt } from './duration'
 
-// The cases are shared with the Python side (secure_input/timeouts.py duration_ko); they are not repeated here.
+// The cases are shared with the Python side (browser_credentials/timeouts.py duration_ko); they are not repeated here.
 const CASES = JSON.parse(readFileSync(new URL('../../../tests/fixtures/duration_ko_cases.json', import.meta.url), 'utf8')) as {
   seconds: number
   text: string

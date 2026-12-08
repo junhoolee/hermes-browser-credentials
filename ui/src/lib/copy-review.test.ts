@@ -160,7 +160,7 @@ describe('third screen (done)', () => {
     expect(row?.idents).toContainEqual({ term: '키체인 이름', value: 'hermes-default' })
     expect(row?.notes.join(' ')).toContain('키체인 `hermes-default`을 새로 만들었습니다. 처음 비밀번호는 프로필 이름입니다.')
     expect(row?.notes).toContain('이 장비를 여러 사람이 쓰면 Hermes에게 키체인 비밀번호를 바꿔 달라고 하세요.')
-    expect(row?.notes.join(' ')).not.toContain('/secure-input')
+    expect(row?.notes.join(' ')).not.toContain('/browser-credentials')
   })
 })
 

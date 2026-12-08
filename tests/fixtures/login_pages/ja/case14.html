@@ -1,0 +1,13 @@
+<!doctype html><html lang=ja><head><meta charset=utf-8><title>ログインの例</title><script src="/common.js"></script></head><body>
+<div id=pick><h2>アカウントの選択</h2><ul>
+<li role=button data-email="example-other@example.invalid" tabindex=0>サンプル 他<br>example-other@example.invalid</li>
+<li role=button data-email="example-user@example.invalid" tabindex=0>サンプル 利用者<br>example-user@example.invalid</li>
+<li role=button tabindex=0>別のアカウントを使う</li></ul></div>
+<form id=s2 hidden><p id=who></p><label>パスワード <input id=p type=password name=password autocomplete=current-password></label>
+<div id=err role=alert hidden></div><button type=submit>次へ</button></form>
+<script>let chosen = '';
+document.querySelectorAll('li[data-email]').forEach((li) => { li.onclick = () => { chosen = li.dataset.email;
+  $('#who').textContent = chosen; hide('#pick'); show('#s2'); }; });
+$('#s2').onsubmit = async (e) => { e.preventDefault();
+  if (await post('login', {identifier: chosen, password: $('#p').value})) home(); else fail(); };</script>
+</body></html>

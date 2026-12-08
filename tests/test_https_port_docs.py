@@ -15,9 +15,9 @@ PLUGIN_YAML = (REPO_ROOT / "plugin.yaml").read_text()
 
 
 def test_version_is_0_6_1_everywhere():
-    assert "version: 0.8.0\n" in PLUGIN_YAML
-    assert "describes version 0.8.0 of the plugin" in README
-    assert "플러그인 0.8.0판" in README_KO
+    assert "version: 0.9.0\n" in PLUGIN_YAML
+    assert "describes version 0.9.0 of the plugin" in README
+    assert "플러그인 0.9.0판" in README_KO
 
 
 @pytest.mark.parametrize("text,words", [
@@ -45,8 +45,8 @@ def test_no_fixed_443_commands_or_acl_examples_are_left(text):
 @pytest.mark.parametrize("text", [README, README_KO], ids=["en", "ko"])
 def test_the_acl_example_and_the_test_command_use_10000(text):
     assert '"hermes-computer:10000"' in text
-    assert "serve --bg --https=10000 --set-path /secure-input-test" in text
-    assert "serve --https=10000 --set-path /secure-input-test off" in text
+    assert "serve --bg --https=10000 --set-path /browser-credentials-test" in text
+    assert "serve --https=10000 --set-path /browser-credentials-test off" in text
 
 
 @pytest.mark.parametrize("text", [README, README_KO, PROTOCOL], ids=["en", "ko", "protocol"])

@@ -13,10 +13,10 @@ from pathlib import Path
 
 import pytest
 
-from secure_input import plugin as plugin_mod
-from secure_input.notify import (LinkCard, SlackNotifier, SlackTarget, TextNotifier, build_blocks, fallback_text,
+from browser_credentials import plugin as plugin_mod
+from browser_credentials.notify import (LinkCard, SlackNotifier, SlackTarget, TextNotifier, build_blocks, fallback_text,
                                  result_text)
-from secure_input.spec import RequestSpec, SpecError, build_store_rows
+from browser_credentials.spec import RequestSpec, SpecError, build_store_rows
 from test_notify import FakePost, FakeSlack
 from test_plugin_security import recorded  # noqa: F401  (fixture)
 
