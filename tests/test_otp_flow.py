@@ -121,11 +121,10 @@ def test_no_code_field_is_passed_through_with_korean_note(env, page):  # noqa: F
     t.join(30)
     res = json.loads(box["result"])
     assert res["error_type"] == "no_code_field"
-    assert res["note"] == (
-        "Hermes가 이 페이지의 코드 입력칸을 인식하지 못했습니다. 일회용 코드를 채팅으로 묻지 마세요. "
-        "사용자에게는 이 사이트의 코드 칸은 자동 입력이 되지 않는다는 사실만 알리세요. "
-        "일회용 코드가 필요 없는 다른 로그인 방법이 있으면 그것을 쓰고, 없으면 이 로그인을 멈추세요."
-    )
+    from browser_credentials.plugin import NO_CODE_FIELD_NOTE
+    assert res["note"] == NO_CODE_FIELD_NOTE
+    # criterion 4: hand the step to a person, never stop the login
+    assert "browser_credentials_human_check" in res["note"] and "멈추세요" not in res["note"]
     assert res["browser_credentials"]["request_id"] is None and svc.fake_slack.calls == []
 
 

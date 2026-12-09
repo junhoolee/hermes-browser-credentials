@@ -51,7 +51,9 @@ EXT_ID = "clcdgiameigmljcbkkcbjiljinmfkncl"
 BLOCK_MESSAGE = ("browser-credentials: this call would put a stored secret into the tool result ({reason}), so it was "
                  "not run. Keep the value out of the output: capture it in a variable and pass it on "
                  "(NAME=$(security find-generic-password ... -w); other-command \"$NAME\"), pipe it straight into the "
-                 "program that needs it, or let a script file read it itself. To see what is stored without values "
+                 "program that needs it, or let a script file read it itself (write that file with the file-writing "
+                 "tool, not through a here-document or bash -c, whose text is judged like this call). To see what "
+                 "is stored without values "
                  "call browser_credentials_inventory; to sign in with a saved login call browser_credentials_login. "
                  "값을 출력하지 말고 변수나 파이프로 넘기세요.")
 
@@ -512,6 +514,61 @@ def _text_roots(command: str, roots: Iterable[str]) -> set:
     return out
 
 
+TEXT_TILDE = re.compile(r"(^|[\s=:;|&(<>{,])~([A-Za-z_][\w.-]*)?(?=[/\s;|&)<>},]|$)")
+TEXT_SPLIT = re.compile(r"[\s;|&<>()=:]+")
+MAX_TEXT_WORDS = 50000
+
+
+def _spelled_out(command: str) -> str:
+    """The command text with the home folder written out the way an inner shell would see it: backslash escapes and
+    quote marks dropped, ``$NAME`` and ``${NAME}`` put in from the environment the hook runs in (``$HOME``,
+    ``$HERMES_HOME``), and ``~`` or ``~user`` at the start of a word made the home folder. Used on text the judge
+    cannot take apart (``bash -c '...'``, ``eval``, ``xargs``, here-documents), where the shell expands these only
+    when the inner command runs."""
+    t = re.sub(r"\\(.)", r"\1", command, flags=re.S)
+    t = t.replace('"', "").replace("'", "")
+    if "$" in t:
+        t = VAR_REF.sub(lambda m: os.environ.get(m.group(1) or m.group(2), m.group(0)), t)
+    if "~" in t:
+        t = TEXT_TILDE.sub(lambda m: m.group(1) + os.path.expanduser("~" + (m.group(2) or "")), t)
+    return t
+
+
+def _text_path_hits(command: str, roots: Iterable[str], cwd: Optional[str] = None, relative: bool = True) -> set:
+    """Protected roots a command text names, in any spelling of the home folder (:func:`_spelled_out`): written out
+    whole, as a word (letter case, ``..`` and globs as in :func:`root_hits`), and, when ``relative``, as a relative
+    word after a folder above a protected root that the text or ``cwd`` names (a ``cd`` into ``~/.hermes`` followed by
+    a reader of the env file by its bare name)."""
+    roots = tuple(roots)
+    t = _spelled_out(command)
+    hits = {r for r in roots if re.search(re.escape(r) + r"(?![\w-])", t, re.I)}
+    words: list[str] = []
+    for chunk in TEXT_SPLIT.split(t):
+        if chunk:
+            words += [w for w in (_braces(chunk) or re.split(r"[{},]", chunk)) if w]
+        if len(words) > MAX_TEXT_WORDS:
+            break
+    folded = [r.casefold().rstrip(os.sep) + os.sep for r in roots]
+    above = [_norm(cwd)] if relative and isinstance(cwd, str) and cwd and "$" not in cwd else []
+    for w in words:
+        if w.startswith(os.sep):
+            hits |= root_hits(w, roots)
+            nw = os.path.normpath(w).casefold().rstrip(os.sep) + os.sep
+            if relative and any(r.startswith(nw) for r in folded):
+                above.append(os.path.normpath(w))
+    # a relative word counts when its first cell is written with a letter (``.env``, ``vault/x``); a bare glob such
+    # as ``*`` next to a folder is too common in harmless text (``--include=*``) to say what the command reads
+    rel = [w for w in words if not w.startswith((os.sep, "-")) and "$" not in w
+           and re.search(r"[A-Za-z0-9_]", os.path.normpath(w).split(os.sep, 1)[0])]
+    for d in dict.fromkeys(above):
+        for w in rel:
+            p = os.path.normpath(os.path.join(d, w))
+            pf = p.casefold() + os.sep
+            if any(pf.startswith(r) for r in folded) or GLOB_CHARS & set(p):  # cheap test before the link check
+                hits |= root_hits(p, roots)
+    return hits
+
+
 def _ansi_c(command: str) -> str:
     """Every ``$'...'`` word written as the plain quoted word the shell makes of it (``\\x75`` is ``u``). Raises
     :class:`Unparsed` when an escape cannot be worked out."""
@@ -539,12 +596,14 @@ def judge(command: str, roots: Iterable[str] = (), cwd: Optional[str] = None) ->
         verdict, reason, learn = _judge(command, roots, top=True, secret_vars=set(), learn=[], ctx=ctx)
     except Unparsed:
         low, norm = command.casefold(), _norm(command).casefold()
-        sig = SIG.search(command) or EXT_ID in command or any(r.casefold() in norm or r.casefold() in low
-                                                              for r in roots)
+        sig = (SIG.search(command) or EXT_ID in command
+               or any(r.casefold() in norm or r.casefold() in low for r in roots)
+               or _text_path_hits(command, roots, cwd))
         return ("block", "unparsed", []) if sig else ("allow", None, [])
     if verdict == "allow":
         # the net: a read form or a protected path in the text that no stage accounted for
-        if _text_reads(command) > ctx["found"] or _text_roots(command, roots) - ctx["captured"]:
+        named = _text_roots(command, roots) | _text_path_hits(command, roots, relative=False)
+        if _text_reads(command) > ctx["found"] or named - ctx["captured"]:
             return "block", "unparsed", []
     return verdict, reason, learn
 

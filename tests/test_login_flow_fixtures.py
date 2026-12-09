@@ -56,6 +56,24 @@ def test_every_page_is_served_and_names_only_example_values():
         srv.stop()
 
 
+@pytest.mark.parametrize("lang", ["ja", "de"])
+def test_the_translated_pages_post_to_the_same_checker(lang):
+    """The Japanese and German copies post to ``/<lang>/c/<NN>/api/<kind>`` (a relative address on a page under
+    ``/<lang>/``). 0.9.0's server answered those posts 404, so a live run on a translated page never got signed in."""
+    seen = []
+    srv = LoginPageServer(lambda case, kind, value: seen.append((case, kind)) or True)
+    srv.start()
+    try:
+        url = f"{srv.origin('main')}/{lang}/c/01/api/login"
+        req = urllib.request.Request(url, data=json.dumps({"password": "x"}).encode(),
+                                     headers={"Content-Type": "application/json"}, method="POST")
+        with urllib.request.urlopen(req, timeout=5) as r:
+            assert json.loads(r.read()) == {"ok": True, "kind": "login"}
+        assert seen == [(1, "password")]
+    finally:
+        srv.stop()
+
+
 @pytest.mark.parametrize("case", [3])
 def test_the_login_of_case_3_is_saved_for_the_password_screen(case):
     srv = LoginPageServer(lambda *a: False)

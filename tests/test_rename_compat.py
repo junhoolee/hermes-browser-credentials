@@ -184,7 +184,7 @@ def test_register_uses_only_the_new_toolset_and_command(registered):
 def test_manifest_has_the_new_name_version_and_tools():
     manifest = yaml.safe_load((REPO / "plugin.yaml").read_text(encoding="utf-8"))
     assert manifest["name"] == "browser-credentials"
-    assert manifest["version"] == "0.9.0"
+    assert manifest["version"] == "0.9.1"
     assert manifest["provides_tools"] == list(NEW_TOOLS)
 
 

@@ -35,7 +35,7 @@ Reading without values also works: `security find-generic-password` without `-w`
 - The value turned into another form in the same command: `| base64`, `| rev`.
 - The value written to a file: `> /tmp/out.txt`, `| tee <file>`.
 - A protected file printed, searched or copied: running `cat` on `<hermes home>/.env` or `<hermes home>/vault/...`, `grep -r NAME .env`, `cp <Bitwarden data folder>/data.json ...`, `read_file` or `search_files` on those paths. Protected paths are each profile's and Hermes' `.env`, `auth.json` and `vault/`, the Bitwarden CLI data folder, Aside's vault data, and `~/Library/Keychains/`.
-- A read form inside a form the plugin cannot take apart (`bash -c '...'`, a here-document, `eval`, `xargs`).
+- A read form or a protected path inside a form the plugin cannot take apart (`bash -c '...'`, a here-document, `eval`, `xargs`), however the path is spelled (`~/`, `$HOME`, `$HERMES_HOME`, a `cd` into `~/.hermes` and then the bare file name). Python in a here-document that opens a protected file is blocked too: save the code as a script file and run the file instead, and make sure the file prints no value.
 - Any call that holds the Aside vault extension's address (`aside repl`, `browser_exec`, `browser_cdp`).
 
 A blocked call answers with a message that starts with `browser-credentials:` and names one word in brackets: `printed`, `var_printed`, `to_file`, `path`, `always` or `unparsed`. Nothing ran.

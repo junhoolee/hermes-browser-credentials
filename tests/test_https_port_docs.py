@@ -15,9 +15,9 @@ PLUGIN_YAML = (REPO_ROOT / "plugin.yaml").read_text()
 
 
 def test_version_is_0_6_1_everywhere():
-    assert "version: 0.9.0\n" in PLUGIN_YAML
-    assert "describes version 0.9.0 of the plugin" in README
-    assert "플러그인 0.9.0판" in README_KO
+    assert "version: 0.9.1\n" in PLUGIN_YAML
+    assert "describes version 0.9.1 of the plugin" in README
+    assert "플러그인 0.9.1판" in README_KO
 
 
 @pytest.mark.parametrize("text,words", [

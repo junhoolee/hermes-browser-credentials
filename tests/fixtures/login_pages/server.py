@@ -75,6 +75,8 @@ class LoginPageServer:
 
             def do_POST(self):
                 parts = [p for p in self.path.split("?")[0].split("/") if p]
+                if parts and parts[0] in ("ja", "de"):  # the translated copies post to /<lang>/c/<NN>/api/<kind>
+                    parts = parts[1:]
                 length = int(self.headers.get("Content-Length") or 0)
                 try:
                     body = json.loads(self.rfile.read(length) or b"{}")

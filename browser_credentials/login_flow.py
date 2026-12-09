@@ -600,6 +600,37 @@ return false;
 """
 
 
+# A code field the structure does not name (no autocomplete, inputmode, pattern or code-like name; only a label in
+# some language). ``browser_credentials_enter_code`` asks this script for the fields a code could go into: shown,
+# usable, empty text-like inputs that are not a phone or e-mail field, numbered in DOM order. With ``badges`` each
+# gets a red outline and a number next to it, so the page's screenshot shows which box is which; the numbers are
+# digits, not words, so they read the same in every language. Nothing here reads a label or a field's value.
+CODE_PICK_JS = r"""
+const BADGE = 'data-bc-field-badge', CAND = 'data-bc-code-candidate', OUTLINE = 'data-bc-outline';
+const clear = () => { all('[' + BADGE + ']').forEach((e) => e.remove());
+  all('[' + CAND + ']').forEach((e) => { e.removeAttribute(CAND);
+    if (e.hasAttribute(OUTLINE)) { e.style.outline = e.getAttribute(OUTLINE); e.removeAttribute(OUTLINE); } }); };
+if (a.op === 'clear') { clear(); return true; }
+if (a.op === 'mark') { const e = all('[' + CAND + '="' + String(Number(a.field)) + '"]').find(usable);
+  if (!e) return false; e.setAttribute('autocomplete', 'one-time-code'); return true; }
+clear();
+const kind = (e) => (e.getAttribute('type') || '').toLowerCase();
+const cands = all('input').filter((e) => usable(e) && textInput(e) && kind(e) !== 'email' && !isPhone(e)
+  && !(e.value || '') && !ac(e).some((t) => ['username', 'email', 'webauthn'].includes(t)));
+cands.forEach((e, i) => { e.setAttribute(CAND, String(i + 1));
+  if (!a.badges) return;
+  e.setAttribute(OUTLINE, e.style.outline || ''); e.style.outline = '3px solid #d00000';
+  const r = e.getBoundingClientRect(); const b = document.createElement('div'); b.setAttribute(BADGE, String(i + 1));
+  b.appendChild(document.createTextNode(String(i + 1)));
+  // inside the empty field at its right end, so the words around the field stay readable in the screenshot
+  b.style.cssText = 'position:absolute;z-index:2147483647;pointer-events:none;background:#d00000;color:#fff;'
+    + 'font:bold 14px/18px sans-serif;min-width:18px;padding:1px 5px;border-radius:10px;text-align:center;'
+    + 'left:' + Math.max(0, r.right + window.scrollX - 34) + 'px;top:' + (r.top + window.scrollY + Math.max(0, (r.height - 20) / 2)) + 'px';
+  document.body.appendChild(b); });
+return cands.length;
+"""
+
+
 def _script(body: str, args: dict) -> str:
     return "(() => { const a = " + json.dumps(args, ensure_ascii=False) + ";\n" + COMMON_JS + body + "\n})()"
 
@@ -660,6 +691,18 @@ class ExecPage:
 
     def allow_new_password(self) -> bool:
         return self._act(op="allow_new_password")
+
+    def code_candidates(self, badges: bool = True) -> int:
+        """Number the empty text fields a code could go into (:data:`CODE_PICK_JS`); returns how many."""
+        n = self._run(CODE_PICK_JS, {"op": "number", "badges": bool(badges)})
+        return n if isinstance(n, int) and not isinstance(n, bool) and n >= 0 else 0
+
+    def mark_code_candidate(self, field: int) -> bool:
+        """Give field number ``field`` of the last numbering ``autocomplete=one-time-code`` so Hermes writes there."""
+        return self._run(CODE_PICK_JS, {"op": "mark", "field": int(field)}) is True
+
+    def clear_code_candidates(self) -> bool:
+        return self._run(CODE_PICK_JS, {"op": "clear"}) is True
 
     def wait_change(self, before: str, seconds: float) -> dict:
         """Poll inside one browser_exec until the screen differs from ``before`` and reads the same twice in a row

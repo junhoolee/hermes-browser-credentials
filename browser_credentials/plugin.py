@@ -227,7 +227,9 @@ ENTER_CODE_DESCRIPTION = (
     "types it on a one-time secure page (link button in this conversation), never in chat; Hermes writes it "
     "into the page and the code is not stored. Use this instead of browser_vault enter_code, with or without a "
     "handle: pass the saved login's handle here when you have one (with an authenticator key the code is "
-    "generated and nobody is asked). "
+    "generated and nobody is asked). When the page's code field has no structural mark, the tool uses the only "
+    "empty text field, or numbers the empty fields on the page and answers error_type pick_code_field: then call "
+    "again with field=<the number next to the code field>. "
     "사용자에게 채팅으로 인증 코드를 물어보지 말고 이 도구를 쓴다. 결과에는 값이 없다."
 )
 
@@ -310,6 +312,9 @@ ENTER_CODE_SCHEMA = {
                                       "and nobody is asked."},
             "target": {"type": "string", "enum": ["browser", "preview"],
                        "description": "Same as browser_vault target (default browser)."},
+            "field": {"type": "integer", "minimum": 1,
+                      "description": "Only after an answer with error_type pick_code_field: the number shown next to "
+                                     "the code field on the page (from a screenshot, or the user's answer)."},
         },
         "required": [],
     },
@@ -560,7 +565,23 @@ def _start_failure_text(exc: Exception) -> str:
     return f"입력 페이지를 띄우지 못했습니다({exc})."
 
 
-NO_CODE_FIELD_NOTE = "Hermes가 이 페이지의 코드 입력칸을 인식하지 못했습니다. 일회용 코드를 채팅으로 묻지 마세요. 사용자에게는 이 사이트의 코드 칸은 자동 입력이 되지 않는다는 사실만 알리세요. 일회용 코드가 필요 없는 다른 로그인 방법이 있으면 그것을 쓰고, 없으면 이 로그인을 멈추세요."
+NO_CODE_FIELD_NOTE = (
+    "이 페이지에는 코드를 넣을 빈 입력칸이 없습니다. 일회용 코드를 채팅으로 묻지 마세요. 로그인을 그냥 멈추지도 마세요. "
+    "화면이 휴대폰이나 앱의 승인, 패스키, 보안 키를 기다리면 browser_credentials_human_check를 check=\"device_approval\"로, "
+    "그 밖에 사람이 해야 하는 일이면 check=\"other\"로 불러 화면 캡처와 함께 사용자에게 넘기세요.")
+PICK_CODE_FIELD_QUESTION = ("코드를 넣을 수 있는 빈 칸이 {n}개라 어느 칸이 코드 칸인지 알 수 없습니다. 캡처에서 빨간 번호 "
+                            "가운데 코드 칸의 번호만 답해 주세요. 코드는 채팅에 쓰지 마세요.")
+PICK_CODE_FIELD_NOTE = (
+    "이 페이지에는 코드를 넣을 수 있는 빈 입력칸이 {n}개 있어 어느 칸이 코드 칸인지 구조로는 알 수 없습니다. 칸마다 빨간 "
+    "번호를 붙이고, 그 화면 캡처와 함께 사용자에게 코드 칸 번호만 물었습니다. 이 턴을 끝내고 답을 기다리세요. 번호가 오면 "
+    "browser_credentials_enter_code를 같은 handle(있었다면)과 field=<번호>로 다시 부르세요. 일회용 코드는 채팅으로 묻지 마세요.")
+PICK_CODE_FIELD_NOT_ASKED_NOTE = (
+    "이 페이지에는 코드를 넣을 수 있는 빈 입력칸이 {n}개 있어 칸마다 빨간 번호를 붙였지만, 사용자에게 번호를 묻지 못했습니다. "
+    "browser_credentials_human_check를 check=\"other\"로 불러 화면 캡처와 함께 코드 칸 번호만 묻고, 번호가 오면 "
+    "browser_credentials_enter_code를 field=<번호>로 다시 부르세요. 일회용 코드는 채팅으로 묻지 마세요.")
+BAD_CODE_FIELD_NOTE = (
+    "{field}번 칸을 찾지 못했습니다. 화면이 바뀌어 빈 입력칸 {n}개에 번호를 다시 붙이고, 그 캡처와 함께 사용자에게 코드 칸 번호를 "
+    "다시 물었습니다. 이 턴을 끝내고 답을 기다린 뒤 field=<새 번호>로 다시 부르세요.")
 
 
 def _session_env(name: str) -> str:

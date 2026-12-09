@@ -41,7 +41,7 @@ The login tool never returns `device_approval`. A screen with no field, no accou
 
 | The page shows | Call | Then |
 |---|---|---|
-| A one-time code field (SMS, email, authenticator app) | `browser_credentials_enter_code` (pass the login's `handle` when you have one) | The user gets a screenshot of the page and, under it, a link to type the code. On success read the page again and go on. On `expired` or `cancelled` tell the user, and call again only if they want. |
+| A one-time code field (SMS, email, authenticator app) | `browser_credentials_enter_code` (pass the login's `handle` when you have one) | The user gets a screenshot of the page and, under it, a link to type the code. On success read the page again and go on. On `expired` or `cancelled` tell the user, and call again only if they want. On `pick_code_field` (several empty fields and none marked as the code field) the plugin numbered the fields in red and asked the user for the code field's number with a screenshot: end the turn, and when the number comes call again with `field` set to it (and the same `handle`). On `no_code_field` follow the `note`: hand the step to the user with `browser_credentials_human_check`. |
 | An approval on the phone (an app push, a number to tap, a passkey) | `browser_credentials_human_check` with `check` `device_approval` and a one-line Korean `question` naming the app and the number or button | `next_action` `wait_for_page_change`: follow the result's `note` (read the page address and state every 10 seconds, up to 12 times; when 2 minutes pass without a change, ask in chat whether they approved). |
 | A captcha, a picture quiz, "type the characters", a slider | `browser_credentials_human_check` with `check` `captcha` and a `question` saying what to answer in chat | `next_action` `wait_for_chat_reply`: end the turn. When the reply comes, type it exactly as given into the challenge input and press the site's own confirm button. |
 | Anything else only a person can do | `browser_credentials_human_check` with `check` `other` | Same as a captcha: `wait_for_chat_reply`. |
@@ -61,7 +61,7 @@ The login tool never returns `device_approval`. A screen with no field, no accou
 ## Pitfalls
 
 - `browser_credentials_login` types the login id only when the page's host is the saved site's host; on a provider on another domain it stops instead of typing there. That is a limit, not a bug to work around.
-- A code field with no structural hint (only a label text next to it) reads as an id field. On such a screen do not call `browser_credentials_login` again: it can type the login id into the code field and submit it. Use `browser_credentials_enter_code`.
+- A code field with no structural hint (only a label text next to it) reads as an id field. On such a screen do not call `browser_credentials_login` again: it can type the login id into the code field and submit it. Use `browser_credentials_enter_code`: with one empty field it uses that one, with several it asks the user for the number (`pick_code_field`). Never stop the login because the field was not recognised.
 - A refusal of a scheduled job sends no chat message; it shows only in the log and the list. Report it in the job's output.
 - Do not take the password from `browser_vault` into a field with your own browser calls: that skips the places, the approval and the usage log.
 
