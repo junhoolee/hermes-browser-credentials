@@ -1,6 +1,7 @@
 """Link notifications (card 5.3): Slack Block Kit button + plain-text fallback."""
 
 import json
+import re
 
 import pytest
 
@@ -51,26 +52,56 @@ class FakePost:
         return h
 
 
+def read_lines(blocks) -> list[str]:
+    """What a person reads, one line per block or list item in order (texts as sent): the header; a list item as
+    "<label>: <value>" (the bold label, then the value as typed without its two leading spaces), or its text when
+    nothing in it is bold; a section's text (the bold marks of the plugin's mrkdwn dropped); a context's texts.
+    List texts go as typed; plain_text and mrkdwn texts keep Slack's entities (``&amp;`` ``&lt;`` ``&gt;``)."""
+    def plain(o):
+        return re.sub(r"\*([^*]+)\*", r"\1", o["text"]) if o["type"] == "mrkdwn" else o["text"]
+
+    out = []
+    for b in blocks:
+        if b["type"] == "rich_text":
+            for lst in b["elements"]:
+                for item in lst["elements"]:
+                    els = item["elements"]
+                    if els[0].get("style"):
+                        out.append(f"{els[0]['text']}: " + "".join(e["text"] for e in els[1:])[2:])
+                    else:
+                        out.append("".join(e["text"] for e in els))
+        elif b["type"] in ("section", "header"):
+            out.append(plain(b["text"]))
+        elif b["type"] == "context":
+            out.append(" ".join(plain(e) for e in b["elements"]))
+    return out
+
+
 def shown(blocks):
-    """Every section's text, in order (title in mrkdwn, the rest in plain_text; review R3-7)."""
-    return "\n".join(b["text"]["text"] for b in blocks if b["type"] == "section")
+    """Every line a person reads, in order (:func:`read_lines`; the layout changed from one plain_text paragraph to
+    a header and label/value rows, the words did not)."""
+    return "\n".join(read_lines(blocks))
 
 
-def test_blocks_have_section_and_one_url_button():
+def test_blocks_are_a_header_one_bullet_list_the_time_line_and_one_url_button():
+    # Readability fix: a header, one bullet list (one item per fact), the time limit and the button (was: title,
+    # one paragraph, button). The facts and their words are the same.
     blocks = build_blocks(card())
-    assert [b["type"] for b in blocks] == ["section", "section", "actions"]
+    assert [b["type"] for b in blocks] == ["header", "rich_text", "section", "actions"]
     section = shown(blocks)
     for part in ("API 키", "EXA_API_KEY", "default", LIFETIME_TEXT):
         assert part in section
-    assert "&lt;키&gt;" in section and "&amp;" in section  # user text escaped for mrkdwn
+    # User text goes into the list as typed: Slack does not decode entities in rich_text (was: escaped plain_text).
+    assert "이름표: Exa <키>" in section and "목적: 검색 & 요약에 필요합니다" in section and "&lt;" not in section
     (button,) = blocks[-1]["elements"]
     assert button == {"type": "button", "text": {"type": "plain_text", "text": "입력 페이지 열기"}, "url": URL,
-                      "action_id": "browser_credentials_open"}
+                      "action_id": "browser_credentials_open", "style": "primary"}
 
 
-def test_title_prefix_starts_the_block_text_outside_bold():
+def test_title_prefix_starts_the_header_text():
+    # Readability fix: the title is a header block (plain_text, shown large and bold); the prefix stays in front.
     text = build_blocks(card(title_prefix="[테스트]"))[0]["text"]["text"]
-    assert text == "[테스트] *자격증명 입력 요청: API 키*"
+    assert text == "[테스트] 자격증명 입력 요청: API 키"
 
 
 def test_fallback_text_contains_link_and_context():
@@ -118,7 +149,8 @@ def test_slack_notifier_posts_blocks_in_thread_then_update_removes_button():
     n.update(ref, "저장 완료: EXA_API_KEY, 프로필 default")
     (m1, post), (m2, upd) = fake.calls
     assert m1 == "chat_postMessage" and post["channel"] == "C1" and post["thread_ts"] == "1795.1"
-    assert post["blocks"][-1]["elements"][0]["url"] == URL and URL in post["text"]
+    # Readability fix: the notification text is one line without the one-time link (was: the whole card + link).
+    assert post["blocks"][-1]["elements"][0]["url"] == URL and URL not in post["text"]
     assert m2 == "chat_update" and upd["ts"] == "1795000000.000100" and upd["channel"] == "C1"
     assert all(b["type"] != "actions" for b in upd["blocks"]) and URL not in json.dumps(upd)
     assert "저장 완료" in upd["text"]

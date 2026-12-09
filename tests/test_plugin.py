@@ -226,7 +226,9 @@ def test_login_saved_with_user_profile_switch(env, hermes_root, canary):
     (m1, post), (m2, upd) = svc.fake_slack.calls
     assert m1 == "chat_postMessage" and post["blocks"][-1]["elements"][0]["action_id"] == "browser_credentials_open"
     assert m2 == "chat_update" and "actions" not in json.dumps(upd["blocks"]) and "저장 완료" in upd["text"]
-    assert post["thread_ts"] == "1795.1" and FAKE_DNS in post["text"]
+    # Slack readability change: the link is on the button only; the notification text is one line without it.
+    assert post["thread_ts"] == "1795.1" and FAKE_DNS in post["blocks"][-1]["elements"][0]["url"]
+    assert FAKE_DNS not in post["text"]
     # Saved in another profile than this session's: the session cannot read that vault, so no fill instruction.
     assert "로그인을 시도하지 말고" in res["note"] and "로 로그인하세요" not in res["note"]
     assert "이 세션은 default 프로필이라" in res["note"]

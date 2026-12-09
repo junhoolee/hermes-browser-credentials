@@ -272,9 +272,12 @@ def test_secret_listed_item_has_no_new_item_note(svc_factory, canary):
     assert res["storage"] == {"type": "keychain", "service": "Example-Service", "listed": True,
                               "allow_list_id": "example-cred", "label": "예시 비밀번호"}  # R3-5: no account
     (m1, link), (m2, done) = svc.fake_slack.calls
-    assert m1 == "chat_postMessage" and "저장 위치: Mac 키체인" in link["text"]
+    # Slack readability change: the card's lines are read from the blocks (the top-level text is a summary line).
+    from test_notify import read_lines
+    shown = read_lines(link["blocks"])
+    assert m1 == "chat_postMessage" and "저장 위치: Mac 키체인" in shown
     assert ("키체인 항목: Example-Service (허용 목록 항목 example-cred: 예시 비밀번호, 쓰는 곳: 예시 잠금 해제 스크립트)"
-            in link["text"]) and "example-account" not in json.dumps(link)
+            in shown) and "example-account" not in json.dumps(link)
     assert m2 == "chat_update" and done["text"] == "저장 완료: Mac 키체인 Example-Service (기존 값 덮어씀)"
     assert canary not in everything_sent(svc, [box["r"]])
 

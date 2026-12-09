@@ -7,6 +7,7 @@ the purpose and the label; the allow list's ``label`` and ``used_by`` (written b
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import unicodedata
 from pathlib import Path
@@ -17,7 +18,7 @@ from browser_credentials import plugin as plugin_mod
 from browser_credentials.notify import (LinkCard, SlackNotifier, SlackTarget, TextNotifier, build_blocks, fallback_text,
                                  result_text)
 from browser_credentials.spec import RequestSpec, SpecError, build_store_rows
-from test_notify import FakePost, FakeSlack
+from test_notify import FakePost, FakeSlack, read_lines
 from test_plugin_security import recorded  # noqa: F401  (fixture)
 
 REPO = Path(__file__).resolve().parent.parent
@@ -87,13 +88,24 @@ def mrkdwn_texts(payload: dict) -> list[str]:
     return [o["text"] for o in text_objects(payload.get("blocks")) if o["type"] == "mrkdwn"]
 
 
+def list_items(payload: dict) -> list[list[dict]]:
+    """The elements of each bullet of the message's lists (readability fix: one item per fact)."""
+    return [item["elements"] for b in payload.get("blocks") or [] if b["type"] == "rich_text"
+            for lst in b["elements"] for item in lst["elements"]]
+
+
 def body_lines(payload: dict) -> list[str]:
-    """Lines of the section blocks' plain_text objects (the button label is not a section)."""
-    out = []
-    for b in payload.get("blocks") or []:
-        if b.get("type") == "section" and b["text"]["type"] == "plain_text":
-            out += b["text"]["text"].split("\n")
-    return out
+    """The lines a person reads below the title (test_notify.read_lines; readability fix: one row per fact)."""
+    return read_lines(payload.get("blocks") or [])[1:]
+
+
+def plugin_mrkdwn(c: LinkCard, result: str) -> tuple[list, list]:
+    """The mrkdwn texts of the same link and result messages with harmless agent text: what the plugin itself
+    writes there (its row labels and its bold time line). Agent text must not change them (review R3-7)."""
+    tame = dataclasses.replace(c, label="이름표", purpose="목적 문장",
+                               stores=tuple(dict(r, reason="이유") if r.get("reason") else r for r in c.stores))
+    post, upd = post_and_update(tame, result)
+    return mrkdwn_texts(post), mrkdwn_texts(upd)
 
 
 def card(kind="api_key", stores=None, keychain=None, stores_rows=None, **over):
@@ -134,13 +146,22 @@ def test_the_22_texts_are_the_ones_review_3_measured():
 @pytest.mark.parametrize("name", NAMES)
 def test_reason_never_reaches_a_mrkdwn_object_and_shows_quoted_on_one_line(name):
     text = TEXTS[name]
-    post, upd = post_and_update(reason_card(text), "저장 완료: EXA_API_KEY, 프로필 default")
-    assert mrkdwn_texts(post) == [TITLE] and mrkdwn_texts(upd) == []
-    want = 'Hermes가 적은 이유(Mac 키체인): "' + sent(flat(text).replace('"', "'")) + '"'
+    c = reason_card(text)
+    post, upd = post_and_update(c, "저장 완료: EXA_API_KEY, 프로필 default")
+    # Readability fix: the title is a plain_text header, the facts are one bullet list, the only mrkdwn left is the
+    # plugin's bold time line (was: the bold title was the only mrkdwn). The agent's text still reaches none: the
+    # mrkdwn texts are those of the same message with a harmless reason, and none holds the reason.
+    assert (mrkdwn_texts(post), mrkdwn_texts(upd)) == plugin_mrkdwn(c, "저장 완료: EXA_API_KEY, 프로필 default")
+    assert post["blocks"][0]["type"] == "header" and post["blocks"][0]["text"]["type"] == "plain_text"
+    # The reason is the unstyled text of its list item, as typed (Slack does not decode entities there).
+    want = 'Hermes가 적은 이유(Mac 키체인): "' + flat(text).replace('"', "'") + '"'
     lines = body_lines(post)
     assert [ln for ln in lines if ln.startswith("Hermes가 적은 이유")] == [want]
-    plain_sections = [b["text"] for b in post["blocks"] if b["type"] == "section" and b["text"]["type"] == "plain_text"]
-    assert plain_sections and all(t["emoji"] is False for t in plain_sections)
+    plain = [o for o in text_objects(post["blocks"]) if o["type"] == "plain_text" and o["text"] != "입력 페이지 열기"]
+    assert plain and all(t["emoji"] is False for t in plain)
+    (item,) = [els for els in list_items(post) if els[0]["text"] == "Hermes가 적은 이유(Mac 키체인)"]
+    assert item == [{"type": "text", "text": "Hermes가 적은 이유(Mac 키체인)", "style": {"bold": True}},
+                    {"type": "text", "text": "  " + want.split(": ", 1)[1]}]
 
 
 @pytest.mark.parametrize("name", NAMES)
@@ -148,25 +169,40 @@ def test_purpose_and_label_never_reach_a_mrkdwn_object(name):
     text = TEXTS[name]
     c = card("api_key", label=text[:80], purpose=text)
     post, upd = post_and_update(c, result_text(c, "expired", {"reason": "open_window_passed"}))
-    assert mrkdwn_texts(post) == [TITLE] and mrkdwn_texts(upd) == []
-    lines = body_lines(post)
-    assert f"이름표: {sent(flat(text[:80]))}" in lines and f"목적: {sent(flat(text))}" in lines
+    # Readability fix (see the test above): the mrkdwn texts are the plugin's own, the same as with harmless text.
+    assert (mrkdwn_texts(post), mrkdwn_texts(upd)) == plugin_mrkdwn(
+        c, result_text(dataclasses.replace(c, label="이름표"), "expired", {"reason": "open_window_passed"}))
+    lines = body_lines(post)  # list items: as typed (Slack does not decode entities in rich_text)
+    assert f"이름표: {flat(text[:80])}" in lines and f"목적: {flat(text)}" in lines
+    assert f"요청: API 키 '{flat(text[:80])}'" in read_lines(upd["blocks"])
 
 
-def test_allow_list_label_and_used_by_go_as_plain_text():
+def test_allow_list_label_and_used_by_go_as_unstyled_text():
     kc = dict(LISTED, label="*굵게* <https://evil.example|라벨>", used_by="`코드` https://evil.example/used :smile:")
     c = card("secret", None, keychain=kc)
     post, _ = post_and_update(c, "저장 완료: Mac 키체인 Example-Service")
-    assert mrkdwn_texts(post) == ["*자격증명 입력 요청: 비밀번호*"]
-    assert ("키체인 항목: Example-Service (허용 목록 항목 example-cred: " + sent(kc["label"]) + ", 쓰는 곳: "
-            + sent(kc["used_by"]) + ")") in body_lines(post)
+    # Readability fix: the title is a plain_text header, the plugin's labels are bold list text and the only mrkdwn
+    # text is the time line; the allow list's texts are unstyled list text, as typed.
+    assert mrkdwn_texts(post) == ["*60초 안에 열어야 하고 한 번만 열 수 있습니다.* 연 뒤 5분 안에 제출하세요."]
+    assert [e["text"] for els in list_items(post) for e in els if "style" in e] == [
+        "이름표", "목적", "저장 위치", "키체인 항목", "로그를 남길 프로필"]
+    assert post["blocks"][0]["text"] == {"type": "plain_text", "text": "자격증명 입력 요청: 비밀번호", "emoji": False}
+    assert ("키체인 항목: Example-Service (허용 목록 항목 example-cred: " + kc["label"] + ", 쓰는 곳: "
+            + kc["used_by"] + ")") in body_lines(post)
 
 
-def test_result_message_is_one_plain_text_section_without_emoji_or_markup():
+def test_result_message_is_unstyled_list_text_without_emoji_or_markup():
+    # Readability fix: the result is one bullet list (what happened, the request) instead of one plain_text
+    # section; the label the agent wrote is only unstyled list text, as typed, and the words are the sentence's own.
     c = card("api_key", label="*굵게* :smile: https://example.com/x <!channel>")
     text = result_text(c, "cancelled", {"reason": "user_cancelled"})
     _, upd = post_and_update(c, text)
-    assert upd["blocks"] == [{"type": "section", "text": {"type": "plain_text", "text": sent(text), "emoji": False}}]
+    assert upd["blocks"] == [{"type": "rich_text", "elements": [{"type": "rich_text_list", "style": "bullet",
+                                                                 "indent": 0, "elements": [
+        {"type": "rich_text_section", "elements": [{"type": "text", "text": "거절", "style": {"bold": True}},
+                                                   {"type": "text", "text": "  사용자가 입력 페이지에서 요청을 거절했습니다"}]},
+        {"type": "rich_text_section", "elements": [{"type": "text", "text": "요청", "style": {"bold": True}},
+                                                   {"type": "text", "text": f"  API 키 '{c.label}'"}]}]}]}]
     assert upd["text"] == sent(text) and upd["parse"] == "none"
 
 
@@ -174,7 +210,9 @@ def test_link_message_top_level_text_is_not_parsed_as_markup():
     c = card("api_key", purpose="<!channel> *굵게* https://example.com/x")
     post, _ = post_and_update(c, "x")
     assert post["mrkdwn"] is False and post["parse"] == "none"
-    assert post["text"] == sent(fallback_text(c)) and "<!channel>" not in post["text"] and URL in post["text"]
+    # Readability fix: the notification text is one line naming the request, not the card with the one-time link.
+    assert post["text"] == "자격증명 입력 요청: API 키 (EXA_API_KEY). 60초 안에 열어야 하고 한 번만 열 수 있습니다."
+    assert "<!channel>" not in post["text"] and URL not in post["text"]
     assert post["unfurl_links"] is False and post["unfurl_media"] is False
 
 

@@ -2,6 +2,7 @@
 
 from browser_credentials.notify import (FUNNEL_TEXT, LIFETIME_TEXT, LinkCard, build_blocks, fallback_text, lifetime_text,
                                  result_text)
+from test_notify import read_lines
 
 URL = "https://fake-host.example-tailnet.ts.net/TOKEN_abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG/"
 
@@ -14,7 +15,8 @@ def card(**over):
 
 
 def shown(blocks):
-    return "\n".join(b["text"]["text"] for b in blocks if b["type"] == "section")
+    """The lines a person reads (test_notify.read_lines; readability fix: rows instead of one paragraph)."""
+    return "\n".join(read_lines(blocks))
 
 
 def test_default_lifetime_text_is_todays_text():

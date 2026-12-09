@@ -5,6 +5,7 @@ import json
 from browser_credentials.notify import (LinkCard, SlackNotifier, SlackTarget, TextNotifier, build_blocks, fallback_text,
                                  result_text)
 from browser_credentials.spec import build_store_rows
+from test_notify import read_lines
 
 URL = "https://fake-host.example-tailnet.ts.net/TOKEN_abcdefghijklmnopqrstuvwxyz0123456789ABCDEFG/"
 NEW_KC = {"id": "test-item", "service": "hermes-secure-input.test-item", "account": "hermes-secure-input",
@@ -23,8 +24,9 @@ def card(kind="api_key", stores=None, keychain=None, **over):
 
 
 def section(c):
-    """Every section's text of the link message, in order (review R3-7 split title and body)."""
-    return "\n".join(b["text"]["text"] for b in build_blocks(c) if b["type"] == "section")
+    """Every line a person reads in the link message, in order (test_notify.read_lines: the header, then each
+    label/value row as "<label>: <value>"; readability fix, same words)."""
+    return "\n".join(read_lines(build_blocks(c)))
 
 
 # --- link message ---------------------------------------------------------------------------------------------
@@ -69,9 +71,11 @@ def test_login_link_shows_fixed_vault_and_no_keychain():
     assert "저장 위치: Hermes vault" in text and "키체인" not in text
 
 
-def test_agent_reason_is_escaped_and_flattened_in_slack():
+def test_agent_reason_is_shown_as_typed_in_slack():
+    # Readability fix: the reason is unstyled list text, which Slack shows without decoding entities, so it goes as
+    # typed (was: escaped inside one plain_text paragraph).
     text = section(card("secret", [{"store": "keychain", "reason": "a<b>&c"}], keychain=NEW_KC))
-    assert '"a&lt;b&gt;&amp;c"' in text
+    assert 'Hermes가 적은 이유(Mac 키체인): "a<b>&c"' in text.split("\n") and "&lt;" not in text
 
 
 # --- result message -------------------------------------------------------------------------------------------
