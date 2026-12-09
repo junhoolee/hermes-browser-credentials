@@ -50,13 +50,41 @@ def test_list_result_carries_the_sessions_block_for_the_saved_login_sites(world)
     block = out["sessions"]
     assert out == inventory.public(out)
     sites = {s["site"]: [p["count"] for p in s["profiles"]] for s in block["aside"]["sites"]}
-    # Hermes vault's 127.0.0.1 login and the Aside vault's app.example.invalid item
-    assert sites == {"127.0.0.1": [1, 1], "app.example.invalid": [2, 0]}
+    # Hermes vault's 127.0.0.1 login and the Aside vault's app.example.invalid item; a profile with no live cookie
+    # for a site is left out of that site (example-work has none for app.example.invalid)
+    assert sites == {"127.0.0.1": [1, 1], "app.example.invalid": [2]}
+    assert block["aside"]["sites_checked"] == 2 and block["aside"]["unreadable_profiles"] == []
     assert block["files"] == [{"id": "example-a", "name": "example_session.json", "site": "example.invalid",
                                "jobs": ["example_job"], "status": "ok", "saved_at": sessions.local_text(NOW)}]
     assert block["hermes_browser_kept"] is False
     text = repr(out)
     assert CANARY_VALUE not in text and FILE_CANARY not in text
+
+
+def test_list_leaves_out_empty_rows_and_names_an_unreadable_profile_once(world):
+    f, deps = world
+    f.cookie_db("Profile 1").write_bytes(b"not a sqlite file")
+    deps.backends = lambda: [FakeBackend("local", [meta("https://127.0.0.1:8443", "example-user@example.com"),
+                                                   meta("https://nothing.invalid", "example-user@example.com")])]
+    out = inventory.build(deps)
+    a = out["sessions"]["aside"]
+    assert out == inventory.public(out)
+    # nothing.invalid has no live cookie in any profile: counted, not listed; example-work is named once, not per site
+    assert [s["site"] for s in a["sites"]] == ["127.0.0.1", "app.example.invalid"]
+    assert a["sites_checked"] == 3
+    assert a["unreadable_profiles"] == ["example-work"]
+    assert all(p["status"] == "ok" and p["count"] for s in a["sites"] for p in s["profiles"])
+    text = inventory.slack_text(out, prefix="!")
+    assert "[Aside 브라우저] 로그인이 저장된 사이트 3곳 중 세션이 남은 곳 2곳" in text
+    assert "- 쿠키 파일을 읽지 못한 브라우저 프로필 1개: `example-work`" in text
+    assert "확인 못 함" not in text
+
+
+def test_logout_preview_still_reads_every_profile(world):
+    # the list view is the list's only; aside_cookies (the logout preview's source) keeps one row per profile
+    got = sessions.aside_cookies(["app.example.invalid"], now=NOW)
+    assert [p["profile"] for p in got["sites"][0]["profiles"]] == ["example_main", "example-work"]
+    assert [p["count"] for p in got["sites"][0]["profiles"]] == [2, 0]
 
 
 def test_site_filter_keeps_only_that_site(world):
@@ -68,7 +96,8 @@ def test_site_filter_keeps_only_that_site(world):
 
 def test_public_drops_fields_outside_the_allow_list():
     raw = {"success": True, "profile": "default", "stores": [], "sessions": {
-        "aside": {"status": "ok", "reason": None, "x": CANARY_VALUE, "sites": [
+        "aside": {"status": "ok", "reason": None, "x": CANARY_VALUE, "sites_checked": 4,
+                  "unreadable_profiles": ["q", 7, {"v": CANARY_VALUE}], "sites": [
             {"site": "example.invalid", "x": 1, "profiles": [{"profile": "p", "status": "ok", "count": 1,
                                                              "no_expiry": 0, "latest_expiry": None,
                                                              "value": CANARY_VALUE}]}]},
@@ -79,6 +108,7 @@ def test_public_drops_fields_outside_the_allow_list():
     assert CANARY_VALUE not in repr(out) and "/secret/path" not in repr(out)
     assert out["aside"]["sites"][0]["profiles"][0] == {"profile": "p", "status": "ok", "count": 1, "no_expiry": 0,
                                                        "latest_expiry": None}
+    assert out["aside"]["sites_checked"] == 4 and out["aside"]["unreadable_profiles"] == ["q"]
     assert inventory.public({"success": True})["sessions"] is None
 
 
@@ -86,6 +116,7 @@ def test_slack_text_shows_the_sessions_block(world):
     _f, deps = world
     text = inventory.slack_text(inventory.build(deps), prefix="!")
     assert "남은 세션" in text
+    assert "[Aside 브라우저] 로그인이 저장된 사이트 2곳 중 세션이 남은 곳 2곳" in text
     assert ("- `127.0.0.1`: `example_main` 1개(가장 늦은 만료 " + sessions.expiry_text(chrome_us(NOW + 86400))
             + "), `example-work` 1개(만료 없는 세션 쿠키 1개)") in text
     assert "- `example_session.json`: 사이트 `example.invalid`, 저장 " + sessions.local_text(NOW) \

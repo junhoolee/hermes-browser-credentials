@@ -867,7 +867,7 @@ Commands (they answer straight in the conversation; the agent's tools have no ar
 
 After a login, the site's session stays in browser cookies. `!browser-credentials list` adds a block "남은 세션" (remaining sessions):
 
-- For each site that has a saved login, the number of cookies per Aside browser profile and the latest expiry. Cookie values are not read.
+- For each site with a saved login that still has a session, the number of cookies and the latest expiry for each Aside browser profile that holds cookies for it. The number of sites checked is given on its own; sites and profiles with no cookie are left out. A profile whose cookie file cannot be read is named once on one line. Cookie values are not read.
 - The cookie files named in the setting `session_files` (files a script saved), with only the file name and the time it was saved.
 - If Hermes's own browser keeps a fixed profile folder (Hermes setting `browser.user_data_dir`), the line "쿠키가 보관됩니다" (cookies are kept).
 - The list reads Aside's cookie file, so a cookie the browser just received appears only once Aside writes it to that file. In measurements that took from 3 seconds up to 25.7 seconds.
