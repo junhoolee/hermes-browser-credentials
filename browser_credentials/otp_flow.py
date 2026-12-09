@@ -11,9 +11,11 @@ Bot Desktop fence and origin checks stay Hermes'), and restores the previous cal
 A code field with no structural mark (only a label, in any language): Hermes answers ``no_code_field``. The tool
 then numbers the page's empty text fields (:data:`.login_flow.CODE_PICK_JS`, structure only). With exactly one, it
 marks that field ``autocomplete=one-time-code`` and asks Hermes again, so the person gets the code link with a
-screenshot that shows the numbered box. With several, it answers ``pick_code_field`` and the agent calls again with
-``field=<number>`` (picked from a screenshot, or asked of the person). With none, the note says to hand the step to
-the person with ``browser_credentials_human_check``; the tool never tells the agent to stop.
+screenshot that shows the numbered box. With several, it answers ``pick_code_field`` with ``capture_file``: a
+screenshot of the numbered page for the agent to look at itself (``status: look``); the agent calls again with
+``field=<number>``. Only when no screenshot can be kept (a plain-text password on screen) or the agent cannot tell is
+the person asked for the number. With none, the note says to hand the step to the person with
+``browser_credentials_human_check``; the tool never tells the agent to stop.
 
 The code exists only inside the callback's return value and Hermes' page write; it is never logged,
 put in the result, or kept.
@@ -74,6 +76,21 @@ def _ask_for_field(svc: Any, n: int, target: Optional[str], task_id: Optional[st
     return out
 
 
+def _show_agent(svc: Any, n: int, target: Optional[str], task_id: Optional[str], note: str) -> Optional[dict]:
+    """The numbered page as a screenshot file for the agent itself to look at (no posting). ``None`` when no
+    screenshot could be kept (a plain-text password on screen, no page): then the person is asked instead."""
+    from . import screen_capture
+
+    shot = _quiet(lambda: screen_capture.capture(svc.ctx, task_id, target,
+                                                 folder=screen_capture.captures_dir(svc.hermes_root())), None)
+    if not shot or not shot.get("path") or shot.get("reason"):
+        if shot:
+            screen_capture.remove(shot.get("path"))
+        return None
+    return {"success": False, "error_type": "pick_code_field", "fields": n, "status": "look",
+            "capture": "file", "capture_file": shot["path"], "note": note}
+
+
 def enter_code(svc: Any, args: dict, *, task_id: Optional[str] = None) -> str:
     from . import store_policy
 
@@ -99,7 +116,8 @@ def enter_code(svc: Any, args: dict, *, task_id: Optional[str] = None) -> str:
 
     from . import human_check
     from .login_flow import ExecPage
-    from .plugin import BAD_CODE_FIELD_NOTE, NO_CODE_FIELD_NOTE, PICK_CODE_FIELD_NOTE
+    from .plugin import (BAD_CODE_FIELD_LOOK_NOTE, BAD_CODE_FIELD_NOTE, NO_CODE_FIELD_NOTE, PICK_CODE_FIELD_LOOK_NOTE,
+                         PICK_CODE_FIELD_NOTE)
 
     page = ExecPage(svc.ctx, task_id) if on_browser else None
     core_raw = None
@@ -123,8 +141,10 @@ def enter_code(svc: Any, args: dict, *, task_id: Optional[str] = None) -> str:
                 else:  # the page changed: number again and ask again
                     n = _quiet(lambda: page.code_candidates(badges=True), 0)
                     keep_numbers = n > 0
-                    result = (_ask_for_field(svc, n, call_args.get("target"), task_id,
-                                             BAD_CODE_FIELD_NOTE.format(field=field, n=n)) if n
+                    result = ((_show_agent(svc, n, call_args.get("target"), task_id,
+                                           BAD_CODE_FIELD_LOOK_NOTE.format(field=field, n=n))
+                               or _ask_for_field(svc, n, call_args.get("target"), task_id,
+                                                 BAD_CODE_FIELD_NOTE.format(field=field, n=n))) if n
                               else {"success": False, "error_type": "no_code_field", "fields": 0})
             else:
                 result = core()
@@ -134,9 +154,13 @@ def enter_code(svc: Any, args: dict, *, task_id: Optional[str] = None) -> str:
                         code_field = "only_empty_field"  # the code link's screenshot shows the box numbered 1
                         result = core()
                     elif n > 1:
-                        keep_numbers = True  # the numbers stay on the page until the person answers
-                        result = _ask_for_field(svc, n, call_args.get("target"), task_id,
-                                                PICK_CODE_FIELD_NOTE.format(n=n))
+                        keep_numbers = True  # the numbers stay on the page until a field is picked
+                        # The agent looks at the numbered screenshot itself first; the person only when no
+                        # screenshot could be kept (a plain-text password on screen) or the agent cannot tell.
+                        result = (_show_agent(svc, n, call_args.get("target"), task_id,
+                                              PICK_CODE_FIELD_LOOK_NOTE.format(n=n))
+                                  or _ask_for_field(svc, n, call_args.get("target"), task_id,
+                                                    PICK_CODE_FIELD_NOTE.format(n=n)))
     finally:
         unlock.set_code_prompt_callback(previous)
         if page is not None and not keep_numbers:
@@ -146,7 +170,7 @@ def enter_code(svc: Any, args: dict, *, task_id: Optional[str] = None) -> str:
         result["note"] = NO_CODE_FIELD_NOTE
     if code_field:
         result["code_field"] = code_field
-    if shot["word"]:  # a code link was made: attached, skipped_plain_secret, failed or file
+    if shot["word"] and result.get("status") != "look":  # a code link was made: attached, skipped_plain_secret, ...
         result["capture"] = shot["word"]
         if shot["file"]:
             result["capture_file"] = shot["file"]

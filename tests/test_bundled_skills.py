@@ -135,7 +135,7 @@ def test_skills_never_name_the_removed_unlock_tools():
 def test_vault_open_lock_skill_carries_the_lock_rules():
     body = _body("vault-open-lock")
     for needed in ("browser_credentials_unlock", "browser_credentials_lock", "Only when the user asks to lock",
-                   "Aside app", "Never lock the Aside vault yourself", "scheduled jobs that use Aside autofill",
+                   "aside_vault", "one Aside vault", "never Lock-all", "scheduled jobs that use its autofill",
                    "macOS login password"):
         assert needed in body, needed
 

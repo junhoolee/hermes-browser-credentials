@@ -10,7 +10,7 @@ metadata:
 
 # Opening and locking a credential store
 
-Three stores can be locked: this conversation's profile keychain (`hermes-<profile>`), Hermes' Bitwarden vault and the Aside vault. `browser_credentials_unlock` opens any of the three; `browser_credentials_lock` locks the first two. This skill covers when to call each, and what to do with each result word.
+Three stores can be locked: this conversation's profile keychain (`hermes-<profile>`), Hermes' Bitwarden vault and the Aside vault. `browser_credentials_unlock` opens any of the three; `browser_credentials_lock` locks any of the three (one Aside vault at a time). This skill covers when to call each, and what to do with each result word.
 
 Not for: saving a value (`browser-credentials:credential-save`), signing in (`browser-credentials:human-check`), counting what is saved (`browser-credentials:saved-credentials`).
 
@@ -40,7 +40,7 @@ Call `browser_credentials_unlock` with `target`:
 
 Only when the user asks to lock. Never lock a store on your own, for example at the end of a task.
 
-Call `browser_credentials_lock` with `target` `keychain` (this profile's keychain file) or `bitwarden` (drops Hermes' Bitwarden session and runs `bw lock`). After locking, commands and sign-ins that read from that store fail until `browser_credentials_unlock` is called again.
+Call `browser_credentials_lock` with `target` `keychain` (this profile's keychain file), `bitwarden` (drops Hermes' Bitwarden session and runs `bw lock`) or `aside` with `aside_vault` (one Aside vault, below). After locking, commands and sign-ins that read from that store fail until `browser_credentials_unlock` is called again.
 
 | `status` | Meaning |
 |---|---|
@@ -51,9 +51,9 @@ Call `browser_credentials_lock` with `target` `keychain` (this profile's keychai
 
 `success` is true only when `state_after` is `locked`. A Bitwarden lock without a `bw` on this machine still drops Hermes' session: `status` `locked`, `reason` `bw_not_found`.
 
-## The Aside vault is not locked by this plugin
+## Locking one Aside vault
 
-Locking the Aside vault is not in this version's lock tool. When the user asks to lock it, tell them to lock it in the Aside app themselves. Never lock the Aside vault yourself, by any route. A locked Aside vault stops the scheduled jobs that use Aside autofill until it is opened again.
+Only when the user asks: `browser_credentials_lock` with `target` `aside` and `aside_vault` (the vault's 8-character id from `browser_credentials_inventory` or an unlock result). With more than one vault and no id, the tool answers `pick_vault` with the `vaults` list and locks nothing: ask the user which one. It locks that one vault through the extension's own lock message, never Lock-all, then reads the state again. A locked Aside vault stops the scheduled jobs that use its autofill until it is opened again; say so when you report the lock.
 
 ## Pitfalls
 

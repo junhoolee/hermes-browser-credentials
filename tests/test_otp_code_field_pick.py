@@ -144,3 +144,34 @@ def test_the_schema_offers_the_field_number():
     prop = ENTER_CODE_SCHEMA["parameters"]["properties"]["field"]
     assert prop["type"] == "integer" and prop["minimum"] == 1
     assert ENTER_CODE_SCHEMA["parameters"]["required"] == []
+
+
+def test_several_empty_fields_first_show_the_numbered_screenshot_to_the_agent(env, page, numbering, monkeypatch,
+                                                                              tmp_path):  # noqa: F811
+    from browser_credentials import screen_capture
+    shot = tmp_path / "numbered.png"
+    shot.write_bytes(b"\x89PNG fake")
+    monkeypatch.setattr(screen_capture, "capture", lambda ctx, task_id, target, folder: {"path": str(shot),
+                                                                                         "reason": None})
+    numbering["count"] = 3
+    svc = env()
+    t, box = run_enter_code(svc, FakeAdapter())
+    t.join(30)
+    res = json.loads(box["result"])
+    assert res["error_type"] == "pick_code_field" and res["status"] == "look" and res["fields"] == 3
+    assert res["capture_file"] == str(shot) and "vision_analyze" in res["note"] and "field=<번호>" in res["note"]
+    assert numbering["cleared"] == 0  # the numbers stay for the next call
+    posted = " ".join(json.dumps(c[1], ensure_ascii=False) for c in svc.fake_slack.calls)
+    assert "빨간 번호" not in posted  # nobody was asked: the agent looks first
+
+
+def test_a_plain_password_on_screen_asks_the_person_instead(env, page, numbering, monkeypatch, tmp_path):  # noqa: F811
+    from browser_credentials import screen_capture
+    monkeypatch.setattr(screen_capture, "capture", lambda ctx, task_id, target, folder: {
+        "path": None, "reason": "plain_secret_visible"})
+    numbering["count"] = 2
+    svc = env()
+    t, box = run_enter_code(svc, FakeAdapter())
+    t.join(30)
+    res = json.loads(box["result"])
+    assert res["error_type"] == "pick_code_field" and res["status"] != "look" and "capture_file" not in res

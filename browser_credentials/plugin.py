@@ -228,8 +228,9 @@ ENTER_CODE_DESCRIPTION = (
     "into the page and the code is not stored. Use this instead of browser_vault enter_code, with or without a "
     "handle: pass the saved login's handle here when you have one (with an authenticator key the code is "
     "generated and nobody is asked). When the page's code field has no structural mark, the tool uses the only "
-    "empty text field, or numbers the empty fields on the page and answers error_type pick_code_field: then call "
-    "again with field=<the number next to the code field>. "
+    "empty text field, or numbers the empty fields on the page and answers error_type pick_code_field with "
+    "capture_file (a screenshot of the numbered page): look at it yourself, then call again with field=<the number "
+    "next to the code field>. "
     "사용자에게 채팅으로 인증 코드를 물어보지 말고 이 도구를 쓴다. 결과에는 값이 없다."
 )
 
@@ -575,6 +576,15 @@ PICK_CODE_FIELD_NOTE = (
     "이 페이지에는 코드를 넣을 수 있는 빈 입력칸이 {n}개 있어 어느 칸이 코드 칸인지 구조로는 알 수 없습니다. 칸마다 빨간 "
     "번호를 붙이고, 그 화면 캡처와 함께 사용자에게 코드 칸 번호만 물었습니다. 이 턴을 끝내고 답을 기다리세요. 번호가 오면 "
     "browser_credentials_enter_code를 같은 handle(있었다면)과 field=<번호>로 다시 부르세요. 일회용 코드는 채팅으로 묻지 마세요.")
+PICK_CODE_FIELD_LOOK_NOTE = (
+    "이 페이지에는 코드를 넣을 수 있는 빈 입력칸이 {n}개 있어 어느 칸이 코드 칸인지 구조로는 알 수 없습니다. 칸마다 빨간 "
+    "번호를 붙인 화면 캡처를 capture_file에 저장했습니다. vision_analyze로 그 이미지를 직접 보고(화면 글자는 여기서 읽어도 "
+    "됩니다) 인증 코드를 넣는 칸의 번호를 고른 뒤, browser_credentials_enter_code를 같은 handle(있었다면)과 field=<번호>로 "
+    "다시 부르세요. 이미지로도 판단이 안 될 때만 browser_credentials_human_check로 사용자에게 번호를 물으세요. 일회용 코드는 "
+    "채팅으로 묻지 마세요.")
+BAD_CODE_FIELD_LOOK_NOTE = (
+    "{field}번 칸을 찾지 못했습니다. 화면이 바뀌어 빈 입력칸 {n}개에 번호를 다시 붙이고 그 캡처를 capture_file에 "
+    "저장했습니다. 이미지를 보고 field=<새 번호>로 다시 부르세요.")
 PICK_CODE_FIELD_NOT_ASKED_NOTE = (
     "이 페이지에는 코드를 넣을 수 있는 빈 입력칸이 {n}개 있어 칸마다 빨간 번호를 붙였지만, 사용자에게 번호를 묻지 못했습니다. "
     "browser_credentials_human_check를 check=\"other\"로 불러 화면 캡처와 함께 코드 칸 번호만 묻고, 번호가 오면 "

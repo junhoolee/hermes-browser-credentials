@@ -41,12 +41,12 @@ LOCK_DESCRIPTION = (
     "Lock one credential store: target \"keychain\" locks this session's profile keychain hermes-<profile>; target "
     "\"bitwarden\" drops Hermes' Bitwarden session and runs bw lock. Call it only when the user asks to lock. After "
     "locking, commands and logins that read from that store fail until browser_credentials_unlock is called again. "
-    "The result reads the state again after locking (state_after) and never carries a value. Locking the Aside "
-    "vault is not available in this version: when the user asks for it, tell them to lock it in the Aside app; a "
-    "locked Aside vault stops scheduled jobs that use Aside autofill until it is opened again. "
+    "The result reads the state again after locking (state_after) and never carries a value. target \"aside\" "
+    "locks ONE Aside vault (aside_vault: its 8-character id from browser_credentials_inventory or an unlock "
+    "result; required when this Mac has more than one) through the extension's own lock message, never Lock-all; "
+    "a locked Aside vault stops scheduled jobs that use its autofill until it is opened again. "
     "사용자가 잠그라고 할 때만 쓴다. 결과에는 값이 없다."
 )
-ASIDE_NOTE = "Aside 금고 잠그기는 이 판에 없습니다. Aside 앱의 금고 화면에서 직접 잠그세요."
 
 # A value read that can never show a dialog: user interaction is off in this child process only.
 READ_CHILD = r"""
@@ -108,8 +108,11 @@ def test_lock_schema_is_the_contract():
     schema = vault_tools.LOCK_SCHEMA
     assert schema == {"name": "browser_credentials_lock", "description": LOCK_DESCRIPTION,
                       "parameters": {"type": "object", "properties": {"target": {
-                          "type": "string", "enum": ["keychain", "bitwarden"],
-                          "description": "What to lock: this session's profile keychain, or the Bitwarden vault."}},
+                          "type": "string", "enum": ["keychain", "bitwarden", "aside"],
+                          "description": "What to lock: this session's profile keychain, the Bitwarden vault, or one "
+                                         "Aside vault."},
+                          "aside_vault": {"type": "string", "description": "target=\"aside\" only: the 8-character "
+                                                                         "id of the one Aside vault to lock."}},
                           "required": ["target"]}}
     assert vault_tools.BW_LOCK_TIMEOUT_S == 30.0
 
@@ -193,8 +196,8 @@ def real(tmp_path, hermes_root, monkeypatch):
         assert _search_list() == before
 
 
-def lock_tool(svc, target):
-    return json.loads(vault_tools.tool_lock(svc, {"target": target}))
+def lock_tool(svc, target, **more):
+    return json.loads(vault_tools.tool_lock(svc, {"target": target, **more}))
 
 
 @on_mac
@@ -354,16 +357,71 @@ def test_lock_bitwarden_bw_lock_failure_still_drops_token(bwl, env, monkeypatch,
 
 # --- aside and other targets ----------------------------------------------------------------------------------
 
-def test_lock_unknown_target_aside_note(env, hermes_root):  # noqa: F811
+class FakeVault:
+    def __init__(self, vid, profile):
+        self.id, self._p, self.cli_account, self.profile_paths = vid, profile, "u9", []
+
+    def public(self):
+        return {"id": self.id, "profiles": [self._p]}
+
+
+@pytest.fixture()
+def fake_aside(monkeypatch):
+    from browser_credentials import aside
+    state = {"vaults": [FakeVault("aaaaaaaa", "Work"), FakeVault("bbbbbbbb", "test")], "now": {}, "locks": [],
+             "after": "locked"}
+    monkeypatch.setattr(aside, "aside_bin", lambda: "/fake/aside")
+    monkeypatch.setattr(aside, "app_running", lambda b=None: True)
+    monkeypatch.setattr(aside, "list_vaults", lambda b=None: list(state["vaults"]))
+    monkeypatch.setattr(aside, "check_state", lambda v, lock_path: {"state": state["now"].get(v.id, "unlocked")})
+
+    def try_lock(v, lock_path):
+        state["locks"].append(v.id)
+        state["now"][v.id] = state["after"]
+        return {"state": state["after"], "sent": True}
+    monkeypatch.setattr(aside, "try_lock", try_lock)
+    return state
+
+
+def test_lock_aside_needs_one_vault_when_several(env, hermes_root, fake_aside):  # noqa: F811
+    res = lock_tool(env(), "aside")
+    assert res["status"] == "failed" and res["reason"] == "pick_vault" and res["state_after"] == "unknown"
+    assert [v["id"] for v in res["vaults"]] == ["aaaaaaaa", "bbbbbbbb"]
+    assert fake_aside["locks"] == []
+
+
+def test_lock_aside_locks_only_the_named_vault(env, hermes_root, fake_aside):  # noqa: F811
     svc = env()
-    res = lock_tool(svc, "aside")
-    assert res == {"success": False, "target": "aside", "status": "failed", "reason": "unknown_target",
-                   "state_after": "unknown", "note": ASIDE_NOTE, "browser_credentials": {"request_id": None}}
+    res = json.loads(vault_tools.tool_lock(svc, {"target": "aside", "aside_vault": "bbbbbbbb"}))
+    assert res["success"] is True and res["status"] == "locked" and res["state_after"] == "locked"
+    assert res["vault"] == "bbbbbbbb" and fake_aside["locks"] == ["bbbbbbbb"]
+    assert "bbbbbbbb(test)" in res["note"]
+    again = json.loads(vault_tools.tool_lock(svc, {"target": "aside", "aside_vault": "bbbbbbbb"}))
+    assert again["status"] == "already_locked" and fake_aside["locks"] == ["bbbbbbbb"]
+    lines = audit_lines(hermes_root)
+    assert [rec["kind"] for rec in lines] == ["aside_lock", "aside_lock"]
+    assert lines[0]["detail"]["vault"] == "bbbbbbbb" and lines[0]["detail"]["result"] == "locked"
+
+
+def test_lock_aside_reports_a_lock_that_did_not_take(env, fake_aside):  # noqa: F811
+    fake_aside["after"] = "unlocked"
+    res = lock_tool(env(), "aside", aside_vault="aaaaaaaa")
+    assert res["success"] is False and res["reason"] == "still_unlocked" and res["state_after"] == "unlocked"
+
+
+def test_lock_aside_bad_vault_ids(env, fake_aside):  # noqa: F811
+    for bad in ("nothex!!", "cccccccc", 7):
+        res = lock_tool(env(), "aside", aside_vault=bad)
+        assert res["status"] == "failed" and res["reason"] == "unknown_vault"
+    assert fake_aside["locks"] == []
+
+
+def test_lock_unknown_target(env, hermes_root):  # noqa: F811
+    svc = env()
     for bad in ({"target": "lastpass"}, {}, {"target": None}):
         got = json.loads(vault_tools.tool_lock(svc, bad))
         assert got["success"] is False and got["status"] == "failed" and got["reason"] == "unknown_target"
-        assert got["note"] != ASIDE_NOTE
-    assert "aside" not in vault_tools.LOCK_SCHEMA["parameters"]["properties"]["target"]["enum"]
+    assert "aside" in vault_tools.LOCK_SCHEMA["parameters"]["properties"]["target"]["enum"]
     assert audit_lines(hermes_root) == []  # no target, no line
 
 

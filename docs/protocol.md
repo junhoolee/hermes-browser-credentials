@@ -1661,15 +1661,16 @@ Aside는 브라우저이고, 그 안에 비밀번호 금고(Aside Vault)가 있�
 
 ### 11.16 잠그기 도구 `browser_credentials_lock` (`browser_credentials/vault_tools.py`)
 
-- 인자: `target`(필수. `"keychain"` 또는 `"bitwarden"`). 프로필 인자는 없다. 늘 세션 프로필이다.
+- 인자: `target`(필수. `"keychain"`, `"bitwarden"`, `"aside"`), `aside_vault`(`aside`일 때 잠글 금고 하나의 8자 식별자. 이 Mac의 Aside 금고가 둘 이상이면 필수). 프로필 인자는 없다. 늘 세션 프로필이다.
 - 도구 설명문(`vault_tools.LOCK_DESCRIPTION`)은 사용자가 잠그라고 할 때만 부르라고 말한다. 잠근 뒤에는 그 저장 위치를 읽는 명령과 로그인이 `browser_credentials_unlock`을 다시 부를 때까지 실패한다.
 - `keychain`: 세션 프로필의 키체인 파일 `hermes-<프로필>`만 잠근다. 먼저 읽기 전용 잠김 점검(`plugin.LOCK_PROBE`, 파일을 열지 않고 창도 띄우지 않는다)으로 상태를 읽는다. 이미 잠겼으면 `already_locked`, 파일이 없으면 `no_keychain`이다. 열려 있으면 `stores/keychain_file.lock`(`security lock-keychain`)을 부르고 같은 점검으로 다시 읽는다.
 - `bitwarden`: 본체가 이 프로필의 Bitwarden 세션을 쥐고 있지 않으면(`agent.vault_backends.unlock.is_unlocked`가 거짓) `already_locked`다. 쥐고 있으면 본체 `unlock.lock("bitwarden")`로 세션 열쇠를 지우고 `bw lock --nointeraction`(시한 30초, `BW_LOCK_TIMEOUT_S`)을 부른 뒤 `is_unlocked`와 `bw status`를 다시 읽는다. `bw`가 없어도 본체의 세션은 지웠으므로 `locked`와 `reason` `bw_not_found`로 답한다.
-- `aside`나 그 밖의 값: 스키마의 `enum`에 없다. 들어오면 `failed`/`unknown_target`이고, `aside`이면 `note`가 `vault_tools.ASIDE_LOCK_NOTE`다. Aside 금고 잠그기는 이 판에 없다. 사용자가 Aside 앱에서 직접 잠근다.
+- `aside`: 금고 하나만 잠근다. 금고가 여럿인데 `aside_vault`가 없으면 `failed`/`pick_vault`와 `vaults` 목록으로 답하고 아무것도 잠그지 않는다. 금고 화면의 잠김 점검(11.9절과 같은 구조 점검)이 `unlocked`일 때만, 그 금고의 브라우저 프로필에 있는 확장 프로그램에 확장 자신의 잠그기 메시지(`chrome.runtime.sendMessage({command: "lockVault"})`, 확장의 도구 메뉴와 잠그기 단축키가 쓰는 처리기)를 보낸다(`aside.try_lock`). 화면 글자나 버튼 이름은 쓰지 않는다. 메시지는 그 브라우저 프로필의 확장에만 가므로 다른 프로필의 금고는 건드리지 않는다. 보낸 뒤 새 금고 화면에서 상태를 다시 읽는다. 이미 잠겼으면 `already_locked`, 기기 인증 방식이면 `failed`/`native_auth`다. 감사 기록의 `kind`는 `aside_lock`, `detail.vault`는 금고 식별자다.
+- 그 밖의 값: 스키마의 `enum`에 없다. 들어오면 `failed`/`unknown_target`이다.
 - 결과(JSON, 값 없음): `{"success", "target", "status", "reason", "state_after", "keychain_file" 또는 "cli_status", "note", "browser_credentials": {"request_id": null}}`.
   - `status`: `locked`(이번에 잠갔다), `already_locked`, `no_keychain`, `unavailable`, `failed`.
   - `state_after`: 잠근 뒤 다시 읽은 상태. `locked`, `unlocked`, `unknown`. `success`는 `state_after`가 `locked`일 때만 참이다.
-  - `reason`: `null`, `unknown_target`, `store_disabled`, `config_error`, `keychain_unavailable`, `keychain_timeout`, `bw_not_found`, `bw_failed`, `bw_timeout`, `still_unlocked`.
+  - `reason`: `null`, `unknown_target`, `store_disabled`, `config_error`, `keychain_unavailable`, `keychain_timeout`, `bw_not_found`, `bw_failed`, `bw_timeout`, `still_unlocked`, (aside) `pick_vault`, `unknown_vault`, `aside_not_found`, `aside_not_running`, `no_vault_account`, `native_auth`, `aside_state_unknown`, `busy`.
   - `keychain_file`은 `target`이 `keychain`일 때, `cli_status`(`bw status`의 낱말 또는 `null`)는 `bitwarden`일 때 있다.
 - 감사 로그: 잠그기마다 `vault_unlock` 줄 하나(12절). `kind`는 `keychain_lock` 또는 `bitwarden_lock`이다. `target`이 맞지 않으면 쓰지 않는다.
 - 설정 `enabled_stores`(11.14절)가 그 저장 위치를 빼면 `failed`/`store_disabled`(설정 오류이면 `config_error`)이고 아무것도 잠그지 않는다.
@@ -1894,7 +1895,6 @@ Aside는 브라우저이고, 그 안에 비밀번호 금고(Aside Vault)가 있�
 | 도구 결과: Bitwarden에 로그인을 저장함 (`bitwarden_precheck.SAVED_NOTE`) | Bitwarden 금고에 로그인 항목으로 저장했습니다. 로그인할 때는 browser_credentials_login handle={handle} 를 쓰세요(Bitwarden 금고가 열려 있어야 합니다). |
 | 도구 결과: 열기 도구, 모르는 `target` (`vault_tools.UNLOCK_UNKNOWN_TARGET_NOTE`) | target은 keychain, bitwarden, aside 가운데 하나여야 합니다. 요청을 만들지 않았습니다. |
 | 도구 결과: 잠그기 도구, 모르는 `target` (`vault_tools.LOCK_UNKNOWN_TARGET_NOTE`) | target은 keychain 또는 bitwarden이어야 합니다. 아무것도 잠그지 않았습니다. |
-| 도구 결과: 잠그기 도구, `target` `aside` (`vault_tools.ASIDE_LOCK_NOTE`) | Aside 금고 잠그기는 이 판에 없습니다. Aside 앱의 금고 화면에서 직접 잠그세요. |
 | 도구 결과: 잠그기 도구, 키체인을 잠금 (`vault_tools.KEYCHAIN_LOCKED_NOTE`) | 키체인 `{file}`을 잠갔습니다. 이 키체인의 값을 읽는 명령은 다시 열 때까지 실패합니다. 다시 쓰려면 browser_credentials_unlock을 부르세요. |
 | 도구 결과: 잠그기 도구, Bitwarden을 잠금 (`vault_tools.BITWARDEN_LOCKED_NOTE`) | Bitwarden 금고를 잠갔습니다. browser_vault list와 fill, Bitwarden을 쓰는 로그인은 다시 열 때까지 실패합니다. 다시 쓰려면 browser_credentials_unlock을 부르세요. |
 | 도구 결과: 사람 확인 도구, `wait_for_chat_reply` (`human_check.NOTES["wait_for_chat_reply"]`) | 사용자에게 물었습니다. 이 턴을 끝내고 사용자의 답을 기다리세요. 답이 오면 그 글자를 화면의 칸에 넣고 제출하세요. 캡차 답은 비밀이 아닙니다. |

@@ -667,7 +667,7 @@ With two vault accounts, use the table form instead, for example `'{"1a2b3c4d": 
 - If the setting is missing, the tool goes straight to the link.
 - With this setting, the agent can unlock the Aside vault without asking anyone (see [What it does not protect against](#what-it-does-not-protect-against)).
 
-**Locking the Aside vault.** This release's lock tool does not lock the Aside vault. When you ask the agent to lock it, the agent tells you to lock it in the Aside app yourself, and it never locks the Aside vault on its own. A locked Aside vault stops scheduled jobs that use Aside autofill until it is unlocked again.
+**Locking the Aside vault.** Ask the agent to lock a vault and it calls `browser_credentials_lock` with `target` `aside` and the vault's id. It locks that one vault only, by the vault extension's own lock message (the one its lock shortcut sends), never "Lock all accounts", and reads the state again afterwards. With more than one vault on the Mac the agent must name which one. A locked Aside vault stops scheduled jobs that use its autofill until it is unlocked again.
 
 ### Locking the keychain and Bitwarden
 
@@ -677,7 +677,7 @@ When you ask the agent to lock, it calls the tool `browser_credentials_lock`. Th
 - `target` `bitwarden`: drops the Bitwarden session Hermes holds and runs `bw lock`.
 - The result's `status` is one of `locked` (locked by this call), `already_locked`, `no_keychain` (no keychain file), `unavailable` and `failed`. `state_after` is the state read again after locking (`locked`, `unlocked` or `unknown`). `success` is true only when `state_after` is `locked`.
 - After the keychain is locked, a command that reads a value of that keychain fails until it is unlocked again. After Bitwarden is locked, `browser_vault` `list` and `fill`, and a login that uses a login kept in Bitwarden, fail until it is unlocked again. To use the store again, call `browser_credentials_unlock`.
-- The Aside vault is not locked with this tool (see "Locking the Aside vault" above).
+- `target` `aside` with `aside_vault`: locks that one Aside vault (see "Locking the Aside vault" above).
 - Each lock writes one line to the audit log of the conversation's profile (see [Audit log](#audit-log)).
 
 ### Listing what is saved
@@ -923,7 +923,7 @@ When a site asks for a person's check during a login, the agent does not stop: i
 - The capture before a code link is taken only through `browser_credentials_enter_code`. The Hermes core's `browser_vault` `enter_code` takes no capture, and this plugin blocks it by default (see [Intercepting Hermes's own prompts](#intercepting-hermess-own-prompts-on-by-default-can-be-switched-off)).
 - When the code field has no structural mark (no `autocomplete`, `inputmode`, `pattern` or code-like name; only a label such as "인증번호"), the Hermes core does not find it. `browser_credentials_enter_code` then counts the empty text fields on the page (not phone or e-mail fields) in document order and gives each a red outline and a number (1, 2, ...). It reads no label text.
   - With one empty field, it marks that field as the code field and asks Hermes again. The capture the user sees shows the number 1 on that field. The result's `code_field` is `only_empty_field`.
-  - With several, it answers `error_type` `pick_code_field` with the count (`fields`). The agent takes a screenshot (a masked password field may be captured) and picks the code field's number, or asks the user for the number only with `browser_credentials_human_check` (`check` `other`). Calling again with that number in `field` puts the code there (`code_field` `picked`).
+  - With several, it answers `error_type` `pick_code_field` with the count (`fields`). It also saves a screenshot of the numbered page in `capture_file` (`status` `look`; a masked password field may be in it). The agent looks at that image itself and picks the code field's number. Only when no screenshot can be kept (a password shown in plain text) or the image does not tell is the user asked for the number, with `browser_credentials_human_check` (`check` `other`). Calling again with that number in `field` puts the code there (`code_field` `picked`).
   - With none, it answers `no_code_field` with a note to hand the step to the user with `browser_credentials_human_check` (`check` `device_approval` when the page waits for a phone approval or a passkey, else `other`). It never says to stop the login.
 - A screen is not captured when an input field marked as a password field (`autocomplete="current-password"` or `"new-password"`, or `data-bc-secret`) shows its value unmasked. The question or the link then goes without a capture. A plain field without such a mark, and a password written as text on the page, are not recognised, so such a screen is captured. A screen with a masked password field (dots) is captured.
 - In a conversation that is not Slack (the CLI, Desktop), the plugin cannot post the picture; the agent attaches the capture file to its reply.

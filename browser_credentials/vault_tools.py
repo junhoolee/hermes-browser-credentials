@@ -6,7 +6,8 @@ and Bitwarden or Aside go to ``vault_unlock.tool_vault_unlock``, the code that o
 ``tool_lock`` locks this session's profile keychain file (``security lock-keychain``) or Hermes' Bitwarden session
 (the core's ``agent.vault_backends.unlock.lock`` drops the token, then ``bw lock``). After locking it reads the
 state again: the keychain file through the read-only lock probe (it never opens a file or shows a dialog), Bitwarden
-through the core's ``is_unlocked`` and ``bw status``'s ``status`` field. The Aside vault is not locked here.
+through the core's ``is_unlocked`` and ``bw status``'s ``status`` field. One Aside vault is locked through its
+extension's own lock message (``aside.try_lock``) and read again from a fresh vault page.
 
 Nothing here logs or returns a value, a password or a session token. Each lock writes one audit line.
 """
@@ -24,7 +25,7 @@ from .stores import keychain_file
 log = logging.getLogger(__name__)
 
 UNLOCK_TARGETS = ("keychain", "bitwarden", "aside")
-LOCK_TARGETS = ("keychain", "bitwarden")
+LOCK_TARGETS = ("keychain", "bitwarden", "aside")
 BW_LOCK_TIMEOUT_S = 30.0
 
 UNLOCK_DESCRIPTION = (
@@ -60,9 +61,10 @@ LOCK_DESCRIPTION = (
     "Lock one credential store: target \"keychain\" locks this session's profile keychain hermes-<profile>; target "
     "\"bitwarden\" drops Hermes' Bitwarden session and runs bw lock. Call it only when the user asks to lock. After "
     "locking, commands and logins that read from that store fail until browser_credentials_unlock is called again. "
-    "The result reads the state again after locking (state_after) and never carries a value. Locking the Aside "
-    "vault is not available in this version: when the user asks for it, tell them to lock it in the Aside app; a "
-    "locked Aside vault stops scheduled jobs that use Aside autofill until it is opened again. "
+    "The result reads the state again after locking (state_after) and never carries a value. target \"aside\" "
+    "locks ONE Aside vault (aside_vault: its 8-character id from browser_credentials_inventory or an unlock "
+    "result; required when this Mac has more than one) through the extension's own lock message, never Lock-all; "
+    "a locked Aside vault stops scheduled jobs that use its autofill until it is opened again. "
     "사용자가 잠그라고 할 때만 쓴다. 결과에는 값이 없다."
 )
 LOCK_SCHEMA = {
@@ -72,7 +74,11 @@ LOCK_SCHEMA = {
         "type": "object",
         "properties": {
             "target": {"type": "string", "enum": list(LOCK_TARGETS),
-                       "description": "What to lock: this session's profile keychain, or the Bitwarden vault."},
+                       "description": "What to lock: this session's profile keychain, the Bitwarden vault, or one "
+                                      "Aside vault."},
+            "aside_vault": {"type": "string",
+                            "description": "target=\"aside\" only: the 8-character id of the one Aside vault to "
+                                           "lock."},
         },
         "required": ["target"],
     },
@@ -80,8 +86,14 @@ LOCK_SCHEMA = {
 
 # The tools' fixed sentences.
 UNLOCK_UNKNOWN_TARGET_NOTE = "target은 keychain, bitwarden, aside 가운데 하나여야 합니다. 요청을 만들지 않았습니다."
-LOCK_UNKNOWN_TARGET_NOTE = "target은 keychain 또는 bitwarden이어야 합니다. 아무것도 잠그지 않았습니다."
-ASIDE_LOCK_NOTE = "Aside 금고 잠그기는 이 판에 없습니다. Aside 앱의 금고 화면에서 직접 잠그세요."
+LOCK_UNKNOWN_TARGET_NOTE = "target은 keychain, bitwarden, aside 가운데 하나여야 합니다. 아무것도 잠그지 않았습니다."
+ASIDE_LOCKED_NOTE = ("Aside 금고 {vault}({profiles})를 잠갔습니다. 이 금고의 자동 채우기와 이 금고를 쓰는 예약 작업은 다시 "
+                     "열 때까지 멈춥니다. 다른 Aside 금고는 건드리지 않았습니다. " + "다시 쓰려면 browser_credentials_unlock을 부르세요.")
+ASIDE_ALREADY_LOCKED_NOTE = "Aside 금고 {vault}({profiles})는 이미 잠겨 있어 그대로 두었습니다."
+ASIDE_PICK_VAULT_NOTE = ("이 Mac에 Aside 금고가 여럿이라 aside_vault로 잠글 금고 하나를 정해야 합니다. vaults의 id 가운데 "
+                         "사용자가 말한 금고를 골라 다시 부르세요. 아무것도 잠그지 않았습니다.")
+ASIDE_LOCK_FAILED_NOTE = "Aside 금고 {vault}({profiles})를 잠그지 못했습니다. 잠근 뒤 다시 읽은 상태가 {state}입니다."
+ASIDE_NATIVE_LOCK_NOTE = "Aside 금고 {vault}({profiles})는 기기 인증 방식이라 상태를 확인할 수 없어 잠그지 않았습니다."
 REOPEN_SENTENCE = "다시 쓰려면 browser_credentials_unlock을 부르세요."
 KEYCHAIN_LOCKED_NOTE = "키체인 `{file}`을 잠갔습니다. 이 키체인의 값을 읽는 명령은 다시 열 때까지 실패합니다. " + REOPEN_SENTENCE
 KEYCHAIN_ALREADY_LOCKED_NOTE = "키체인 `{file}`은 이미 잠겨 있어 그대로 두었습니다. " + REOPEN_SENTENCE
@@ -102,8 +114,9 @@ BW_REASON_NOTES = {"bw_not_found": BITWARDEN_BW_NOT_FOUND_NOTE, "bw_failed": BIT
 
 # The audit line: the same ``vault_unlock`` event as an unlock, with a lock kind (docs/protocol.md 12).
 LOCK_AUDIT = {"keychain": ("keychain_lock", "키체인 잠그기", "keychain"),
-              "bitwarden": ("bitwarden_lock", "Bitwarden 잠그기", "bitwarden")}
-POLICY_KINDS = {"keychain": "keychain_unlock", "bitwarden": "bitwarden_unlock"}
+              "bitwarden": ("bitwarden_lock", "Bitwarden 잠그기", "bitwarden"),
+              "aside": ("aside_lock", "Aside 금고 잠그기", "aside")}
+POLICY_KINDS = {"keychain": "keychain_unlock", "bitwarden": "bitwarden_unlock", "aside": "aside_unlock"}
 
 
 # --- unlock ------------------------------------------------------------------------------------------------
@@ -142,9 +155,8 @@ def tool_lock(svc: Any, args: dict, *, task_id: Optional[str] = None) -> str:
     args = args or {}
     target = args.get("target")
     if target not in LOCK_TARGETS:
-        note = ASIDE_LOCK_NOTE if target == "aside" else LOCK_UNKNOWN_TARGET_NOTE
         out = _lock_result(target if isinstance(target, str) else None, "failed", state_after="unknown",
-                           reason="unknown_target", note=note)
+                           reason="unknown_target", note=LOCK_UNKNOWN_TARGET_NOTE)
         return json.dumps(out, ensure_ascii=False)  # no target, no audit line (as an unlock)
     policy = svc.policy()
     refused = store_policy.refusal(policy, POLICY_KINDS[target], "잠그지 않았습니다")
@@ -155,6 +167,8 @@ def tool_lock(svc: Any, args: dict, *, task_id: Optional[str] = None) -> str:
                            reason="config_error" if policy.state == "error" else "store_disabled", **extra)
     elif target == "keychain":
         out = _lock_keychain(svc)
+    elif target == "aside":
+        out = _lock_aside(svc, args.get("aside_vault"))
     else:
         out = _lock_bitwarden()
     _audit_lock(svc, target, out)
@@ -253,13 +267,66 @@ def _lock_bitwarden() -> dict:
                         note=BITWARDEN_LOCKED_NOTE + BW_REASON_NOTES.get(reason or "", ""), cli_status=cli_status)
 
 
+def _lock_aside(svc: Any, aside_vault: Any) -> dict:
+    """One Aside vault: read its state, send the extension's lock message only when it reads ``unlocked``, read the
+    state again from a fresh vault page. The vault id must be given when there is more than one vault."""
+    import re
+    from pathlib import Path
+
+    from . import aside
+
+    def done(status: str, state_after: str, note: str, reason: Optional[str] = None, vault: Any = None,
+             shown: Optional[list] = None) -> dict:
+        return _lock_result("aside", status, state_after=state_after, note=note, reason=reason,
+                            vault=getattr(vault, "id", None), vaults=[v.public() for v in (shown or [])])
+
+    bin_path = aside.aside_bin()
+    if not bin_path:
+        return done("unavailable", "unknown", vault_unlock.ASIDE_NOT_FOUND_NOTE, reason="aside_not_found")
+    if aside_vault is not None and not (isinstance(aside_vault, str) and re.fullmatch(r"[0-9a-f]{8}", aside_vault)):
+        return done("failed", "unknown", vault_unlock.UNKNOWN_VAULT_NOTE, reason="unknown_vault")
+    if not aside.app_running(bin_path):
+        return done("unavailable", "unknown", vault_unlock.ASIDE_NOT_RUNNING_NOTE, reason="aside_not_running")
+    vaults = aside.list_vaults(bin_path)
+    if not vaults:
+        return done("unavailable", "unknown", vault_unlock.NO_VAULT_ACCOUNT_NOTE, reason="no_vault_account")
+    if aside_vault is None and len(vaults) > 1:
+        return done("failed", "unknown", ASIDE_PICK_VAULT_NOTE, reason="pick_vault", shown=vaults)
+    targets = [v for v in vaults if aside_vault is None or v.id == aside_vault]
+    if len(targets) != 1:
+        return done("failed", "unknown", vault_unlock.UNKNOWN_VAULT_NOTE, reason="unknown_vault")
+    v = targets[0]
+    names = {"vault": v.id, "profiles": ", ".join(v.public().get("profiles") or [])}
+    lock = Path(svc.hermes_root()) / "secure-input" / "aside.lock"
+    try:
+        before = aside.check_state(v, lock_path=lock)["state"]
+        if before == "locked":
+            return done("already_locked", "locked", ASIDE_ALREADY_LOCKED_NOTE.format(**names), vault=v)
+        if before == "native_auth_required":
+            return done("failed", "unknown", ASIDE_NATIVE_LOCK_NOTE.format(**names), reason="native_auth", vault=v)
+        if before != "unlocked":
+            return done("failed", "unknown", vault_unlock.ASIDE_STATE_UNKNOWN_NOTE, reason="aside_state_unknown",
+                        vault=v)
+        got = aside.try_lock(v, lock_path=lock)
+    except aside.AsideBusy:
+        return done("unavailable", "unknown", vault_unlock.ASIDE_BUSY_NOTE, reason="busy", vault=v)
+    after = got["state"]
+    if after == "locked":
+        return done("locked", "locked", ASIDE_LOCKED_NOTE.format(**names), vault=v)
+    log.warning("browser-credentials: the Aside vault did not read locked after the lock message (%s, sent %s)",
+                after, got.get("sent"))
+    return done("failed", after if after in ("unlocked", "locked") else "unknown",
+                ASIDE_LOCK_FAILED_NOTE.format(state=after, **names),
+                reason="still_unlocked" if after == "unlocked" else "aside_state_unknown", vault=v)
+
+
 def _audit_lock(svc: Any, target: str, out: dict) -> None:
     """One ``vault_unlock`` line with kind ``keychain_lock`` or ``bitwarden_lock`` in the session profile's audit
     log: the target, the result word, the reason and ``state_after``. Never a value. A failure here changes nothing."""
     try:
         from . import audit
         kind, label, storage = LOCK_AUDIT[target]
-        detail = {"target": target, "vault": None, "via": None, "result": out.get("status"),
+        detail = {"target": target, "vault": out.get("vault"), "via": None, "result": out.get("status"),
                   "reason": out.get("reason"), "state_after": out.get("state_after")}
         if not audit.write_unbound(svc.hermes_root(), svc.session_profile(), "vault_unlock", request_id=None,
                                    requester=svc.requester("agent"), purpose=None, kind=kind, label=label,

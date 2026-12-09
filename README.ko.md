@@ -665,7 +665,7 @@ hermes config set plugins.entries.browser-credentials.settings.aside_password_ke
 - 설정이 없으면 도구는 바로 링크로 간다.
 - 이 설정이 있으면 에이전트는 아무에게도 묻지 않고 Aside 금고를 열 수 있다(아래 "막지 못하는 것").
 
-**Aside 금고 잠그기.** Aside 금고 잠그기는 이 판의 잠그기 도구에 없다. 사용자가 잠가 달라고 하면 에이전트는 Aside 앱에서 직접 잠그라고 안내하고, 스스로 Aside 금고를 잠그지 않는다. Aside 금고를 잠그면 Aside 자동 채우기를 쓰는 예약 작업이 다시 열 때까지 멈춘다.
+**Aside 금고 잠그기.** 사용자가 금고를 잠가 달라고 하면 에이전트는 `browser_credentials_lock`을 `target` `aside`와 그 금고의 식별자로 부른다. 그 금고 하나만 잠근다. 금고 확장 프로그램 자신의 잠그기 메시지(잠그기 단축키가 보내는 것)를 쓰고, "모든 계정 잠그기"는 쓰지 않으며, 잠근 뒤 상태를 다시 읽는다. 이 Mac에 금고가 여럿이면 어느 금고인지 정해야 한다. Aside 금고를 잠그면 그 금고의 자동 채우기를 쓰는 예약 작업이 다시 열 때까지 멈춘다.
 
 ### 키체인과 Bitwarden 잠그기
 
@@ -675,7 +675,7 @@ hermes config set plugins.entries.browser-credentials.settings.aside_password_ke
 - `target` `bitwarden`: Hermes가 쥔 Bitwarden 세션을 지우고 `bw lock`을 부른다.
 - 결과의 `status`는 `locked`(이번에 잠금), `already_locked`, `no_keychain`(키체인 파일이 없음), `unavailable`, `failed` 가운데 하나다. `state_after`는 잠근 뒤 다시 읽은 상태(`locked`, `unlocked`, `unknown`)다. `success`는 `state_after`가 `locked`일 때만 참이다.
 - 키체인을 잠그면 그 키체인의 값을 읽는 명령이 다시 열 때까지 실패한다. Bitwarden을 잠그면 `browser_vault`의 `list`와 `fill`, Bitwarden에 든 로그인을 쓰는 로그인이 다시 열 때까지 실패한다. 다시 쓰려면 `browser_credentials_unlock`을 부른다.
-- Aside 금고는 이 도구로 잠그지 않는다(위 "Aside 금고 잠그기").
+- `target` `aside`와 `aside_vault`: 그 Aside 금고 하나를 잠근다(위 "Aside 금고 잠그기").
 - 잠그기마다 대화 프로필의 감사 로그에 줄 하나가 남는다(아래 "기록").
 
 ### 저장된 자격증명 목록 보기
@@ -921,7 +921,7 @@ hermes config set plugins.entries.browser-credentials.settings.enabled_stores '[
 - 코드 링크 앞의 캡처는 `browser_credentials_enter_code`를 거칠 때만 찍힌다. Hermes 본체의 `browser_vault` `enter_code`는 캡처를 찍지 않고, 이 플러그인이 기본으로 막는다(위 "Hermes 본체의 입력 방식 가로채기").
 - 코드 칸에 구조 표시가 없을 때(`autocomplete`, `inputmode`, `pattern`, 코드 칸다운 이름이 없고 "인증번호" 같은 이름표 글만 있는 칸) Hermes 본체는 그 칸을 찾지 못한다. 이때 `browser_credentials_enter_code`는 화면에서 비어 있는 글 입력칸(전화번호 칸과 이메일 칸은 빼고)을 문서 순서대로 세고, 칸마다 빨간 테두리와 번호(1, 2, ...)를 붙인다. 이름표 글은 읽지 않는다.
   - 빈 칸이 하나면 그 칸에 코드 칸 표시를 붙이고 Hermes에게 다시 맡긴다. 사용자가 보는 캡처에는 그 칸에 번호 1이 붙어 있다. 결과의 `code_field`는 `only_empty_field`다.
-  - 빈 칸이 여럿이면 `error_type` `pick_code_field`와 칸 수(`fields`)를 돌려준다. 에이전트는 화면을 캡처해(가려진 비밀번호 칸은 캡처해도 된다) 코드 칸의 번호를 고르거나, `browser_credentials_human_check`(`check` `other`)로 사용자에게 번호만 묻는다. 그 번호를 `field`에 넣어 다시 부르면 그 칸에 코드가 들어간다(`code_field` `picked`).
+  - 빈 칸이 여럿이면 `error_type` `pick_code_field`와 칸 수(`fields`)를 돌려준다. 번호를 붙인 화면의 캡처도 `capture_file`에 저장한다(`status` `look`. 가려진 비밀번호 칸은 찍혀도 된다). 에이전트가 그 이미지를 직접 보고 코드 칸의 번호를 고른다. 비밀번호가 그대로 보여 캡처를 남길 수 없거나 이미지로도 판단이 안 될 때만 `browser_credentials_human_check`(`check` `other`)로 사용자에게 번호만 묻는다. 그 번호를 `field`에 넣어 다시 부르면 그 칸에 코드가 들어간다(`code_field` `picked`).
   - 빈 칸이 없으면 `no_code_field`와 함께, 휴대폰 승인이나 패스키를 기다리는 화면이면 `browser_credentials_human_check`(`check` `device_approval`)로, 그 밖이면 `check` `other`로 사용자에게 넘기라는 안내를 돌려준다. 로그인을 멈추라고 하지 않는다.
 - 비밀번호 칸이라는 표시(`autocomplete="current-password"`나 `"new-password"`, 또는 `data-bc-secret`)가 있는 입력칸이 가려지지 않은 채 값을 담고 보이면 캡처하지 않는다. 그때 질문이나 링크는 캡처 없이 간다. 표시가 없는 평문 칸과 화면에 글로 적힌 비밀번호는 알아보지 못하므로 캡처된다. 가려진 비밀번호 칸(점으로 보이는 칸)이 있는 화면은 캡처한다.
 - Slack이 아닌 대화(CLI, Desktop)에서는 플러그인이 그림을 올리지 못한다. 에이전트가 캡처 파일을 답글에 붙인다.

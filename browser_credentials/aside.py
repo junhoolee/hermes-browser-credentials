@@ -418,6 +418,10 @@ _HELPERS = (f"const __probe = async () => await v.evaluate({_J(_LOCK_PROBE)});"
             "  same = state !== 'unknown' && state === last ? same + 1 : 1; last = state;"
             "  if ((state === 'locked' || state === 'unlocked' || state === 'native_auth_required') && same >= 3) return state;"
             "  if (i < 20) await sleep(200); } return 'unknown'; };")
+# The extension's lock message (background.js: chrome.runtime.onMessage, command "lockVault"; the same handler its
+# toolbar menu and lock shortcut use). Answers {success: true} once this profile's vault account is locked.
+_LOCK_SEND = ("(async () => { try { const r = await chrome.runtime.sendMessage({command: 'lockVault'});"
+              " return !!(r && r.success === true); } catch (e) { return false; } })()")
 _ACOFF = ("await v.evaluate(\"(() => { for (const e of document.querySelectorAll('form,input,textarea')) "
           "e.setAttribute('autocomplete','off'); return 1; })()\");")
 
@@ -576,6 +580,18 @@ def build_statement(op: str, *, value: Optional[str] = None, args: Optional[dict
                 f"await sleep({UNLOCK_WAIT_MS}); await v.close(); v = null;"
                 f"v = await openTab({_J(_GUARDED_URL)}); await sleep(1500);"
                 "__st = await __lockState(); } }"
+                "console.log('M_STATE:' + __st);")
+    elif op == "lock":
+        # Only when the probe reads 'unlocked': send the extension's own lock message (the one its toolbar menu
+        # sends; by message name, never a label), then read the state again from a fresh vault page. The message
+        # reaches this browser profile's extension only, so another profile's vault is not touched.
+        body = ("let __st = await __lockState();"
+                "if (__st === 'unlocked') {"
+                f" const __r = await v.evaluate({_J(_LOCK_SEND)});"
+                " console.log('M_SENT:' + (__r === true ? 'ok' : 'no'));"
+                " await sleep(1500); await v.close(); v = null;"
+                f" v = await openTab({_J(_GUARDED_URL)}); await sleep(1500);"
+                " __st = await __lockState(); }"
                 "console.log('M_STATE:' + __st);")
     elif op == "save":
         need = ("label", "origin", "host", "identifier", "password")
@@ -828,6 +844,21 @@ def try_unlock(vault: Vault, value: str, *, lock_path: Path) -> dict:
     """
     with exclusive(lock_path):
         return _operation(vault, "unlock", value)
+
+
+def try_lock(vault: Vault, *, lock_path: Path) -> dict:
+    """Lock this one vault when its screen reads ``unlocked``, then recheck a fresh page. Same result shape as
+    :func:`check_state` plus ``sent`` (the extension answered the lock message). No value is involved."""
+    with exclusive(lock_path):
+        start = time.time()
+        got = run_statement(vault.cli_account, build_statement("lock"))
+        clean_cache(vault.profile_paths, start)
+    marks = got["marks"]
+    states = marks.get("STATE") or []
+    complete = (got["rc"] == 0 and not got["timed_out"] and not marks.get("ERR")
+                and marks.get("DONE") == ["ok"] and len(states) == 1)
+    state = states[0] if complete and states[0] in LOCK_STATES else "unknown"
+    return {"state": state, "sent": (marks.get("SENT") or [None])[0] == "ok"}
 
 
 def ensure_unlocked(vault: Vault, *, lock_path: Path,
