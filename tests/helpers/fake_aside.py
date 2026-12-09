@@ -161,7 +161,12 @@ def op_save():
     if ids is None or len(ids) > int(mc.group(1)):
         print("M_STOP:unverified"); return dict(info, action="none"), None
     same = []
-    for iid in ids:
+    for rid in ids:
+        # The real vault screen looks items up by "<vault account id>/<item id>"; a bare item id opens an empty edit
+        # form (measured), which the statement reads as a changed screen.
+        if "/" not in rid:
+            print("M_STOP:screen_changed"); return dict(info, action="none"), None
+        iid = rid.split("/", 1)[1]
         it = by_id.get(iid)
         info["opened"] += 1
         if it is None or not it.get("url_readable", True):

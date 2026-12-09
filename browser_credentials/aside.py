@@ -250,6 +250,14 @@ def host_item_ids(vault: Vault, host: str) -> Optional[set]:
     return {r[0] for r in rows if isinstance(r[0], str)}
 
 
+def route_ids(vault: Vault, ids: Iterable[str]) -> list:
+    """The vault screen's own ids of ``ids`` (index item ids): ``<vault account id>/<item id>``. The vault page's
+    item and edit routes (``#/popup/vault?id=...``) look items up by this form; a bare item id opens an empty edit
+    form (measured on the real screen)."""
+    acc = Path(vault.folder).name if vault.folder else ""
+    return [f"{acc}/{i}" if acc else str(i) for i in ids]
+
+
 def host_item_count(vault: Vault, host: str) -> Optional[int]:
     """How many of the vault account's items are for ``host`` (``None``: not readable)."""
     ids = host_item_ids(vault, host)

@@ -173,7 +173,8 @@ def save(request: dict) -> dict:
             line = aside.build_statement(
                 "save", args={"label": label, "origin": origin, "host": host, "identifier": identifier,
                               "password": password, "otp": otp},
-                candidates=None if host_ids is None else sorted(host_ids), overwrite=request.get("overwrite") is True,
+                candidates=None if host_ids is None else aside.route_ids(vault, sorted(host_ids)),
+                overwrite=request.get("overwrite") is True,
                 deadline_ms=int((aside.STATEMENT_TIMEOUT_S - DEADLINE_MARGIN_S) * 1000))
             try:
                 got = aside.run_statement(vault.cli_account, line)
