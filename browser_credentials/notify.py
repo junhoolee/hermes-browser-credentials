@@ -2,10 +2,11 @@
 
 One interface, two implementations:
 
-* ``SlackNotifier``: a normal message in the current Slack conversation/thread with a description
-  section and one URL button (``action_id`` ``browser_credentials_open``); when the request ends the same
-  message is replaced via ``chat.update`` with the result text and no button, so an expired link
-  never stays clickable in Slack.
+* ``SlackNotifier``: a normal message in the current Slack conversation/thread: a header, one bullet per fact
+  (the plugin's bold label, then the value as typed), the time limit and one URL button (``action_id``
+  ``browser_credentials_open``); when the request ends the same message is replaced via ``chat.update`` with
+  the result in the same rows and no button, so an expired link never stays clickable in Slack. The top-level
+  ``text`` (notifications, screen readers, clients without blocks) is one line without the link.
 * ``TextNotifier``: ``ctx.post_message`` text (CLI, Desktop, other chats, and the fallback when the
   Slack route cannot be used); the result replaces it through the handle's ``edit``.
 
@@ -21,6 +22,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import unicodedata
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
@@ -133,12 +135,19 @@ def error_word(row: dict) -> Optional[str]:
     return word if word in STORE_ERROR_WORDS else None
 
 
+def _lifetime_parts(open_s, submit_s) -> tuple[str, str]:
+    """The time-limit line's two sentences: opening (shown bold in Slack) and submitting."""
+    return (f"{duration_ko(open_s)} 안에 열어야 하고 한 번만 열 수 있습니다.", f"연 뒤 {duration_ko(submit_s)} 안에 제출하세요.")
+
+
 def lifetime_text(open_s, submit_s) -> str:
     """The link message's time-limit line, from the request's own limits (docs/protocol.md 9)."""
-    return f"{duration_ko(open_s)} 안에 열어야 하고 한 번만 열 수 있습니다. 연 뒤 {duration_ko(submit_s)} 안에 제출하세요."
+    return " ".join(_lifetime_parts(open_s, submit_s))
 
 
 LIFETIME_TEXT = lifetime_text(OPEN_TTL_S, SUBMIT_TTL_S)  # with the default limits
+# macos_login_password: the time line (the page shows the capture's remaining time).
+NATIVE_LIFETIME_PARTS = ("캡처 유효 시간 안에 한 번만 열고 제출하세요.", "페이지의 남은 시간이 지나면 종료됩니다.")
 FUNNEL_TEXT = "이 링크는 인터넷에서 열립니다(Tailscale Funnel)."
 # docs/protocol.md 13: a request with overwrite=true whose preselected store already holds a value.
 OVERWRITE_LINK_TEXT = "이미 있는 값을 덮어쓰는 요청입니다: {stores}."
@@ -148,6 +157,27 @@ BUTTON_TEXT = "입력 페이지 열기"
 ACTION_ID = "browser_credentials_open"
 CALL_TIMEOUT_S = 30.0
 SECTION_MAX_CHARS = 3000  # Slack: a section block's text object
+HEADER_MAX_CHARS = 150  # Slack: a header block's text
+# Assumed sizes, in UTF-16 units (Slack documents none for rich_text): one text element as a section's text, one
+# rich_text block's texts together as the markdown block's documented total.
+TEXT_ELEMENT_MAX_CHARS = 3000
+RICH_TEXT_MAX_CHARS = 12000
+# Review P2-1: the longest text of one list item shown whole, in UTF-16 units. Twice the longest value the specs
+# bound (the Aside note at 20 profiles of 100 emoji, about 4,100), and so far under RICH_TEXT_MAX_CHARS that one
+# item always fits one block. A longer value (env_var and the host of origin have no bound in the spec) shows its
+# start, CUT_MARK and its end.
+VALUE_MAX_CHARS = 8000
+CUT_MARK = "…"
+# The small line right below the list when a value is shown shortened (docs/protocol.md 13): plugin words only, the
+# row's plugin label (or its place in the list) and how many characters are left out.
+CUT_TEXT = "길어서 가운데를 뺀 값: {parts}. 뺀 자리에 …가 있고 앞과 끝은 그대로입니다."
+CUT_PART_TEXT = "{name}({n:,}자)"
+CUT_LINE_NAME = "{i}번째 줄"  # a list item without a plugin label
+# The top-level text as sent, in UTF-16 units. Slack: chat.update refuses a longer text (msg_too_long, "The text field
+# cannot exceed 4,000 characters"), which would leave the card with its expired button, and chat.postMessage advises
+# at most 4,000. A longer one keeps its start and end, TEXT_CUT_TEXT between them (docs/protocol.md 13).
+TEXT_MAX_CHARS = 4000
+TEXT_CUT_TEXT = "…(가운데 {n:,}자 뺌)…"
 
 
 class NotifyError(RuntimeError):
@@ -184,7 +214,7 @@ def _esc(text: str) -> str:
 
 def _plain(text: str) -> dict:
     """A Block Kit ``plain_text`` object: Slack shows it as typed (no bold, code, links, mentions or emoji images;
-    review R3-7). Agent-written text only ever goes into these."""
+    review R3-7). Agent-written text goes only into these (escaped) and into unstyled list text (:func:`_bullet`)."""
     return {"type": "plain_text", "text": _esc(text), "emoji": False}
 
 
@@ -275,49 +305,254 @@ def _title(card: LinkCard) -> str:
 ASIDE_EXCLUDED_TEXT = "열려 있지 않은 Aside 금고 {n}개는 고를 수 없습니다."  # 7-4: locked or unreadable accounts left out (true for both)
 
 
+# The plugin's own row labels: the words before the first ": " of a card line that the Slack card shows as a bold
+# label (a styled list element) before its value (unstyled). Only these fixed words are ever styled; a line whose
+# first part is not one of them is shown whole as unstyled text (review R3-7).
+CARD_LABELS = frozenset({"이름표", "목적", "앱", "변수", "사이트", "대상", "저장 위치", "키체인 항목", "키체인 항목(켜면 저장)",
+                         "저장", "저장될 프로필", "로그를 남길 프로필", "프로필"}
+                        | {f"Hermes가 적은 이유({name})" for name in STORE_KO.values()})
+
+
+def _row(line: str) -> tuple:
+    """A card line as a row: ``("fact", label, value)`` when it starts with one of ``CARD_LABELS`` and ``": "``,
+    else ``("line", line)``. The label is the plugin's word before the first ``": "``; everything after it, the
+    agent-written text among it, is the value."""
+    label, sep, value = line.partition(": ")
+    if sep and value and label in CARD_LABELS:
+        return ("fact", label, value)
+    return ("line", line)
+
+
+def _rows(card: LinkCard) -> list[tuple]:
+    """The link message below the title, in order, as rows: the facts and notices (:func:`_row`), then
+    ``("time", lead, rest)`` (the time-limit line) and ``("funnel", text)``. Agent-written text is unescaped."""
+    target = _target_line(card)
+    over = [s for s in STORE_KO if s in card.overwrite_stores]
+    head = [f"이름표: {_flat(card.label)}", f"목적: {_flat(card.purpose)}"] + ([_flat(target)] if target else [])
+    time = NATIVE_LIFETIME_PARTS if card.kind == "macos_login_password" else _lifetime_parts(card.open_s, card.submit_s)
+    # The overwrite warning holds only the plugin's store names, so it can be bold (mrkdwn).
+    return ([_row(line) for line in head + _store_lines(card)]
+            + ([("warn", OVERWRITE_LINK_TEXT.format(stores=", ".join(STORE_KO[s] for s in over)))] if over else [])
+            + ([("note", ASIDE_EXCLUDED_TEXT.format(n=card.aside_excluded))] if card.aside_excluded else [])
+            + [_row(_profile_line(card)), ("time", *time)]
+            + ([("funnel", FUNNEL_TEXT)] if card.funnel else []))
+
+
+def _line_of(row: tuple) -> str:
+    if row[0] == "fact":
+        return f"{row[1]}: {row[2]}"
+    if row[0] == "time":
+        return f"{row[1]} {row[2]}"
+    return row[1]
+
+
 def _lines(card: LinkCard) -> list[str]:
     """The link message as lines; the first is the title, the rest hold agent-written text unescaped."""
     title = f"{card.title_prefix} {_title(card)}" if card.title_prefix else _title(card)
-    target = _target_line(card)
-    over = [s for s in STORE_KO if s in card.overwrite_stores]
-    return ([title, f"이름표: {_flat(card.label)}", f"목적: {_flat(card.purpose)}"]
-            + ([_flat(target)] if target else []) + _store_lines(card)
-            + ([OVERWRITE_LINK_TEXT.format(stores=", ".join(STORE_KO[s] for s in over))] if over else [])
-            + ([ASIDE_EXCLUDED_TEXT.format(n=card.aside_excluded)] if card.aside_excluded else [])
-            + [_profile_line(card),
-               ("캡처 유효 시간 안에 한 번만 열고 제출하세요. 페이지의 남은 시간이 지나면 종료됩니다."
-                if card.kind == "macos_login_password" else lifetime_text(card.open_s, card.submit_s))]
-            + ([FUNNEL_TEXT] if card.funnel else []))
+    return [title] + [_line_of(r) for r in _rows(card)]
+
+
+def _title_block(card: LinkCard) -> dict:
+    """The title as a ``header`` block (``plain_text``, larger bold type); a title with a prefix too long for the
+    header's limit stays the bold ``mrkdwn`` section it was before."""
+    title = _lines(card)[0]
+    if _units(_esc(title)) <= HEADER_MAX_CHARS:
+        return {"type": "header", "text": _plain(title)}
+    head = (f"{_esc(card.title_prefix)} " if card.title_prefix else "") + f"*{_title(card)}*"
+    return {"type": "section", "text": {"type": "mrkdwn", "text": _bounded(head, SECTION_MAX_CHARS)}}
+
+
+def _context(text: str) -> dict:
+    """A small line; within Slack's 3,000 per text (:func:`_bounded`, only an oversize title prefix gets there)."""
+    element = _plain(_flat(text))
+    return {"type": "context", "elements": [dict(element, text=_bounded(element["text"], SECTION_MAX_CHARS))]}
+
+
+CAPTURE_HINT_TEXT = "바로 위 화면 캡처를 보고 코드를 입력하세요."  # contract 6-4
+
+
+# -- the bullet list (layout B) ----------------------------------------------------------------------------------
+# Each fact is one item of a ``rich_text_list`` (``bullet``): the plugin's label as a bold ``text`` element, then
+# the value as ONE OR MORE ``text`` elements without a ``style`` key. Review R3-7 holds by structure:
+# * agent-written text is only ever the ``text`` of an unstyled element of type ``text`` (never ``link``, ``user``,
+#   ``channel``, ``usergroup``, ``broadcast``, ``emoji``, ``date``, ``color``, ``team``, and never inside
+#   ``rich_text_preformatted`` or ``rich_text_quote``): the plugin builds no other element from any input;
+# * a styled (bold) element holds a label of ``CARD_LABELS`` / ``RESULT_LABELS``; a line whose label is not one of
+#   them is one item of unstyled text, whole;
+# * every text passes :func:`_flat`, so nothing starts a second line: each fact is its own item;
+# * the text goes as typed, NOT escaped: Slack does not decode entities inside rich_text text elements (``&lt;``
+#   would be shown as those four characters). ``plain_text``/``mrkdwn`` objects and the top-level ``text`` keep
+#   :func:`_esc`.
+
+
+def _units(text: str) -> int:
+    """The length Slack may count: UTF-16 code units (a character outside the BMP is two), never fewer than the
+    code points. A lone surrogate, which a Python ``str`` can hold, counts one instead of failing (review P3-3)."""
+    return len(text.encode("utf-16-le", "surrogatepass")) // 2
+
+
+# One character where text may be split: a code point, or a surrogate pair written as two code points (JSON, and so
+# Slack, reads ``\ud83d\ude00`` as one emoji), which is never split (review P3-3).
+_CHAR = re.compile("[\ud800-\udbff][\udc00-\udfff]|.", re.S)
+
+
+def _clip(text: str, limit: int, mark: Callable[[int], str], chars: re.Pattern = _CHAR) -> tuple[str, int]:
+    """``(text, 0)`` when it has at most ``limit`` UTF-16 units; else ``(start + mark(n) + end, n)`` within ``limit``,
+    ``n`` the characters (``chars``) left out of the middle. A character is never cut in two."""
+    if _units(text) <= limit:
+        return text, 0
+    parts = chars.findall(text)
+    room = limit - _units(mark(len(parts)))  # the mark with as many digits as it can need
+    head = used = 0
+    while used + _units(parts[head]) <= room // 2:
+        used += _units(parts[head])
+        head += 1
+    end = len(parts)
+    while end > head and used + _units(parts[end - 1]) <= room:
+        used += _units(parts[end - 1])
+        end -= 1
+    return "".join(parts[:head]) + mark(end - head) + "".join(parts[end:]), end - head
+
+
+# One character of an escaped text (:func:`_esc`): one of its entities, a surrogate pair, a code point.
+_SENT_CHAR = re.compile("&(?:amp|lt|gt);|[\ud800-\udbff][\udc00-\udfff]|.", re.S)
+
+
+def _bounded(sent: str, limit: int) -> str:
+    """An escaped text as sent, within ``limit`` UTF-16 units: when longer, its start and end with the plugin's
+    ``TEXT_CUT_TEXT`` (how many characters are left out) between them; an entity is never cut (review P2-1)."""
+    return _clip(sent, limit, lambda n: TEXT_CUT_TEXT.format(n=n), _SENT_CHAR)[0]
+
+
+def _shown(text: str) -> tuple[str, int]:
+    """A list item's text as shown and the characters left out: past ``VALUE_MAX_CHARS`` its start, ``CUT_MARK``
+    and its end (review P2-1)."""
+    return _clip(text, VALUE_MAX_CHARS, lambda n: CUT_MARK)
+
+
+def _texts(text: str) -> list[dict]:
+    """``text`` as unstyled text elements of at most ``TEXT_ELEMENT_MAX_CHARS`` UTF-16 units each, in order (Slack
+    draws a section's elements as one run, so a long value reads the same; one element for all the specs allow).
+    Past ``VALUE_MAX_CHARS`` only its start and end are shown (:func:`_shown`)."""
+    pieces, cur, size = [], [], 0
+    for ch in _CHAR.findall(_shown(text)[0]):
+        n = _units(ch)
+        if cur and size + n > TEXT_ELEMENT_MAX_CHARS:
+            pieces.append("".join(cur))
+            cur, size = [], 0
+        cur.append(ch)
+        size += n
+    return [{"type": "text", "text": p} for p in pieces + (["".join(cur)] if cur else [])]
+
+
+def _bullet(label: str, value: str) -> dict:
+    """One fact: the plugin's ``label`` in bold, two spaces, the ``value`` as typed (on one line)."""
+    return {"type": "rich_text_section",
+            "elements": [{"type": "text", "text": label, "style": {"bold": True}}] + _texts("  " + _flat(value))}
+
+
+def _literal(line: str) -> dict:
+    """A line that is not a plugin label and its value: the whole line as typed, nothing bold."""
+    return {"type": "rich_text_section", "elements": _texts(_flat(line))}
+
+
+def _bullets(items: list) -> dict:
+    return {"type": "rich_text", "elements": [{"type": "rich_text_list", "style": "bullet", "indent": 0,
+                                               "elements": items}]}
+
+
+def _lists(items: list) -> list[dict]:
+    """The items as one bullet list; past ``RICH_TEXT_MAX_CHARS`` (only a raw card far beyond the specs) the next
+    items go on in another list block right below. An item is never split between blocks."""
+    groups, size = [[]], 0
+    for item in items:
+        n = sum(_units(e["text"]) for e in item["elements"])
+        if groups[-1] and size + n > RICH_TEXT_MAX_CHARS:
+            groups.append([])
+            size = 0
+        groups[-1].append(item)
+        size += n
+    return [_bullets(g) for g in groups if g]
+
+
+def _fact_blocks(facts: list) -> list[dict]:
+    """``("fact", label, value)`` / ``("line", line)`` rows as bullet lists (:func:`_lists`), then, when a value is
+    shown shortened (:func:`_texts`), one small line saying which row and how much of it is left out (review P2-1).
+    Agent-written text never reaches that line: it names a plugin label or a place in the list, and a number."""
+    cut = []
+    for i, r in enumerate(facts, 1):
+        left_out = _shown("  " + _flat(r[2]) if r[0] == "fact" else _flat(r[1]))[1]  # the text _bullet/_literal show
+        if left_out:
+            name = r[1] if r[0] == "fact" else CUT_LINE_NAME.format(i=i)
+            cut.append(CUT_PART_TEXT.format(name=name, n=left_out))
+    return (_lists([_bullet(r[1], r[2]) if r[0] == "fact" else _literal(r[1]) for r in facts])
+            + ([_context(CUT_TEXT.format(parts=", ".join(cut)))] if cut else []))
+
+
+def _notice_blocks(row: tuple) -> list[dict]:
+    """The overwrite warning (bold: only the plugin's words and store names) and the left-out vaults (small)."""
+    if row[0] == "warn":
+        return [{"type": "section", "text": {"type": "mrkdwn", "text": f"*{_esc(row[1])}*"}}]
+    return [_context(row[1])]
+
+
+def _card_blocks(card: LinkCard, attempt: Optional[str] = None) -> list[dict]:
+    """The link card's blocks; ``attempt``: a failed submit's line (7-7), the list's last item."""
+    rows = _rows(card)
+    time = next(r for r in rows if r[0] == "time")
+    # The action area: the Funnel note, the time limit (bold: the plugin's own words), the capture hint right
+    # before the button (docs/protocol.md 11.17), the button.
+    action = ([_context(r[1]) for r in rows if r[0] == "funnel"]
+              + [{"type": "section", "text": {"type": "mrkdwn", "text": f"*{_esc(time[1])}* {_esc(time[2])}"}}]
+              + ([_context(CAPTURE_HINT_TEXT)] if card.capture else [])
+              + [{"type": "actions", "elements": [{"type": "button",
+                                                   "text": {"type": "plain_text", "text": BUTTON_TEXT},
+                                                   "url": card.url, "action_id": ACTION_ID, "style": "primary"}]}])
+    facts = [r for r in rows if r[0] in ("fact", "line")] + (
+        [("fact", ATTEMPTS_HEAD_TEXT, attempt)] if attempt is not None else [])
+    return ([_title_block(card)]
+            + _fact_blocks(facts)
+            + [b for r in rows if r[0] in ("warn", "note") for b in _notice_blocks(r)]
+            + action)
 
 
 def build_blocks(card: LinkCard) -> list[dict]:
-    """Title in a ``mrkdwn`` section (the plugin's own words, bold); every other line, all agent-written text among
-    them, in one ``plain_text`` section, so Slack shows it as typed (review R3-7)."""
-    head = (f"{_esc(card.title_prefix)} " if card.title_prefix else "") + f"*{_title(card)}*"
-    return ([{"type": "section", "text": {"type": "mrkdwn", "text": head}}]
-            + [{"type": "section", "text": _plain(chunk)} for chunk in _chunks(_lines(card)[1:])]
-            + ([{"type": "context", "elements": [{"type": "plain_text", "emoji": False,  # contract 6-4
-                                                  "text": "바로 위 화면 캡처를 보고 코드를 입력하세요."}]}]
-               if card.capture else [])
-            + [{"type": "actions", "elements": [{"type": "button",
-                                                 "text": {"type": "plain_text", "text": BUTTON_TEXT},
-                                                 "url": card.url, "action_id": ACTION_ID}]}])
-
-
-def _chunks(lines: list[str]) -> list[str]:
-    """Lines joined into as few texts as fit Slack's 3,000-character section limit once escaped (usually one; the
-    longest allowed purpose, label and reasons written with ``&`` need two)."""
-    out: list[str] = []
-    for line in lines:
-        if out and len(_esc(out[-1] + "\n" + line)) <= SECTION_MAX_CHARS:
-            out[-1] += "\n" + line
-        else:
-            out.append(line)
-    return out
+    """The link card: the title as a header; one bullet list with one item per fact, the plugin's label in bold and
+    then its value as unstyled text, so agent-written text shows as typed (review R3-7) and no text needs a line
+    break; below the list the overwrite warning (bold) and the left-out vaults (small); then the action area right
+    above the button: the Funnel note, the time limit in bold (the plugin's own words) and the capture hint."""
+    return _card_blocks(card)
 
 
 def fallback_text(card: LinkCard) -> str:
     return "\n".join(_lines(card) + [f"{BUTTON_TEXT}: {card.url}"])
+
+
+def _summary_target(card: LinkCard) -> Optional[str]:
+    """What the request is for, in the notification line: a checked name (variable, site, keychain), never a
+    free text the agent wrote."""
+    if card.kind == "api_key":
+        return card.env_var
+    if card.kind == "login":
+        return card.origin
+    if card.kind == "otp_code":
+        return card.site
+    if card.kind in KEYCHAIN_FILE_KIND_NAMES:
+        return f"키체인 hermes-{card.target_profile}"
+    if card.kind == "secret":
+        return (card.keychain or {}).get("service")
+    if card.kind == "macos_login_password":
+        return card.native_app
+    return None
+
+
+def summary_text(card: LinkCard) -> str:
+    """The link card's notification line (the top-level ``text``): the title, what it is for, and the opening
+    limit. Not the one-time link: the button carries it, and this line shows on lock screens."""
+    lead = (NATIVE_LIFETIME_PARTS if card.kind == "macos_login_password"
+            else _lifetime_parts(card.open_s, card.submit_s))[0]
+    target = _summary_target(card)
+    return _flat(_lines(card)[0] + (f" ({target})" if target else "") + ". " + lead)
 
 
 def _row_place(row: dict, card: LinkCard, profile: str) -> str:
@@ -439,12 +674,16 @@ def attempt_line(event: dict) -> str:
     return ATTEMPT_LINE_TEXT.format(n=event.get("attempt"), why=_attempt_why(event), left=event.get("left"))
 
 
+def _attempts_value(entries: list) -> str:
+    return "; ".join(f"{a.get('attempt')}번째 {_attempt_why(a)}" for a in entries) + "."
+
+
 def attempts_text(attempts: Optional[list]) -> str:
     """The failed attempts of an ended request, in order (7-9); ``""`` when there were none."""
     entries = [a for a in attempts or [] if isinstance(a, dict)]
     if not entries:
         return ""
-    return f"{ATTEMPTS_HEAD_TEXT}: " + "; ".join(f"{a.get('attempt')}번째 {_attempt_why(a)}" for a in entries) + "."
+    return f"{ATTEMPTS_HEAD_TEXT}: " + _attempts_value(entries)
 
 
 # docs/protocol.md 13: the tool note of a request a store-side failure ended (7-8): the reason and what to do next.
@@ -470,41 +709,83 @@ def end_note(word: str, vault: Optional[str] = None) -> str:
     return template.format(vault=f" `{vault}`" if vault else "")
 
 
+class ResultText(str):
+    """A result sentence (a ``str``, letter for letter the same) that also carries its rows for the Slack result
+    message: ``rows`` are ``(label, value)`` pairs, the label one of the plugin's ``RESULT_LABELS``, the value the
+    same words the sentence has there (agent-written text among them, unescaped); ``prefix`` is the title prefix."""
+
+    rows: tuple = ()
+    prefix: str = ""
+
+    def __new__(cls, text: str, rows=(), prefix: str = ""):
+        obj = super().__new__(cls, text)
+        obj.rows, obj.prefix = tuple(rows), prefix
+        return obj
+
+
+NOTE_LABEL = "참고"  # a note sentence after the result (docs/protocol.md 13)
+# The labels a result row can have: the result's own first word and the plugin's row names. Only these reach a
+# mrkdwn object of a result message (review R3-7).
+RESULT_LABELS = frozenset({"저장 완료", "일부만 저장", "실패", "결과", "만료", "거절", "취소", "전달 완료", "변경 완료",
+                           "잠금 해제 완료", "요청", "사유", "저장소", NOTE_LABEL, ATTEMPTS_HEAD_TEXT})
+
+
+def _split(sentence: str) -> tuple[str, str]:
+    """A plugin sentence ``"<word>: <rest>"`` (a constant, never agent text) as a result row."""
+    word, _, rest = sentence.partition(": ")
+    return word, rest
+
+
 def result_text(card: LinkCard, status: str, meta: Optional[dict]) -> str:
     rows = (meta or {}).get("stores") or []
     notes = aside_notes(rows) + ([TMP_LEFT_TEXT] if tmp_left_said(rows, keychain_left_of(meta)) else [])
-    tried = attempts_text((meta or {}).get("attempts"))
-    return _then(_result_text(card, status, meta), notes + ([tried] if tried else []))
+    entries = [a for a in (meta or {}).get("attempts") or [] if isinstance(a, dict)]
+    tried = attempts_text(entries)
+    text, parts = _result_parts(card, status, meta)
+    parts = parts + [(NOTE_LABEL, s) for s in notes] + ([(ATTEMPTS_HEAD_TEXT, _attempts_value(entries))] if tried else [])
+    return ResultText(_then(text, notes + ([tried] if tried else [])), parts, card.title_prefix)
 
 
 def _result_text(card: LinkCard, status: str, meta: Optional[dict]) -> str:
+    return _result_parts(card, status, meta)[0]
+
+
+def _result_parts(card: LinkCard, status: str, meta: Optional[dict]) -> tuple[str, list]:
+    """The result sentence and its rows (``(label, value)``, :class:`ResultText`), built side by side."""
     meta = meta or {}
     head = f"{card.title_prefix} " if card.title_prefix else ""
     name = f"{KIND_KO.get(card.kind, card.kind)} '{card.label}'"
+    asked = ("요청", name)
     reason = meta.get("reason") or ""
     rows = [r for r in meta.get("stores") or [] if isinstance(r, dict) and r.get("store") in STORE_KO]
     profile = meta.get("target_profile") or card.target_profile
     # RC2-1: what earlier attempts of this request left in the keychain item, merged with the store lines.
     touched = keychain_notes(rows, keychain_left_of(meta))
+    notes = [(NOTE_LABEL, s) for s in touched]
     if status == "saved" and rows:
         done = "; ".join(_row_place(r, card, profile) + (REPLACED_SUFFIX if r.get("replaced") is True else "")
                          for r in rows if r.get("saved") is True)
         if meta.get("partial") is True:
             failed = "; ".join(_row_failure(r, card, profile) for r in rows if r.get("saved") is not True)
-            return _then(f"{head}일부만 저장: {done}; 실패: {failed} ({name})", touched)
-        return _then(f"{head}저장 완료: {done}", touched)
+            return (_then(f"{head}일부만 저장: {done}; 실패: {failed} ({name})", touched),
+                    [("일부만 저장", done), ("실패", failed), asked] + notes)
+        return _then(f"{head}저장 완료: {done}", touched), [("저장 완료", done)] + notes
     if result_unknown(card.kind, status, meta):
-        tail = f" 저장소: {'; '.join(_row_failure(r, card, profile) for r in rows)}." if rows else ""
-        return _then(f"{head}{RESULT_UNKNOWN_TEXT} ({name}){tail}", touched)
+        failures = "; ".join(_row_failure(r, card, profile) for r in rows)
+        tail = f" 저장소: {failures}." if rows else ""
+        return (_then(f"{head}{RESULT_UNKNOWN_TEXT} ({name}){tail}", touched),
+                [("결과", RESULT_UNKNOWN_TEXT), asked] + ([("저장소", failures)] if rows else []) + notes)
     if status in ("expired", "cancelled", "failed", "saved") and touched:
         rest = {k: v for k, v in meta.items() if k not in ("stores", "keychain_left")}
-        return _then(_result_text(card, status, rest), touched)
+        text, parts = _result_parts(card, status, rest)
+        return _then(text, touched), parts + notes
     if status == "saved" and card.kind in KEYCHAIN_FILE_KIND_NAMES:
         storage = meta.get("storage") or {}
         action = storage.get("action") if storage.get("action") in KEYCHAIN_RESULT_TEXT else (
             "unlocked" if card.kind == "keychain_unlock" else "password_changed")
         file = storage.get("keychain_file") or f"hermes-{card.target_profile}"
-        return head + KEYCHAIN_RESULT_TEXT[action].format(file=file)
+        word, rest_template = _split(KEYCHAIN_RESULT_TEXT[action])
+        return head + KEYCHAIN_RESULT_TEXT[action].format(file=file), [(word, rest_template.format(file=file))]
     if status == "saved":
         storage = meta.get("storage") or {}
         profile = meta.get("target_profile") or card.target_profile
@@ -513,38 +794,53 @@ def _result_text(card: LinkCard, status: str, meta: Optional[dict]) -> str:
             where = storage.get("env_var") or card.env_var
         else:
             where = f"{storage.get('origin') or card.origin} 로그인"
-        return f"{head}저장 완료: {where}, 프로필 {profile}"
+        return f"{head}저장 완료: {where}, 프로필 {profile}", [("저장 완료", f"{where}, 프로필 {profile}")]
     if status == "delivered" and card.kind == "bitwarden_unlock":
-        return head + BITWARDEN_DELIVERED_TEXT
+        return head + BITWARDEN_DELIVERED_TEXT, [_split(BITWARDEN_DELIVERED_TEXT)]
     if status == "delivered" and card.kind == "aside_unlock":
-        return head + ASIDE_DELIVERED_TEXT
+        return head + ASIDE_DELIVERED_TEXT, [_split(ASIDE_DELIVERED_TEXT)]
     if status == "delivered":
-        return f"{head}전달 완료: {card.site or ''} 일회용 코드를 로그인 페이지로 넘겼습니다".replace("  ", " ")
+        handed = (f"{card.site} " if card.site else "") + "일회용 코드를 로그인 페이지로 넘겼습니다"
+        return (f"{head}전달 완료: {card.site or ''} 일회용 코드를 로그인 페이지로 넘겼습니다".replace("  ", " "),
+                [("전달 완료", handed)])
     if status == "expired":
         if reason == "window_passed_while_saving":
-            return f"{head}{WINDOW_PASSED_WHILE_SAVING_TEXT} ({name})"
+            return f"{head}{WINDOW_PASSED_WHILE_SAVING_TEXT} ({name})", [_split(WINDOW_PASSED_WHILE_SAVING_TEXT), asked]
         if reason == "window_passed_after_failed_save":
-            return f"{head}{WINDOW_PASSED_AFTER_FAILED_SAVE_TEXT} ({name})"
+            return (f"{head}{WINDOW_PASSED_AFTER_FAILED_SAVE_TEXT} ({name})",
+                    [_split(WINDOW_PASSED_AFTER_FAILED_SAVE_TEXT), asked])
         if reason == "submit_window_passed":
-            return f"{head}만료: 연 뒤 {duration_ko(card.submit_s)} 안에 제출되지 않았습니다 ({name})"
-        return f"{head}만료: {duration_ko(card.open_s)} 안에 열리지 않았습니다 ({name})"
+            late = f"연 뒤 {duration_ko(card.submit_s)} 안에 제출되지 않았습니다"
+            return f"{head}만료: {late} ({name})", [("만료", late), asked]
+        late = f"{duration_ko(card.open_s)} 안에 열리지 않았습니다"
+        return f"{head}만료: {late} ({name})", [("만료", late), asked]
     if status == "cancelled":
         if reason == "user_cancelled":  # the page's "요청 거절" button (docs/protocol.md 13)
-            return f"{head}{REJECTED_TEXT} ({name})"
+            return f"{head}{REJECTED_TEXT} ({name})", [_split(REJECTED_TEXT), asked]
         why = {"parent_gone": "Hermes 쪽에서 요청을 거두었습니다",
                "terminated": "Hermes 쪽에서 요청을 거두었습니다"}.get(reason, "요청이 취소되었습니다")
-        return f"{head}취소: {why} ({name})"
+        return f"{head}취소: {why} ({name})", [("취소", why), asked]
     code = f", 사유 {reason}" if reason else ""
+    why_row = [("사유", reason)] if reason else []
     if card.kind == "otp_code":
-        return f"{head}실패: 코드를 로그인 페이지로 넘기지 못했습니다 ({name}{code})"
+        return (f"{head}실패: 코드를 로그인 페이지로 넘기지 못했습니다 ({name}{code})",
+                [("실패", "코드를 로그인 페이지로 넘기지 못했습니다"), asked] + why_row)
     if card.kind in PASSWORD_ONLY_KINDS:
-        return f"{head}{BITWARDEN_FAILED_TEXT} ({name}{code})"
-    return f"{head}실패: 저장하지 못했습니다 ({name}{code})"
+        return f"{head}{BITWARDEN_FAILED_TEXT} ({name}{code})", [_split(BITWARDEN_FAILED_TEXT), asked] + why_row
+    return f"{head}실패: 저장하지 못했습니다 ({name}{code})", [("실패", "저장하지 못했습니다"), asked] + why_row
 
 
 def result_blocks(text: str) -> list[dict]:
-    """The result message: the whole sentence (it carries the label) as ``plain_text`` (review R3-7)."""
-    return [{"type": "section", "text": _plain(text)}]
+    """The result message, in the card's bullets: the result's first word as a bold label before what happened,
+    then the request, the reason, the stores and each note as its own item; values as unstyled text (review R3-7).
+    A text without rows (another module's sentence) is one item labelled "결과"; the title prefix is a small line
+    above the list."""
+    rows = getattr(text, "rows", None) or (("결과", str(text)),)
+    prefix = getattr(text, "prefix", "")
+    # A row whose label is not the plugin's own (another module's ResultText) is one unstyled line (R3-7).
+    facts = [("fact", label, value) if label in RESULT_LABELS and value
+             else ("line", f"{label}: {value}" if value else label) for label, value in rows if label or value]
+    return ([_context(prefix)] if prefix else []) + _fact_blocks(facts)
 
 
 # -- implementations ----------------------------------------------------------------------------------
@@ -564,7 +860,7 @@ class TextNotifier:
 
     def update(self, ref: Any, text: str) -> None:
         try:
-            ref.edit(text)
+            ref.edit(str(text))  # the sentence only (a ResultText's rows are for Slack blocks)
         except Exception:  # health: allow BLE001 - a failed result edit must not fail the request
             log.warning("browser-credentials: result edit failed", exc_info=True)
 
@@ -601,16 +897,20 @@ class SlackNotifier:
         self._t = target
         self._fallback = fallback
 
+    def _send(self, method: str, kwargs: dict) -> Any:
+        """The link card and its updates: the top-level text at most ``TEXT_MAX_CHARS`` units (:func:`_bounded`)."""
+        return self._t.call(method, dict(kwargs, text=_bounded(kwargs["text"], TEXT_MAX_CHARS)))
+
     def post_link(self, card: LinkCard) -> Any:
-        # The top-level text is only the notification preview; mrkdwn false and parse none keep Slack from
-        # formatting it or turning addresses into links (review R3-7).
-        kwargs: dict[str, Any] = {"channel": self._t.channel, "text": _esc(fallback_text(card)),
+        # The top-level text is only the notification preview, one short line without the link; mrkdwn false and
+        # parse none keep Slack from formatting it or turning addresses into links (review R3-7).
+        kwargs: dict[str, Any] = {"channel": self._t.channel, "text": _esc(summary_text(card)),
                                   "blocks": build_blocks(card), "mrkdwn": False, "parse": "none",
                                   "unfurl_links": False, "unfurl_media": False}
         if self._t.thread_ts:
             kwargs["thread_ts"] = self._t.thread_ts
         try:
-            resp = self._t.call("chat_postMessage", kwargs)
+            resp = self._send("chat_postMessage", kwargs)
             if resp is None or not resp.get("ts"):
                 raise NotifyError("chat.postMessage returned no ts")
             return SlackRef(channel=str(resp.get("channel") or self._t.channel), ts=str(resp.get("ts")))
@@ -626,24 +926,23 @@ class SlackNotifier:
                 self._fallback.update(ref, text)
             return
         try:
-            self._t.call("chat_update", {"channel": ref.channel, "ts": ref.ts, "text": _esc(text),
-                                         "blocks": result_blocks(text), "parse": "none"})
+            self._send("chat_update", {"channel": ref.channel, "ts": ref.ts, "text": _esc(_flat(text)),
+                                       "blocks": result_blocks(text), "parse": "none"})
         except Exception as exc:  # health: allow BLE001
             log.warning("browser-credentials: Slack chat.update failed (%s)", type(exc).__name__)
 
     def update_link(self, ref: Any, card: LinkCard, line: str) -> None:
         """The request is still open (7-7): the same link message with its button, and ``line`` (a failed submit)
-        right above the button. Each call writes the whole message, so only the latest line is there."""
+        as a "실패한 제출" item at the end of the list. Each call writes the whole message, so only the latest line
+        is there."""
         if not isinstance(ref, SlackRef):
             if self._fallback is not None:
                 self._fallback.update_link(ref, card, line)
             return
-        blocks = build_blocks(card)
-        blocks.insert(len(blocks) - 1, {"type": "section", "text": _plain(line)})
         try:
-            self._t.call("chat_update", {"channel": ref.channel, "ts": ref.ts,
-                                         "text": _esc(fallback_text(card) + "\n" + line), "blocks": blocks,
-                                         "parse": "none"})
+            self._send("chat_update", {"channel": ref.channel, "ts": ref.ts,
+                                       "text": _esc(_flat(summary_text(card) + " " + line)),
+                                       "blocks": _card_blocks(card, attempt=line), "parse": "none"})
         except Exception as exc:  # health: allow BLE001
             log.warning("browser-credentials: Slack chat.update failed (%s)", type(exc).__name__)
 

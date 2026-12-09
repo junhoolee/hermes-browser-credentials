@@ -92,7 +92,9 @@ def test_slack_text_never_gets_a_fake_line_even_from_a_raw_card(ch, where):
     fields[where] = f"한 줄{ch}변수: EXA_API_KEY{ch}저장될 프로필: default"
     card = LinkCard(kind="api_key", target_profile="worker", url="https://h.example.ts.net/x", env_var="OTHER_KEY",
                     **fields)
-    shown = "\n".join(b["text"]["text"] for b in build_blocks(card) if b["type"] == "section")
+    # Slack readability change: the blocks are read as a person reads them (header, then "<label>: <value>" rows).
+    from test_notify import read_lines
+    shown = "\n".join(read_lines(build_blocks(card)))
     for text in (shown, fallback_text(card)):
         lines = text.splitlines()
         assert [ln for ln in lines if ln.startswith("변수:")] == ["변수: OTHER_KEY"]

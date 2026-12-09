@@ -259,7 +259,12 @@ def test_the_last_failure_and_the_memory_give_one_sentence(spec_dict, static_dir
 
 # --- Slack's section limit ---------------------------------------------------------------------------------------
 
-def test_the_longest_result_with_every_keychain_sentence_fits_one_section():
+def _units(text: str) -> int:
+    """UTF-16 code units (an emoji outside the BMP counts two), the unit the plugin counts Slack sizes in."""
+    return len(text.encode("utf-16-le", "surrogatepass")) // 2
+
+
+def test_the_longest_result_with_every_keychain_sentence_stays_inside_slacks_limits():
     label = "&" * 80
     svc = "hermes-secure-input." + "a" * 40
     rows = [{"store": "env", "saved": False, "error": "env_write_failed", "env_var": "A" * 128},
@@ -273,7 +278,15 @@ def test_the_longest_result_with_every_keychain_sentence_fits_one_section():
                          ("saved", {"partial": True, "stores": [dict(rows[0], saved=True)] + rows[1:],
                                     "keychain_left": left})]:
         for block in result_blocks(result_text(card, status, meta)):
-            assert len(block["text"]["text"]) <= SECTION_MAX_CHARS
+            # Slack readability change: a result is one bullet list (rich_text; assumed limits: 3,000 characters per
+            # text element, 12,000 per block) below the prefix (a context line).
+            # Sizes in UTF-16 units, as the code counts them (review P3-4).
+            if block["type"] == "rich_text":
+                texts = [e["text"] for lst in block["elements"] for item in lst["elements"] for e in item["elements"]]
+                assert sum(_units(t) for t in texts) <= 12000
+            else:
+                texts = [e["text"] for e in block["elements"]]
+            assert texts and all(1 <= _units(t) <= SECTION_MAX_CHARS for t in texts)
     assert len(_esc(label)) == 400
 
 

@@ -38,18 +38,29 @@ CONTEXT_BLOCK = {"type": "context", "elements": [{"type": "plain_text", "text": 
 Q_APPROVE = "휴대폰 앱에 보이는 숫자 42를 눌러 승인해 주세요."
 Q_CAPTCHA = "화면 캡처의 그림에 보이는 글자를 채팅으로 답해 주세요."
 
-# build_blocks of this card at the base commit (aeaaf6b), before the capture field existed: unchanged to the letter.
+# build_blocks of this card without the capture field, frozen letter for letter. It was the base commit's (aeaaf6b)
+# title + one plain_text paragraph + button; the Slack readability change made it a header, one bullet list with
+# one item per fact (bold label, two spaces, the value), the bold time limit and the button, with the same words
+# (docs/protocol.md 13).
 BASE_CARD = LinkCard(kind="otp_code", label="login.example.invalid 일회용 코드",
                      purpose="login.example.invalid 로그인 도중 사이트가 일회용 코드를 요구했습니다",
                      target_profile="default", url="https://fake-host.example-tailnet.ts.net:10000/abc/",
                      site="login.example.invalid", profile_editable=False)
 BASE_BLOCKS = json.loads(
-    '[{"type": "section", "text": {"type": "mrkdwn", "text": "*자격증명 입력 요청: 일회용 코드*"}}, {"type": "section", '
-    '"text": {"type": "plain_text", "text": "이름표: login.example.invalid 일회용 코드\\n목적: login.example.invalid 로그인 '
-    '도중 사이트가 일회용 코드를 요구했습니다\\n사이트: login.example.invalid\\n저장: 하지 않음(코드는 로그인 페이지에 바로 '
-    '입력됩니다)\\n60초 안에 열어야 하고 한 번만 열 수 있습니다. 연 뒤 5분 안에 제출하세요.", "emoji": false}}, {"type": '
-    '"actions", "elements": [{"type": "button", "text": {"type": "plain_text", "text": "입력 페이지 열기"}, "url": '
-    '"https://fake-host.example-tailnet.ts.net:10000/abc/", "action_id": "browser_credentials_open"}]}]')
+    '[{"type": "header", "text": {"type": "plain_text", "text": "자격증명 입력 요청: 일회용 코드", "emoji": false}}, '
+    '{"type": "rich_text", "elements": [{"type": "rich_text_list", "style": "bullet", "indent": 0, "elements": ['
+    '{"type": "rich_text_section", "elements": [{"type": "text", "text": "이름표", "style": {"bold": true}}, '
+    '{"type": "text", "text": "  login.example.invalid 일회용 코드"}]}, '
+    '{"type": "rich_text_section", "elements": [{"type": "text", "text": "목적", "style": {"bold": true}}, '
+    '{"type": "text", "text": "  login.example.invalid 로그인 도중 사이트가 일회용 코드를 요구했습니다"}]}, '
+    '{"type": "rich_text_section", "elements": [{"type": "text", "text": "사이트", "style": {"bold": true}}, '
+    '{"type": "text", "text": "  login.example.invalid"}]}, '
+    '{"type": "rich_text_section", "elements": [{"type": "text", "text": "저장", "style": {"bold": true}}, '
+    '{"type": "text", "text": "  하지 않음(코드는 로그인 페이지에 바로 입력됩니다)"}]}]}]}, '
+    '{"type": "section", "text": {"type": "mrkdwn", "text": "*60초 안에 열어야 하고 한 번만 열 수 있습니다.* 연 뒤 5분 안에 '
+    '제출하세요."}}, {"type": "actions", "elements": [{"type": "button", "text": {"type": "plain_text", "text": '
+    '"입력 페이지 열기"}, "url": "https://fake-host.example-tailnet.ts.net:10000/abc/", "action_id": '
+    '"browser_credentials_open", "style": "primary"}]}]')
 
 
 @pytest.fixture
@@ -141,7 +152,8 @@ def test_no_capture_block_when_capture_failed(env, page, uploads, canary, exec_,
     assert res["success"] is True and res["capture"] == word
     assert uploads == [] and [m for m, _ in svc.fake_slack.calls][:1] == ["chat_postMessage"]
     blocks = svc.fake_slack.calls[0][1]["blocks"]
-    assert [b["type"] for b in blocks] == ["section", "section", "actions"]
+    # Slack readability change: header + one bullet list + time limit + button (was: section, section, actions).
+    assert [b["type"] for b in blocks] == ["header", "rich_text", "section", "actions"]
     assert not any(b == CONTEXT_BLOCK for b in blocks)
     assert list(captures(svc).glob("*.png")) == []
 

@@ -283,7 +283,9 @@ def link_text(svc, timeout=20.0):
         time.sleep(0.05)
     method, kwargs = svc.fake_slack.calls[0]
     assert method == "chat_postMessage"
-    return kwargs["text"]
+    # Slack readability change: the card's lines are in the blocks; the top-level text is a one-line summary.
+    from test_notify import read_lines
+    return "\n".join(read_lines(kwargs["blocks"]))
 
 
 def test_overwrite_true_makes_the_link_and_says_so(make_svc, hermes_root):
