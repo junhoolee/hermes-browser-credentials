@@ -592,12 +592,37 @@ def login_sites(rows: list, site: Optional[str] = None) -> list:
     return sorted(hosts)
 
 
+def list_view(aside_part: Any) -> Any:
+    """The list's view of :func:`aside_cookies` (docs/protocol.md 11.15): a site keeps only the browser profiles that
+    hold live cookies for it, a site with no such profile is left out, ``sites_checked`` counts every site looked at,
+    and ``unreadable_profiles`` names once each profile whose cookie file could not be read. Without this, every site
+    carried one row per browser profile, most of them empty (measured: 372 sites x 16 profiles = 5,952 rows, 178
+    with cookies). The logout preview reads :func:`aside_cookies` itself and keeps its full per-profile rows."""
+    if not isinstance(aside_part, dict) or aside_part.get("status") != "ok":
+        return aside_part
+    unreadable: list = []
+    sites = []
+    checked = 0
+    for s in aside_part.get("sites") or []:
+        checked += 1
+        live = []
+        for p in s.get("profiles") or []:
+            if p.get("status") != "ok":
+                if p.get("profile") not in unreadable:
+                    unreadable.append(p.get("profile"))
+            elif p.get("count"):
+                live.append(p)
+        if live:
+            sites.append({"site": s.get("site"), "profiles": live})
+    return {**aside_part, "sites": sites, "sites_checked": checked, "unreadable_profiles": unreadable}
+
+
 def block(sites: list, *, files: list, browser_kept: Optional[bool], site: Optional[str] = None,
           now: Optional[float] = None) -> dict:
     """The raw ``sessions`` block (docs/protocol.md 11.15): (가) the Aside browser cookies of ``sites``, (나) the
     configured cookie files, (다) whether the profile's Hermes browser keeps a fixed profile folder."""
     try:
-        aside_part = aside_cookies(sites, now=now)
+        aside_part = list_view(aside_cookies(sites, now=now))
     except Exception:  # health: allow BLE001 - the reason word only
         aside_part = {"status": "unavailable", "reason": "internal_error", "sites": []}
     return {"aside": aside_part, "files": file_rows(files, site=site), "hermes_browser_kept": browser_kept}
@@ -616,7 +641,8 @@ def public_block(raw: Any) -> Optional[dict]:
     """The block through allow lists only (no cookie name, no path, no file content); ``None`` when absent."""
     if not isinstance(raw, dict):
         return None
-    aside_raw = raw.get("aside") if isinstance(raw.get("aside"), dict) else {}
+    got_aside = raw.get("aside")
+    aside_raw: dict = got_aside if isinstance(got_aside, dict) else {}
     sites = []
     for s in aside_raw.get("sites") or []:
         if isinstance(s, dict):
@@ -630,9 +656,14 @@ def public_block(raw: Any) -> Optional[dict]:
             row["jobs"] = [j for j in f.get("jobs") or [] if isinstance(j, str)]
             files.append(row)
     kept = raw.get("hermes_browser_kept")
-    return {"aside": {"status": _scalar(aside_raw.get("status")), "reason": _scalar(aside_raw.get("reason")),
-                      "sites": sites},
-            "files": files, "hermes_browser_kept": kept if isinstance(kept, bool) else None}
+    checked = aside_raw.get("sites_checked")
+    aside_out = {"status": _scalar(aside_raw.get("status")), "reason": _scalar(aside_raw.get("reason")),
+                 "sites": sites}
+    if isinstance(checked, int) and not isinstance(checked, bool):
+        aside_out["sites_checked"] = checked
+    if isinstance(aside_raw.get("unreadable_profiles"), list):
+        aside_out["unreadable_profiles"] = [u for u in aside_raw["unreadable_profiles"] if isinstance(u, str)]
+    return {"aside": aside_out, "files": files, "hermes_browser_kept": kept if isinstance(kept, bool) else None}
 
 
 # --- the Slack text ---------------------------------------------------------------------------------------------
@@ -665,11 +696,17 @@ def text_lines(blk: Optional[dict], prefix: str = "!", fold: int = 20) -> list:
     a = blk.get("aside") or {}
     if a.get("status") == "ok":
         sites = a.get("sites") or []
-        lines.append(f"[Aside 브라우저] 로그인이 저장된 사이트 {len(sites)}곳")
+        checked = a.get("sites_checked")
+        checked = checked if isinstance(checked, int) and not isinstance(checked, bool) else len(sites)
+        lines.append(f"[Aside 브라우저] 로그인이 저장된 사이트 {checked}곳 중 세션이 남은 곳 {len(sites)}곳")
         for s in sites[:fold]:
             lines.append(f"- {_code(s.get('site'))}: " + ", ".join(_profile_ko(p) for p in s.get("profiles") or []))
         if len(sites) > fold:
             lines.append(f"- 외 {len(sites) - fold}곳")
+        unreadable = [u for u in a.get("unreadable_profiles") or [] if isinstance(u, str)]
+        if unreadable:
+            lines.append(f"- 쿠키 파일을 읽지 못한 브라우저 프로필 {len(unreadable)}개: "
+                         + ", ".join(_code(u) for u in unreadable))
     elif a.get("status") == "not_set_up":
         lines.append(f"[Aside 브라우저] {ASIDE_NOT_SET_UP_KO.get(a.get('reason'), 'Aside가 없습니다')}")
     else:

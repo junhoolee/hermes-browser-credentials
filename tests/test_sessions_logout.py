@@ -146,8 +146,9 @@ def test_logout_removes_the_listed_cookies_and_says_how_many(svc, fake):
     assert "- Aside 브라우저: 쿠키 5개를 지웠습니다(`example-main` 4개, `example-work` 1개)." in text
     assert ("이 사이트에 저장된 로그인이 아직 2개 남아 있습니다(Hermes vault 1개, Aside 금고 1개). "
             "이 명령은 저장된 로그인을 지우지 않습니다.") in text
-    after = json.loads(svc.tool_inventory({"site": "example.invalid"}))["sessions"]["aside"]["sites"][0]
-    assert [p["count"] for p in after["profiles"]] == [0, 0]
+    after = json.loads(svc.tool_inventory({"site": "example.invalid"}))["sessions"]["aside"]
+    # no live cookie is left in any profile: the site is counted but no longer listed (docs/protocol.md 11.15)
+    assert after["sites"] == [] and after["sites_checked"] == 1
     assert fake.cookie_hosts("Profile 1") == ["other.invalid"]
     lines = [ln for ln in audit(svc.test_root) if ln["event"] == "session_logout"]
     assert len(lines) == 1
