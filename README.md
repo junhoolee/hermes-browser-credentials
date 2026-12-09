@@ -499,7 +499,7 @@ What the agent receives is listed under "What this plugin gives the model" in [S
 
 The agent waits for the result before going on, for at most the open limit + the submit limit + 10 seconds + the longest save limit the request can have (at most 240 seconds; see [Changing the time limits](#changing-the-time-limits)). For an API key, or a website login without the Aside vault row and the Bitwarden row, with the default limits that is 60 + 300 + 10 + 30 = 400 seconds (6 minutes 40 seconds). For a website login with the Aside vault row it is 60 + 300 + 10 + 150 = 520 seconds (8 minutes 40 seconds). For a website login with the Bitwarden row it is 60 + 300 + 10 + 120 = 490 seconds (8 minutes 10 seconds). With both rows it is 60 + 300 + 10 + 240 = 610 seconds (10 minutes 10 seconds).
 
-For a login one-time code, if the saved login has an authenticator setup key, Hermes makes the code and types it in without any link. A link is sent only when there is no setup key.
+For a login one-time code, if the saved login has an authenticator setup key, Hermes makes the code and types it in without any link. A link is sent only when there is no setup key. A login saved in Bitwarden is the exception on a free Bitwarden account: Bitwarden makes codes from a stored key only for Premium accounts (`bw get totp`), so on a free account a link is sent even though the key is saved (measured on a real free account).
 
 ### After an API key is saved
 
