@@ -54,6 +54,19 @@ def blocked(text: str, word: str) -> bool:
     return BLOCK_HEAD in text and f"({word})" in text
 
 
+def mask_words() -> tuple:
+    """The words allowed where a known value was: the plugin's ``MASK``, and Hermes' own vault-value word when this
+    Hermes has one. The plugin also registers known values with Hermes (one more layer), and a Hermes that has its
+    own word may mask the value before the plugin sees it; either word means the value was hidden."""
+    import agent.redact_vault_values as core
+    core_word = getattr(core, "REDACTED_VAULT_VALUE", None)
+    return (MASK, core_word) if core_word else (MASK,)
+
+
+def masked(text: str, prefix: str = "") -> bool:
+    return any(f"{prefix}{word}" in text for word in mask_words())
+
+
 # ---- terminal ---------------------------------------------------------------------------------------------------
 
 def test_block_keychain_print(env):
@@ -74,7 +87,7 @@ def test_mask_exported_var_echo_next_call(env):
     assert FAKE_PW in redaction.known_values()
     out = call("terminal", {"command": "echo \"value=$PW\""}, task_id="rg-export")
     assert count(out) == 0
-    assert f"value={MASK}" in out
+    assert masked(out, prefix="value=")
 
 
 def test_allow_var_pipe_json_to_fake_curl(env):
@@ -183,7 +196,7 @@ def test_background_start_blocked_and_output_masked(env):
     assert sid, started
     rows = _wait_for_exit(sid)
     assert all(count(r) == 0 for r in rows)
-    assert any(MASK in r for r in rows)
+    assert any(masked(r) for r in rows)
 
 
 BACKGROUND = {
@@ -272,6 +285,22 @@ def test_search_home_masks_known_values(env):
     assert "consumed" in call("terminal", {"command": f"{w.find()} | {w.bin}/consume"})  # learns FAKE_PW
     out = call("search_files", {"pattern": "browser-credentials-test", "path": str(w.home)})
     assert BLOCK_HEAD not in out
+    assert count(out) == 0
+
+
+def test_read_file_result_never_holds_a_known_value(env):
+    """The tool-result path (``transform_tool_result``) on Hermes' real tool path: a plain file that holds a known
+    fake value comes back without the value. Only the absence is checked: Hermes may hide the value with its own word
+    first, and an older Hermes writes that word without a named constant the test could read."""
+    w, _svc, _hooks = env
+    assert "consumed" in call("terminal", {"command": f"{w.find()} | {w.bin}/consume"})  # learns FAKE_PW
+    note = w.work / "note.txt"
+    note.write_text(f"first line\nsaved={FAKE_PW}\n")
+    try:
+        out = call("read_file", {"path": str(note)})
+    finally:
+        note.unlink()
+    assert BLOCK_HEAD not in out and "first line" in out
     assert count(out) == 0
 
 
