@@ -22,7 +22,10 @@ COOKIE = "hermes-secure-input-test-core-cookie"
 
 def _core():
     try:
-        from tools import browser_launcher, browser_session
+        try:  # Hermes 1.0.0 keeps the browser launcher and session in browser/, older ones in tools/
+            from browser import launcher as browser_launcher, session as browser_session
+        except ImportError:
+            from tools import browser_launcher, browser_session
         from hermes_cli.browser_runtime import chromium_executable
         from websockets.sync.client import connect
     except Exception as exc:  # health: allow BLE001 - no Hermes checkout here
