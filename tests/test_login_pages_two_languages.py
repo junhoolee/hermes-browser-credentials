@@ -115,8 +115,11 @@ class _Page:
 
     def __init__(self, exe: str, folder: Path):
         from websockets.sync.client import connect
+        # --use-mock-keychain: the test browser never touches the macOS keychain. Without it an http page waits
+        # for the keychain when HOME is a temporary folder, and Page.navigate never answers.
         self.proc = subprocess.Popen([exe, "--headless=new", "--remote-debugging-port=0", f"--user-data-dir={folder}",
-                                      "--no-first-run", "--no-default-browser-check", "about:blank"],
+                                      "--use-mock-keychain", "--no-first-run", "--no-default-browser-check",
+                                      "about:blank"],
                                      stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         port_file = folder / "DevToolsActivePort"
         deadline = time.time() + 30
