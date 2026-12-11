@@ -106,5 +106,5 @@ def test_plugin_yaml_lists_the_registered_tools_and_the_new_version(hermes_root,
     plugin_mod.register(ctx)
     listed = re.findall(r"^  - (\S+)$", YAML.split("provides_tools:")[1].split("provides_hooks:")[0], flags=re.M)
     assert sorted(listed) == sorted(ctx.tools)
-    assert "version: 0.9.1" in YAML  # 0.8.0: submitted; 0.7.0: merge t_c0294890; 0.5.0: card t_ccbe832c (browser_credentials_inventory); 0.5.1: list fixes; 0.6.0: https_port; 0.6.1: install scan
+    assert "version: 0.9.2" in YAML  # 0.8.0: submitted; 0.7.0: merge t_c0294890; 0.5.0: card t_ccbe832c (browser_credentials_inventory); 0.5.1: list fixes; 0.6.0: https_port; 0.6.1: install scan
     assert "profile" in YAML.split("description:")[1].splitlines()[0]

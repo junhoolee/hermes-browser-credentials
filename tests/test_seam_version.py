@@ -11,8 +11,8 @@ ROOT = Path(__file__).resolve().parent.parent
 YAML = (ROOT / "plugin.yaml").read_text(encoding="utf-8")
 
 
-def test_the_version_is_0_9_1():
-    assert "version: 0.9.1\n" in YAML
+def test_the_version_is_0_9_2():
+    assert "version: 0.9.2\n" in YAML
 
 
 def test_the_description_names_the_five_login_features():

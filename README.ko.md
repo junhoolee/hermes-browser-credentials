@@ -327,7 +327,8 @@ hermes gateway restart
 - 비밀번호를 프로필 이름으로 되돌리면(같은 바꾸기 요청에서 새 비밀번호에 프로필 이름을 넣는다) 플러그인이 다시 스스로 파일을 연다.
 - 설정 `keychain_lock_after_seconds`는 열린 파일을 쓰지 않은 채 얼마가 지나면 잠글지 정한다. 기본값은 300초이고, `0`이면 시간으로는 잠그지 않고, 그 밖에는 30부터 86400까지의 정수를 받는다. 설정과 관계없이 잠자기에 들어갈 때와 Mac을 재시동하거나 로그아웃했을 때도 잠긴다. 게이트웨이만 다시 시작해서는 잠기지 않는다. 바꾼 값은 플러그인이 다음에 그 파일을 만들거나 열 때, 또는 `browser_credentials_unlock`이 이미 열린 키체인 파일을 만났을 때 걸린다. 예: `hermes config set plugins.entries.browser-credentials.settings.keychain_lock_after_seconds 120`. 그 밖의 값은 300으로 바뀌고 Hermes 로그에 경고가 한 줄 남는다.
 - 프로그램은 명령 끝에 키체인 파일을 적어 값을 읽는다. 예: `security find-generic-password -s hermes-secure-input.exa-api-key -a hermes-secure-input -w ~/Library/Keychains/hermes-default.keychain-db`. 에이전트의 터미널 도구가 이 명령을 그대로 돌리면 값이 출력되므로 플러그인이 실행 전에 막는다. 에이전트는 값을 변수에 담아 다른 명령에 넘긴다(아래 "저장된 값을 에이전트가 읽지 못하게 막기").
-- 이 README는 플러그인 0.9.1판(`plugin.yaml`의 `version`)을 설명한다. 그 전 판(0.1, 0.2)이 로그인 키체인에 만든 전용 항목은 프로필 파일로 옮겨지지 않고, `browser_credentials_check`도 그 항목을 보지 않는다. 아래 "저장된 자격증명 목록 보기"의 목록은 그 항목을 기본 키체인 줄에 이름으로 보여 준다. 그 값이 아직 필요하면 다시 넣고, 로그인 키체인의 옛 항목은 직접 지운다(아래 "저장 위치마다 지우는 방법").
+- 0.9.2판: Hermes Agent 1.0.0에서도 로그인 도구가 동작한다. v0.23.3도 계속 지원한다.
+- 이 README는 플러그인 0.9.2판(`plugin.yaml`의 `version`)을 설명한다. 그 전 판(0.1, 0.2)이 로그인 키체인에 만든 전용 항목은 프로필 파일로 옮겨지지 않고, `browser_credentials_check`도 그 항목을 보지 않는다. 아래 "저장된 자격증명 목록 보기"의 목록은 그 항목을 기본 키체인 줄에 이름으로 보여 준다. 그 값이 아직 필요하면 다시 넣고, 로그인 키체인의 옛 항목은 직접 지운다(아래 "저장 위치마다 지우는 방법").
 
 열린 키체인 파일을 누가 읽을 수 있는지는 아래 "막지 못하는 것"에 있다.
 

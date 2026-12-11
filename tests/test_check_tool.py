@@ -239,7 +239,7 @@ def test_check_schema_and_registration(monkeypatch, hermes_root):
         "description": "true only after the user agreed to overwrite an existing value. false (default): the request "
                        "is not created when a selected store already holds a value."}
     text = (Path(plugin_mod.__file__).resolve().parent.parent / "plugin.yaml").read_text()
-    assert "  - browser_credentials_check\n" in text and "version: 0.9.1" in text  # 0.4.0 card t_b2b7eeb8 6.6, 0.5.0 t_ccbe832c
+    assert "  - browser_credentials_check\n" in text and "version: 0.9.2" in text  # 0.4.0 card t_b2b7eeb8 6.6, 0.5.0 t_ccbe832c
 
 
 # --- 6.2 the refusal before a link is made ------------------------------------------------------------------------
