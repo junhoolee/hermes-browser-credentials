@@ -19,6 +19,7 @@ from browser_credentials.plugin import BrowserCredentials
 from test_plugin import FakeCtx
 
 SITE = "https://login.example.invalid"
+READ_BACK_MARK = "/* scripted-page read-back */ "
 
 
 # -- the fill block --------------------------------------------------------------------------------------------------
@@ -165,6 +166,10 @@ def hermes_page(monkeypatch):
         return {"success": True, "result": json.dumps(controls())}
 
     def fake_secret(task_id, expression):
+        if expression.startswith(READ_BACK_MARK):  # Hermes reads the written fields back: the page kept them
+            fields = int(expression[len(READ_BACK_MARK):])
+            kept = page.pw_value if "pw" in page.screen.flags else page.otp_value
+            return {"success": True, "result": json.dumps({"landed": fields if kept else 0, "reverted": 0})}
         writes.append(expression)
         if "pw" in page.screen.flags:
             page.pw_value = "written"
@@ -172,6 +177,12 @@ def hermes_page(monkeypatch):
             page.otp_value = "written"
         return {"success": True, "result": json.dumps({"filled": 1})}
 
+    # A Hermes that reads the filled fields back after the write (1.0.0 builds that script with
+    # build_fill_verify_js) gets a script the scripted page knows by its mark; one without it never asks.
+    from agent import vault_login_classifier as classifier
+    if hasattr(classifier, "build_fill_verify_js"):
+        monkeypatch.setattr(classifier, "build_fill_verify_js",
+                            lambda fills, *_a, **_k: READ_BACK_MARK + str(len(fills)))
     monkeypatch.setattr(bvt, "_eval_js", fake_eval)
     monkeypatch.setattr(bvt, "_eval_js_secret", fake_secret)
     monkeypatch.setattr(bvt, "_page_backend", lambda task_id: None)
@@ -208,6 +219,16 @@ def test_password_and_code_are_written_only_by_hermes_browser_vault(hermes_page,
     assert any(canary in w for w in writes)  # Hermes wrote the password into the page ...
     assert canary not in raw  # ... and nothing of it came back
     assert page.typed == [("login", "example-user@example.invalid", None)]
+
+
+def test_hermes_fill_on_the_scripted_page_reports_the_password_kept(hermes_page, canary):
+    """The step every login test above relies on: Hermes' own fill, run on the scripted page, succeeds. A Hermes
+    that reads the filled fields back after the write (1.0.0) must find them kept, as a real page keeps them."""
+    page, writes, clock = hermes_page
+    meta = saved_login(canary)
+    out = login_flow.HermesVault(FakeCtx("default"), "task-login").fill(meta.id)
+    assert (out.get("success"), out.get("error_type")) == (True, None)
+    assert canary not in json.dumps(out)
 
 
 def test_refusal_injected_at_authorize_means_zero_fill_calls(hermes_page, canary, monkeypatch):
